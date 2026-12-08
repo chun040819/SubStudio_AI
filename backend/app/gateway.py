@@ -13,6 +13,11 @@ from app.config import Settings, get_settings
 class GatewayError(Exception):
     """An iAI request failed; the message is shown to the user."""
 
+    def __init__(self, message: str, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+        """True when the same request may well succeed a moment later."""
+
 
 _REJECTED = "The iAI gateway rejected the API key"
 _UNREACHABLE = "Cannot reach the iAI gateway; check the network and API_BASE_URL"
@@ -25,6 +30,12 @@ def _reason(error: APIError) -> str:
     if isinstance(error, APIStatusError):
         return f"The iAI gateway returned HTTP {error.status_code}"
     return _UNREACHABLE
+
+
+def _transient(error: APIError) -> bool:
+    if isinstance(error, APIStatusError):
+        return error.status_code >= 500 or error.status_code in (408, 429)
+    return True
 
 
 @dataclass(frozen=True)
@@ -58,7 +69,7 @@ class IAIGateway:
     def transcribe(self, audio: Path, language: str | None) -> dict:
         if not self._settings.api_key:
             raise GatewayError(_NO_KEY)
-        client = self._client(timeout=300, max_retries=2)
+        client = self._client(timeout=60, max_retries=0)
         try:
             with audio.open("rb") as handle:
                 response = client.audio.transcriptions.create(
@@ -68,7 +79,7 @@ class IAIGateway:
                     language=language or omit,
                 )
         except APIError as error:
-            raise GatewayError(_reason(error)) from None
+            raise GatewayError(_reason(error), _transient(error)) from None
         # The gateway sends `duration` as a string, which the SDK model warns about.
         return response.model_dump(warnings=False)
 

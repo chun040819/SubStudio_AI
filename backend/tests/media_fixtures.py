@@ -31,6 +31,21 @@ def speech(path: Path, size: tuple[int, int] = LANDSCAPE) -> Path:
     return path
 
 
+def tones(path: Path, *parts: tuple[float, float]) -> Path:
+    """Video whose audio is a run of (seconds, loudness) tones; loudness 0 is silence."""
+    terms, start = [], 0.0
+    for seconds, loudness in parts:
+        terms.append(f"{loudness}*gte(t,{start})*lt(t,{start + seconds})")
+        start += seconds
+    sound = f"aevalsrc='({'+'.join(terms)})*sin(2*PI*440*t)':s=16000:d={start}"
+    _ffmpeg(
+        *_video_source(LANDSCAPE, start), "-f", "lavfi", "-i", sound,
+        # ffmpeg 9.1's own AAC encoder can loop forever on pure digital silence.
+        "-c:a", "libmp3lame", "-pix_fmt", "yuv420p", os.fspath(path),
+    )
+    return path
+
+
 def silent(path: Path, size: tuple[int, int] = LANDSCAPE) -> Path:
     """Video with an audio track that contains only silence."""
     _ffmpeg(

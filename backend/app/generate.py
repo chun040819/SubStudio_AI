@@ -1,13 +1,16 @@
-"""The Generate Job: extract audio, transcribe, shape, save Cues."""
+"""The Generate Job: extract audio, find silences, split, transcribe, shape, save Cues."""
 
+import json
+import shutil
+from collections.abc import Callable
 from typing import Literal
 
 from pydantic import BaseModel
 
-from app import cues, media
+from app import asr, cues, media
 from app.config import Settings
 from app.gateway import AIGateway, GatewayError
-from app.jobs import JobError, Step
+from app.jobs import JobError, Report, Step
 from app.projects import ProjectStore
 
 
@@ -28,45 +31,75 @@ def steps(
         raise media.MediaError("This video has no audio track, so there is no speech to transcribe")
     folder = store.folder(project_id)
     audio = folder / "audio.mp3"
+    cache = folder / "chunks"
     chosen = None if params.language == "auto" else params.language
-    transcript: dict = {}
+    # What each step hands to the later ones.
+    length = 0.0
+    silences: list[media.Silence] = []
+    chunks: list[asr.Chunk] = []
+    segments: list[dict] = []
+    language: str | None = None
     shaped: list[dict] = []
-    found: dict = {}
+    next_number = 1
 
-    def extract() -> None:
-        try:
-            media.extract_audio(settings.ffmpeg_bin, folder / video["file"], audio)
-        except (media.MediaError, media.ToolMissingError) as error:
-            raise JobError(str(error)) from None
+    def extract(_: Report) -> None:
+        media.extract_audio(settings.ffmpeg_bin, folder / video["file"], audio)
 
-    def transcribe() -> None:
-        # One Chunk for the whole audio.
-        try:
-            transcript.update(gateway.transcribe(audio, chosen))
-        except GatewayError as error:
-            raise JobError(str(error)) from None
+    def detect_silence(_: Report) -> None:
+        nonlocal length
+        length = media.duration(settings.ffprobe_bin, audio)
+        silences.extend(media.detect_silences(settings.ffmpeg_bin, audio, length))
+        (folder / "silences.json").write_text(json.dumps(silences), "utf-8")
 
-    def shape() -> None:
-        segments = transcript.get("segments") or []
-        language = chosen or cues.language_code(transcript.get("language"), segments)
+    def chunk(_: Report) -> None:
+        chunks.extend(media.plan_chunks(settings.ffmpeg_bin, audio, length, silences))
+
+    def transcribe(report: Report) -> None:
+        nonlocal language
+
+        def progress(done: int, total: int) -> None:
+            report(done / total, f"Transcribing speech ({done}/{total})")
+
+        found, language = asr.transcribe(
+            settings, gateway, audio, cache, chunks, silences, chosen, progress
+        )
+        segments.extend(found)
+
+    def shape(_: Report) -> None:
+        nonlocal next_number
         # Cue IDs are never reused, so numbering continues across regenerations.
         # Read here, inside the Job, where no other Job can be numbering.
-        first_number = store.read(project_id).get("nextCueNumber", 1)
-        found.update(language=language, next_number=first_number)
-        shaped.extend(cues.shape(segments, language, first_number))
+        next_number = store.read(project_id).get("nextCueNumber", 1)
+        shaped.extend(cues.shape(cues.snap(segments, silences, length), language, next_number))
 
-    def save() -> str | None:
+    def save(_: Report) -> str | None:
         store.update(
             project_id,
-            sourceLang=found["language"],
+            sourceLang=language,
             cues=shaped,
-            nextCueNumber=found["next_number"] + len(shaped),
+            nextCueNumber=next_number + len(shaped),
         )
+        # The cache is for resuming a failed run; generating again starts afresh.
+        shutil.rmtree(cache, ignore_errors=True)
         return None if shaped else "No speech detected"
 
     return [
-        Step("extract", "Extracting audio", extract),
-        Step("transcribe", "Transcribing speech", transcribe),
-        Step("shape", "Shaping Cues", shape),
-        Step("save", "Saving Cues", save),
+        _step("extract", "Extracting audio", extract),
+        _step("detect_silence", "Detecting silence", detect_silence),
+        _step("chunk", "Splitting audio", chunk),
+        _step("transcribe", "Transcribing speech", transcribe),
+        _step("shape", "Shaping Cues", shape),
+        _step("save", "Saving Cues", save),
     ]
+
+
+def _step(name: str, message: str, run: Callable[[Report], str | None]) -> Step:
+    """A step whose expected failures reach the user as the Job's error."""
+
+    def guarded(report: Report) -> str | None:
+        try:
+            return run(report)
+        except (media.MediaError, media.ToolMissingError, GatewayError) as error:
+            raise JobError(str(error)) from None
+
+    return Step(name, message, guarded)

@@ -6,12 +6,12 @@
 
 **Status:** ready-for-agent
 
-- [ ] Silence detection pass stored with the Project
-- [ ] Chunk planner: ≤ ~25 s, cut at longest silence in the final ~8 s before the limit, else energy minimum; no overlap
-- [ ] ≤4 concurrent ASR requests; 3 retries with exponential backoff per Chunk
-- [ ] Per-Chunk response cache; retry skips cached Chunks
-- [ ] Auto language: detect on first speech Chunk, lock for remaining Chunks, store as Project `sourceLang`
-- [ ] Segment times offset by Chunk start and merged in order
-- [ ] Cue start/end snapped to nearest speech onset/offset within ±1.5 s
-- [ ] Progress = Chunks done / total
-- [ ] Tests (fake ASR, real ffmpeg): Chunk boundaries fall in silences and never exceed limit; merged times correct across Chunks; language lock sends the detected language to later Chunks; retry after induced failure only re-requests failed Chunks
+- [x] Silence detection pass stored with the Project
+- [x] Chunk planner: ≤ ~25 s, cut at longest silence in the final ~8 s before the limit, else energy minimum; no overlap
+- [x] ≤4 concurrent ASR requests; 3 retries with exponential backoff per Chunk
+- [x] Per-Chunk response cache; retry skips cached Chunks
+- [x] Auto language: detect on first speech Chunk, lock for remaining Chunks, store as Project `sourceLang`
+- [x] Segment times offset by Chunk start and merged in order
+- [x] Cue start/end snapped to nearest speech onset/offset within ±1.5 s
+- [x] Progress = Chunks done / total
+- [x] Tests (fake ASR, real ffmpeg): Chunk boundaries fall in silences and never exceed limit; merged times correct across Chunks; language lock sends the detected language to later Chunks; retry after induced failure only re-requests failed Chunks

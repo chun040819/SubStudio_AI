@@ -1,7 +1,9 @@
 """ffmpeg / ffprobe access."""
 
 import json
+import re
 import subprocess
+from array import array
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -74,6 +76,89 @@ def extract_audio(ffmpeg_bin: str, source: Path, target: Path) -> None:
     )
     if result.returncode != 0:
         raise MediaError("The audio track could not be extracted; the file may be damaged")
+
+
+Silence = tuple[float, float]
+
+CHUNK_LIMIT_SEC = 25.0
+_CUT_WINDOW_SEC = 8.0
+_SILENCE = "silencedetect=noise=-35dB:d=0.3"
+_SAMPLE_RATE = 16000
+_FRAME = _SAMPLE_RATE // 10
+
+
+def duration(ffprobe_bin: str, path: Path) -> float:
+    return float(_ffprobe(ffprobe_bin, path, "-show_format")["format"]["duration"])
+
+
+def detect_silences(ffmpeg_bin: str, audio: Path, length: float) -> list[Silence]:
+    """Pauses of at least 0.3 s, in time order."""
+    result = _run(
+        [ffmpeg_bin, "-hide_banner", "-nostats", "-i", str(audio), "-af", _SILENCE, "-f", "null", "-"],
+        "FFMPEG_BIN",
+    )
+    if result.returncode != 0:
+        raise MediaError("The audio could not be analysed")
+    silences: list[Silence] = []
+    start = None
+    for kind, value in re.findall(r"silence_(start|end): (-?[\d.]+)", result.stderr):
+        if kind == "start":
+            start = max(float(value), 0.0)
+        elif start is not None:
+            silences.append((start, min(float(value), length)))
+            start = None
+    if start is not None:
+        silences.append((start, length))
+    return silences
+
+
+def plan_chunks(ffmpeg_bin: str, audio: Path, length: float, silences: list[Silence]) -> list[tuple[float, float]]:
+    """Back-to-back (start, end) Chunks of at most 25 s, cut where nobody is speaking."""
+    chunks = []
+    start = 0.0
+    while length - start > CHUNK_LIMIT_SEC:
+        limit = start + CHUNK_LIMIT_SEC
+        earliest = limit - _CUT_WINDOW_SEC
+        pauses = [(max(a, earliest), min(b, limit)) for a, b in silences if a < limit and b > earliest]
+        if pauses:
+            longest = max(pauses, key=lambda pause: pause[1] - pause[0])
+            cut = (longest[0] + longest[1]) / 2
+        else:
+            cut = _quietest(ffmpeg_bin, audio, earliest, limit)
+        chunks.append((start, round(cut, 3)))
+        start = chunks[-1][1]
+    chunks.append((start, length))
+    return chunks
+
+
+def cut_audio(ffmpeg_bin: str, audio: Path, start: float, end: float, target: Path) -> None:
+    result = _run(
+        [
+            ffmpeg_bin, "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
+            "-i", str(audio), "-b:a", "32k", str(target),
+        ],
+        "FFMPEG_BIN",
+    )
+    if result.returncode != 0:
+        raise MediaError("The audio could not be split into Chunks")
+
+
+def _quietest(ffmpeg_bin: str, audio: Path, start: float, end: float) -> float:
+    """Middle of the tenth of a second with the least energy between `start` and `end`."""
+    command = [
+        ffmpeg_bin, "-v", "error", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
+        "-i", str(audio), "-f", "s16le", "-ac", "1", "-ar", str(_SAMPLE_RATE), "pipe:1",
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True)
+    except OSError:
+        raise ToolMissingError(f"Cannot run {ffmpeg_bin}; check FFMPEG_BIN in .env") from None
+    samples = array("h", result.stdout[: len(result.stdout) // 2 * 2])
+    frames = range(0, len(samples) - _FRAME + 1, _FRAME)
+    if result.returncode != 0 or not frames:
+        raise MediaError("The audio could not be analysed")
+    quietest = min(frames, key=lambda at: sum(s * s for s in samples[at : at + _FRAME]))
+    return start + (quietest + _FRAME / 2) / _SAMPLE_RATE
 
 
 def has_subtitles_filter(ffmpeg_bin: str) -> bool:

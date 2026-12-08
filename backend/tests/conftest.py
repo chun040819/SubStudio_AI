@@ -1,4 +1,6 @@
+import subprocess
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,15 @@ class FakeGateway:
         self.key_status = KeyStatus(ok=True, message="API key accepted")
         self.transcript: dict = {"language": "en", "segments": []}
         self.error: Exception | None = None
+        # Per-Chunk script: Chunks are told apart by their length in whole seconds.
+        self.by_length: dict[int, dict] = {}
+        self.failures: dict[int, list[Exception]] = {}
+        self.requests: list[tuple[int, str | None]] = []
+        self.answered: list[int] = []
+        self.busiest = 0
+        self.delay = 0.0
+        self._in_flight = 0
+        self._lock = threading.Lock()
         self.languages: list[str | None] = []
         # Cleared by a test to hold a Job inside the transcribe step.
         self.release = threading.Event()
@@ -28,11 +39,29 @@ class FakeGateway:
 
     def transcribe(self, audio: Path, language: str | None) -> dict:
         assert audio.stat().st_size > 0
-        self.languages.append(language)
-        assert self.release.wait(10)
-        if self.error:
-            raise self.error
-        return self.transcript
+        length = round(_seconds(audio))
+        with self._lock:
+            self.languages.append(language)
+            self.requests.append((length, language))
+            self._in_flight += 1
+            self.busiest = max(self.busiest, self._in_flight)
+        try:
+            assert self.release.wait(10)
+            time.sleep(self.delay)
+            if self.error:
+                raise self.error
+            if self.failures.get(length):
+                raise self.failures[length].pop(0)
+            self.answered.append(length)
+            return self.by_length.get(length, self.transcript)
+        finally:
+            with self._lock:
+                self._in_flight -= 1
+
+
+def _seconds(audio: Path) -> float:
+    command = [media_fixtures.FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(audio)]
+    return float(subprocess.run(command, check=True, capture_output=True, text=True).stdout)
 
 
 @pytest.fixture
@@ -45,6 +74,7 @@ def settings(tmp_path: Path) -> Settings:
         ffmpeg_bin=media_fixtures.FFMPEG,
         ffprobe_bin=media_fixtures.FFPROBE,
         data_dir=tmp_path / "data",
+        retry_delay_sec=0,
     )
 
 

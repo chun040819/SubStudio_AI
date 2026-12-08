@@ -24,11 +24,15 @@ class JobError(Exception):
     """A step failed for a reason the user can act on; the message is shown to them."""
 
 
+Report = Callable[[float, str], None]
+"""A step's way to publish the Job's progress (0 to 1) and what it is doing."""
+
+
 @dataclass(frozen=True)
 class Step:
     name: str
     message: str
-    run: Callable[[], str | None]
+    run: Callable[[Report], str | None]
     """May return a closing message that replaces "Done"."""
 
 
@@ -94,11 +98,16 @@ class JobRunner:
 
     def _run(self, store: ProjectStore, project_id: str, job: dict, steps: list[Step]) -> None:
         closing = "Done"
+
+        def report(progress: float, message: str) -> None:
+            job.update(progress=progress, message=message)
+            store.update(project_id, lastJob=job)
+
         try:
-            for index, step in enumerate(steps):
-                job.update(step=step.name, message=step.message, progress=index / len(steps))
+            for step in steps:
+                job.update(step=step.name, message=step.message)
                 store.update(project_id, lastJob=job)
-                closing = step.run() or closing
+                closing = step.run(report) or closing
             job.update(status="done", progress=1, message=closing)
         except JobError as error:
             job.update(status="failed", error=str(error))

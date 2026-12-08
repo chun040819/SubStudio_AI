@@ -1,0 +1,126 @@
+"""Transcribe Chunks: cached, retried, a few at a time, in one locked language."""
+
+import json
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+from app import cues, media
+from app.config import Settings
+from app.gateway import AIGateway, GatewayError
+
+_CONCURRENT = 4
+_RETRIES = 3
+# A Chunk with less sound than this is silence; sending it only invites hallucinations.
+_MIN_SPEECH_SEC = 0.1
+
+Chunk = tuple[float, float]
+
+
+def transcribe(
+    settings: Settings,
+    gateway: AIGateway,
+    audio: Path,
+    cache: Path,
+    chunks: list[Chunk],
+    silences: list[media.Silence],
+    language: str | None,
+    on_progress: Callable[[int, int], None],
+) -> tuple[list[dict], str | None]:
+    """Segments on the whole audio's clock, and the language they are in.
+
+    With `language` None, the first Chunk that yields speech decides it for the rest.
+    Responses are kept in `cache`, so a later call only requests what is missing.
+    """
+    cache.mkdir(exist_ok=True)
+    pending = [chunk for chunk in chunks if _has_speech(chunk, silences)]
+    total = len(pending)
+    responses: dict[Chunk, dict] = {}
+    failed = threading.Event()
+
+    def one(chunk: Chunk, requested: str | None) -> dict | None:
+        name = f"{round(chunk[0] * 1000)}-{round(chunk[1] * 1000)}-{requested or 'auto'}"
+        saved = cache / f"{name}.json"
+        if saved.is_file():
+            return json.loads(saved.read_text("utf-8"))
+        if failed.is_set():
+            return None
+        piece = cache / f"{name}.mp3"
+        try:
+            media.cut_audio(settings.ffmpeg_bin, audio, *chunk, piece)
+            response = _request(gateway, piece, requested, settings.retry_delay_sec, failed)
+        except BaseException:
+            failed.set()
+            raise
+        partial = saved.with_suffix(".tmp")
+        partial.write_text(json.dumps(response, ensure_ascii=False), "utf-8")
+        partial.replace(saved)
+        return response
+
+    def done(chunk: Chunk, response: dict) -> None:
+        responses[chunk] = response
+        on_progress(len(responses), total)
+
+    locked = language
+    while locked is None and pending:
+        chunk = pending.pop(0)
+        response = one(chunk, None)
+        assert response is not None  # Nothing runs alongside, so nothing else has failed.
+        done(chunk, response)
+        if response.get("segments"):
+            locked = cues.language_code(response.get("language"), response["segments"])
+            break
+
+    # Only a short code can be sent back to the ASR.
+    requested = locked if locked and len(locked) == 2 else None
+    errors: list[BaseException] = []
+    with ThreadPoolExecutor(_CONCURRENT) as pool:
+        futures = {pool.submit(one, chunk, requested): chunk for chunk in pending}
+        for future in as_completed(futures):
+            error = future.exception()
+            if error:
+                errors.append(error)
+            elif (response := future.result()) is not None:
+                done(futures[future], response)
+    if errors:
+        raise errors[0]
+    return _merge(responses), locked
+
+
+def _request(
+    gateway: AIGateway, piece: Path, language: str | None, delay: float, failed: threading.Event
+) -> dict:
+    for attempt in range(_RETRIES):
+        try:
+            return gateway.transcribe(piece, language)
+        except GatewayError as error:
+            # Once another Chunk has given up, waiting here only delays the report.
+            if not error.retryable or failed.is_set():
+                raise
+        time.sleep(delay * 2**attempt)
+    return gateway.transcribe(piece, language)
+
+
+def _has_speech(chunk: Chunk, silences: list[media.Silence]) -> bool:
+    start, end = chunk
+    quiet = sum(max(0.0, min(b, end) - max(a, start)) for a, b in silences)
+    return end - start - quiet >= _MIN_SPEECH_SEC
+
+
+def _merge(responses: dict[Chunk, dict]) -> list[dict]:
+    merged = []
+    for (start, end), response in sorted(responses.items()):
+        for segment in response.get("segments") or []:
+            # The ASR can report times past the audio it was given.
+            if segment["start"] >= end - start:
+                continue
+            merged.append(
+                {
+                    "start": start + segment["start"],
+                    "end": min(start + segment["end"], end),
+                    "text": segment["text"],
+                }
+            )
+    return merged

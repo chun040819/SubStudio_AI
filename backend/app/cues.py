@@ -12,6 +12,7 @@ _LANGUAGES = {
     "english": "en", "japanese": "ja", "korean": "ko",
 }
 _MIN_SECONDS = 0.1
+_SNAP_SECONDS = 1.5
 
 
 def language_code(reported: str | None, segments: list[dict]) -> str | None:
@@ -23,6 +24,37 @@ def language_code(reported: str | None, segments: list[dict]) -> str | None:
     if _HAN.search(text) and not _KANA.search(text):
         return "zh"
     return None
+
+
+def snap(segments: list[dict], silences: list[tuple[float, float]], length: float) -> list[dict]:
+    """Move segment edges onto nearby moments where speech starts or stops."""
+    ordered = sorted(segments, key=lambda s: s["start"])
+    # Speech runs between consecutive silences.
+    edges = [0.0, *(t for silence in silences for t in silence), length]
+    speech = [(a, b) for a, b in zip(edges[::2], edges[1::2]) if b > a]
+    starts = _claims([s["start"] for s in ordered], [onset for onset, _ in speech])
+    ends = _claims([s["end"] for s in ordered], [offset for _, offset in speech])
+    snapped = []
+    for index, segment in enumerate(ordered):
+        start = starts[index] if index in starts else segment["start"]
+        end = ends[index] if index in ends else segment["end"]
+        if end <= start:
+            start, end = segment["start"], segment["end"]
+        snapped.append({**segment, "start": start, "end": end})
+    return snapped
+
+
+def _claims(times: list[float], targets: list[float]) -> dict[int, float]:
+    """Each target goes to the one time nearest to it, so neighbours never share a pause."""
+    claimed: dict[int, float] = {}
+    for target in targets:
+        near = [(abs(t - target), index) for index, t in enumerate(times) if abs(t - target) <= _SNAP_SECONDS]
+        if not near:
+            continue
+        distance, index = min(near)
+        if index not in claimed or distance < abs(times[index] - claimed[index]):
+            claimed[index] = target
+    return claimed
 
 
 def shape(segments: list[dict], language: str | None, first_number: int) -> list[dict]:

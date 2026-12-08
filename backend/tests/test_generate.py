@@ -15,7 +15,8 @@ def segments(*items: tuple[float, float, str], language: str = "en") -> dict:
 
 
 def new_project(client: TestClient, tmp_path) -> dict:
-    return upload(client, media.speech(tmp_path / "talk.mp4")).json()
+    # Unbroken sound: one Chunk, and no pause for Cue edges to snap to.
+    return upload(client, media.tones(tmp_path / "talk.mp4", (6, 0.5))).json()
 
 
 def start(client: TestClient, project: dict, language: str = "auto"):
@@ -115,7 +116,7 @@ def test_a_running_job_reports_its_step_and_blocks_other_jobs_and_deletion(clien
 
     job = client.get(f"/api/jobs/{job_id}").json()
     assert (job["status"], job["message"]) == ("running", "Transcribing speech")
-    assert 0 < job["progress"] < 1
+    assert job["progress"] == 0
     assert start(client, project).status_code == 409
     assert client.delete(f"/api/projects/{project['id']}").status_code == 409
 

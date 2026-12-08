@@ -18,6 +18,8 @@ class Settings:
     ffmpeg_bin: str
     ffprobe_bin: str
     data_dir: Path
+    retry_delay_sec: float = 1.0
+    """Wait before the first ASR retry; doubles each time."""
 
 
 def _default_bin(name: str) -> str:
