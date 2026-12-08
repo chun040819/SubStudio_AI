@@ -70,7 +70,7 @@ def steps(
         # Cue IDs are never reused, so numbering continues across regenerations.
         # Read here, inside the Job, where no other Job can be numbering.
         next_number = store.read(project_id).get("nextCueNumber", 1)
-        shaped.extend(cues.shape(cues.snap(segments, silences, length), language, next_number))
+        shaped.extend(cues.shape(cues.snap(segments, silences, length), language, next_number, silences))
 
     def save(_: Report) -> str | None:
         store.update(

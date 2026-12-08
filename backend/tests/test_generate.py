@@ -90,7 +90,7 @@ def test_cues_have_increasing_times_and_ids_that_are_never_reused(client, gatewa
     _, once = generate(client, project)
     _, twice = generate(client, project)
 
-    assert [c["text"] for c in once["cues"]] == ["first", "overlapping", "third", "instant"]
+    assert [c["text"] for c in once["cues"]] == ["first overlapping", "third instant"]
     times = [t for c in once["cues"] for t in (c["start"], c["end"])]
     assert times == sorted(times)
     assert all(c["start"] < c["end"] for c in once["cues"])
