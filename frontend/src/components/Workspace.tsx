@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { isRunning, type Cue, type Project } from '@/api'
 import { CueList } from '@/components/CueList'
+import { ExportMenu } from '@/components/ExportMenu'
 import { GenerateControl } from '@/components/GenerateControl'
 import { JobStatus } from '@/components/JobStatus'
 import { Preview } from '@/components/Preview'
@@ -46,6 +47,9 @@ export function Workspace({ project }: { project: Project }) {
         </Button>
         <h1 className="truncate font-medium">{project.name}</h1>
         <GenerateControl project={project} />
+        <div className="ml-auto">
+          <ExportMenu project={project} />
+        </div>
       </header>
       {error && (
         <p role="alert" className="text-destructive border-b px-4 py-2 text-sm">
