@@ -8,6 +8,7 @@ dependencies = [
     "python-multipart",
     "python-dotenv",
     "openai",
+    "opencc>=1.4.2",
 ]
 
 [dependency-groups]

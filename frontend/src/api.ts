@@ -1,3 +1,25 @@
+export type Cue = {
+  id: string
+  start: number
+  end: number
+  text: string
+  translation: string | null
+}
+
+export type Job = {
+  id: string
+  type: 'generate'
+  status: 'running' | 'done' | 'failed'
+  step: string
+  progress: number
+  message: string
+  error: string | null
+}
+
+export type SourceLanguage = 'auto' | 'zh' | 'en' | 'ja' | 'ko'
+
+export const isRunning = (project: Project) => project.lastJob?.status === 'running'
+
 export type Project = {
   id: string
   name: string
@@ -11,6 +33,8 @@ export type Project = {
     hasAudio: boolean
     codec: string
   }
+  cues?: Cue[]
+  lastJob?: Job
 }
 
 type Check = { ok: boolean; message: string }
@@ -35,6 +59,16 @@ export const api = {
     form.append('file', file)
     return (await request('/api/projects', { method: 'POST', body: form })).json()
   },
+  readProject: async (id: string): Promise<Project> => (await request(`/api/projects/${id}`)).json(),
+  generate: async (id: string, language: SourceLanguage): Promise<{ jobId: string }> => {
+    const response = await request(`/api/projects/${id}/jobs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'generate', params: { language } }),
+    })
+    return response.json()
+  },
+  readJob: async (jobId: string): Promise<Job> => (await request(`/api/jobs/${jobId}`)).json(),
   deleteProject: async (id: string): Promise<void> => {
     await request(`/api/projects/${id}`, { method: 'DELETE' })
   },

@@ -6,11 +6,11 @@
 
 **Status:** ready-for-agent
 
-- [ ] Job runner: in-process thread, one Job at a time, ordered named steps, status/step/progress/message/error persisted with the Project
-- [ ] Job polling endpoint; frontend polls every 1 s, shows step + progress over the preview; video still playable; Cue list locked during a Job
-- [ ] Generate step chain: extract audio (16 kHz mono mp3 32 kbps) → transcribe → shape → save Cues
-- [ ] AI gateway client calls iAI `/audio/transcriptions` with `verbose_json`; language passed when chosen
-- [ ] Basic Cue shaping: segments → Cues with stable IDs, OpenCC `s2twp` for zh
-- [ ] Cue list shows start/end/text; CSS overlay shows the active Cue
-- [ ] Generate disabled with reason when the Project has no audio track
-- [ ] Tests (fake ASR): Simplified input becomes Traditional; Cues have increasing times and unique IDs; Job reaches `done` with progress 1
+- [x] Job runner: in-process thread, one Job at a time, ordered named steps, status/step/progress/message/error persisted with the Project
+- [x] Job polling endpoint; frontend polls every 1 s, shows step + progress over the preview; video still playable; Cue list locked during a Job
+- [x] Generate step chain: extract audio (16 kHz mono mp3 32 kbps) → transcribe → shape → save Cues
+- [x] AI gateway client calls iAI `/audio/transcriptions` with `verbose_json`; language passed when chosen
+- [x] Basic Cue shaping: segments → Cues with stable IDs, OpenCC `s2twp` for zh
+- [x] Cue list shows start/end/text; CSS overlay shows the active Cue
+- [x] Generate disabled with reason when the Project has no audio track
+- [x] Tests (fake ASR): Simplified input becomes Traditional; Cues have increasing times and unique IDs; Job reaches `done` with progress 1

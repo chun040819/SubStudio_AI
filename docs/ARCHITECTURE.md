@@ -50,6 +50,7 @@ SubStudio_AI/
 │   │   ├── projects.py      # project folder + project.json IO
 │   │   ├── jobs.py          # job runner, status, retry
 │   │   ├── media.py         # ffprobe, audio extract, silencedetect, chunking, burn-in
+│   │   ├── generate.py      # Generate Job step chain
 │   │   ├── asr.py           # iAI transcription per Chunk, language lock, merge
 │   │   ├── cues.py          # Cue shaping, snapping, hallucination filter, OpenCC
 │   │   ├── translate.py     # batched ID-locked translation (+ AI Polish)
@@ -100,7 +101,8 @@ SubStudio_AI/
     , "original":    { "sizePct": 5.0, "color": "#FFFFFF" },
     "translation": { "sizePct": 3.8, "color": "#FFE066" }
   },
-  "lastJob": { "id": "...", "type": "generate", "status": "failed", "failedStep": "translate" }
+  "lastJob": { "id": "...", "type": "generate", "status": "failed", "step": "transcribe",
+               "progress": 0.25, "message": "...", "error": "..." }
 }
 ```
 

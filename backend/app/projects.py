@@ -1,4 +1,4 @@
-"""One folder per Project: the source video and `project.json`."""
+"""One folder per Project: the source video, extracted audio and `project.json`."""
 
 import json
 import re
@@ -17,6 +17,13 @@ _MEDIA_TYPES = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/
 
 class ProjectNotFound(Exception):
     pass
+
+
+def _write(path: Path, project: dict) -> None:
+    # Swapped into place so a reader never sees a half-written document.
+    partial = path.with_suffix(".tmp")
+    partial.write_text(json.dumps(project, ensure_ascii=False, indent=2), "utf-8")
+    partial.replace(path)
 
 
 class ProjectStore:
@@ -52,9 +59,7 @@ class ProjectStore:
                 },
             }
             # Written last: a folder without project.json is not a Project.
-            (folder / "project.json").write_text(
-                json.dumps(project, ensure_ascii=False, indent=2), "utf-8"
-            )
+            _write(folder / "project.json", project)
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
             raise
@@ -66,17 +71,23 @@ class ProjectStore:
         return sorted(projects, key=lambda p: p["updatedAt"], reverse=True)
 
     def read(self, project_id: str) -> dict:
-        return json.loads((self._folder(project_id) / "project.json").read_text("utf-8"))
+        return json.loads((self.folder(project_id) / "project.json").read_text("utf-8"))
+
+    def update(self, project_id: str, **fields) -> None:
+        """Replace top-level fields of the Project document."""
+        project = {**self.read(project_id), **fields}
+        project["updatedAt"] = datetime.now(timezone.utc).isoformat()
+        _write(self.folder(project_id) / "project.json", project)
 
     def video(self, project_id: str) -> tuple[Path, str]:
         """Path and media type of the source video."""
-        path = self._folder(project_id) / self.read(project_id)["video"]["file"]
+        path = self.folder(project_id) / self.read(project_id)["video"]["file"]
         return path, _MEDIA_TYPES[path.suffix]
 
     def delete(self, project_id: str) -> None:
-        shutil.rmtree(self._folder(project_id))
+        shutil.rmtree(self.folder(project_id))
 
-    def _folder(self, project_id: str) -> Path:
+    def folder(self, project_id: str) -> Path:
         folder = self._root / project_id
         if not _ID.fullmatch(project_id) or not (folder / "project.json").is_file():
             raise ProjectNotFound(project_id)

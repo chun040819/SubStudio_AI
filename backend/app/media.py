@@ -61,6 +61,21 @@ def probe(ffprobe_bin: str, path: Path) -> VideoInfo:
     )
 
 
+def extract_audio(ffmpeg_bin: str, source: Path, target: Path) -> None:
+    """16 kHz mono mp3 at 32 kbps, on the same clock as the video."""
+    result = _run(
+        [
+            ffmpeg_bin, "-v", "error", "-y", "-i", str(source), "-map", "0:a:0",
+            # Pads a late-starting audio track so times still match the picture.
+            "-af", "aresample=async=1:first_pts=0",
+            "-ac", "1", "-ar", "16000", "-b:a", "32k", str(target),
+        ],
+        "FFMPEG_BIN",
+    )
+    if result.returncode != 0:
+        raise MediaError("The audio track could not be extracted; the file may be damaged")
+
+
 def has_subtitles_filter(ffmpeg_bin: str) -> bool:
     """True when this ffmpeg build includes libass."""
     result = _run([ffmpeg_bin, "-hide_banner", "-filters"], "FFMPEG_BIN")

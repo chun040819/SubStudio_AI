@@ -1,12 +1,30 @@
 """The single boundary to the iAI API (ASR + LLM). Tests replace it with a fake."""
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 from fastapi import Depends
-from openai import APIConnectionError, APIStatusError, AuthenticationError, OpenAI
+from openai import APIError, APIStatusError, AuthenticationError, OpenAI, omit
 
 from app.config import Settings, get_settings
+
+
+class GatewayError(Exception):
+    """An iAI request failed; the message is shown to the user."""
+
+
+_REJECTED = "The iAI gateway rejected the API key"
+_UNREACHABLE = "Cannot reach the iAI gateway; check the network and API_BASE_URL"
+_NO_KEY = "API_KEY is not set in .env"
+
+
+def _reason(error: APIError) -> str:
+    if isinstance(error, AuthenticationError):
+        return _REJECTED
+    if isinstance(error, APIStatusError):
+        return f"The iAI gateway returned HTTP {error.status_code}"
+    return _UNREACHABLE
 
 
 @dataclass(frozen=True)
@@ -18,6 +36,10 @@ class KeyStatus:
 class AIGateway(Protocol):
     def check_key(self) -> KeyStatus: ...
 
+    def transcribe(self, audio: Path, language: str | None) -> dict:
+        """`verbose_json` for one audio file; `language` None means detect."""
+        ...
+
 
 class IAIGateway:
     def __init__(self, settings: Settings) -> None:
@@ -25,22 +47,38 @@ class IAIGateway:
 
     def check_key(self) -> KeyStatus:
         if not self._settings.api_key:
-            return KeyStatus(False, "API_KEY is not set in .env")
-        client = OpenAI(
-            api_key=self._settings.api_key,
-            base_url=self._settings.api_base_url,
-            timeout=8,
-            max_retries=0,
-        )
+            return KeyStatus(False, _NO_KEY)
+        client = self._client(timeout=8, max_retries=0)
         try:
             client.models.list()
-        except AuthenticationError:
-            return KeyStatus(False, "The iAI gateway rejected the API key")
-        except APIConnectionError:
-            return KeyStatus(False, "Cannot reach the iAI gateway; check the network and API_BASE_URL")
-        except APIStatusError as error:
-            return KeyStatus(False, f"The iAI gateway returned HTTP {error.status_code}")
+        except APIError as error:
+            return KeyStatus(False, _reason(error))
         return KeyStatus(True, "API key accepted")
+
+    def transcribe(self, audio: Path, language: str | None) -> dict:
+        if not self._settings.api_key:
+            raise GatewayError(_NO_KEY)
+        client = self._client(timeout=300, max_retries=2)
+        try:
+            with audio.open("rb") as handle:
+                response = client.audio.transcriptions.create(
+                    model=self._settings.asr_model,
+                    file=handle,
+                    response_format="verbose_json",
+                    language=language or omit,
+                )
+        except APIError as error:
+            raise GatewayError(_reason(error)) from None
+        # The gateway sends `duration` as a string, which the SDK model warns about.
+        return response.model_dump(warnings=False)
+
+    def _client(self, timeout: float, max_retries: int) -> OpenAI:
+        return OpenAI(
+            api_key=self._settings.api_key,
+            base_url=self._settings.api_base_url,
+            timeout=timeout,
+            max_retries=max_retries,
+        )
 
 
 def get_gateway(settings: Settings = Depends(get_settings)) -> AIGateway:
