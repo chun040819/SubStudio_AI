@@ -4,9 +4,13 @@
 
 **Blocked by:** #02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Export endpoint returns SRT and VTT for Display Mode `original`
-- [ ] Filename `<project>.<lang>.srt|vtt`
-- [ ] Export menu in the top bar
-- [ ] Tests: SRT/VTT content matches Cues (numbering, timestamp format, ordering); empty Cue list exports a valid empty file
+- [x] Export endpoint returns SRT and VTT for Display Mode `original`
+- [x] Filename `<project>.<lang>.srt|vtt`
+- [x] Export menu in the top bar
+- [x] Tests: SRT/VTT content matches Cues (numbering, timestamp format, ordering); empty Cue list exports a valid empty file
+
+## Comments
+
+- Implemented on integration/mvp-04-06 (commits 5f8cf8c, 39d4825, c5a3a01, review fixes dcdf672)
