@@ -73,7 +73,17 @@ def test_lines_are_short_and_split_at_punctuation(segments, language, expected):
 @pytest.mark.parametrize(
     "segments, expected",
     [
-        pytest.param([seg(0, 10, "Short words.")], [(0, 7, "Short words.")], id="too long clipped to 7 s"),
+        pytest.param(
+            [seg(0, 10, "Short words.")],
+            [(0, 4.545, "Short"), (4.545, 10, "words.")],
+            id="too long split between words, not clipped",
+        ),
+        pytest.param(
+            [seg(0, 20, "one two three four five six")],
+            [(0, 6.667, "one two"), (6.667, 13.333, "three four"), (13.333, 20, "five six")],
+            id="far too long split into pieces of at most 7 s",
+        ),
+        pytest.param([seg(0, 10, "Word.")], [(0, 7, "Word.")], id="single word too long clipped to 7 s"),
         pytest.param(
             [seg(0, 12, "First part here, second part here.")],
             [(0, 5.818, "First part here,"), (5.818, 12, "second part here.")],
@@ -96,8 +106,8 @@ def test_lines_are_short_and_split_at_punctuation(segments, language, expected):
         ),
         pytest.param(
             [seg(0, 0.3, "Alone."), seg(0.6, 3, "This one is quite a long sentence here.")],
-            [(0, 0.6, "Alone."), (0.6, 3, "This one is quite a long sentence here.")],
-            id="short cue not merged past length limit and never overlaps",
+            [(0, 1, "Alone."), (1, 3, "This one is quite a long sentence here.")],
+            id="short cue that cannot merge borrows time from its neighbour",
         ),
     ],
 )

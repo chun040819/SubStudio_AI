@@ -53,3 +53,26 @@ def test_cue_ids_are_never_reused_after_delete_and_add(client, gateway, tmp_path
     again = save(client, project, cues=[*saved["cues"], {"start": 5.0, "end": 6.0, "text": "newer"}]).json()
 
     assert [c["id"] for c in again["cues"]] == ["c_0001", "c_0003", "c_0004"]
+
+
+def test_saving_without_translation_flags_keeps_the_stored_ones(client, gateway, tmp_path):
+    project = generated(client, gateway, tmp_path)
+    cue = {**project["cues"][0], "translation": "你好", "translationEdited": True}
+    save(client, project, cues=[cue, project["cues"][1]])
+
+    bare = {k: cue[k] for k in ("id", "start", "end", "text", "translation")}
+    stored = save(client, project, cues=[{**bare, "start": 0.1}, project["cues"][1]]).json()
+
+    assert stored["cues"][0]["translationEdited"] is True
+    assert stored["cues"][0]["translationStale"] is False
+
+
+def test_editing_text_of_a_translated_cue_marks_translation_stale(client, gateway, tmp_path):
+    project = generated(client, gateway, tmp_path)
+    cue = {**project["cues"][0], "translation": "你好"}
+    save(client, project, cues=[cue, project["cues"][1]])
+
+    stored = save(client, project, cues=[{**cue, "text": "hello"}, project["cues"][1]]).json()
+
+    assert stored["cues"][0]["translationStale"] is True
+    assert stored["cues"][1]["translationStale"] is False
