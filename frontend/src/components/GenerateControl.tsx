@@ -31,6 +31,11 @@ export function GenerateControl({ project }: { project: Project }) {
           onSubmit={() => void generate(language)}
         >
           <h2 className="font-medium">Generate Cues</h2>
+          {(project.cues?.length ?? 0) > 0 && (
+            <p role="alert" className="text-destructive text-sm">
+              This replaces all {project.cues!.length} existing Cues, including your edits.
+            </p>
+          )}
           <label className="flex flex-col gap-1 text-sm">
             Source language
             <select
@@ -49,7 +54,7 @@ export function GenerateControl({ project }: { project: Project }) {
             <Button type="button" variant="ghost" onClick={() => dialog.current?.close()}>
               Cancel
             </Button>
-            <Button type="submit">Generate</Button>
+            <Button type="submit">{project.cues?.length ? 'Replace Cues' : 'Generate'}</Button>
           </div>
         </form>
       </dialog>

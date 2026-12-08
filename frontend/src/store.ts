@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { api, isRunning, type Health, type Project, type SourceLanguage } from '@/api'
+import { api, isNewCue, isRunning, type Cue, type Health, type Project, type SourceLanguage } from '@/api'
 
 type State = {
   health: Health | null
@@ -15,6 +15,12 @@ type State = {
   close: () => void
   remove: (id: string) => Promise<void>
   generate: (language: SourceLanguage) => Promise<void>
+  /** 'saving' covers both the 1 s debounce and the request in flight. */
+  saveState: 'saved' | 'saving' | 'failed'
+  /** Change the open Project's name or Cues; saved 1 s after the last edit. */
+  edit: (fields: { name?: string; cues?: Cue[] }) => void
+  /** Save pending edits now. */
+  flush: () => Promise<void>
   /** Fetch the open Project and, while its Job runs, its progress. */
   refresh: () => Promise<void>
 }
@@ -23,6 +29,12 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 // Only the newest refresh may write, so a slow older one cannot undo it.
 let latestRefresh = 0
+let saveTimer: number | undefined
+// Bumped by every edit, so a save response only replaces Cues nobody touched since.
+let revision = 0
+let saving: Promise<void> = Promise.resolve()
+
+const byStart = (a: Cue, b: Cue) => a.start - b.start
 
 export const useStore = create<State>((set, get) => ({
   health: null,
@@ -30,6 +42,48 @@ export const useStore = create<State>((set, get) => ({
   current: null,
   uploading: false,
   error: null,
+  saveState: 'saved',
+
+  edit: (fields) => {
+    const current = get().current
+    if (!current || isRunning(current)) return
+    revision++
+    set({ current: { ...current, ...fields }, saveState: 'saving' })
+    window.clearTimeout(saveTimer)
+    saveTimer = window.setTimeout(() => void get().flush(), 1000)
+  },
+  flush: async () => {
+    window.clearTimeout(saveTimer)
+    saveTimer = undefined
+    const closing = get().current
+    if (!closing || get().saveState !== 'saving') return saving
+    // Saves run one after another, each reading the Cues as the previous one left
+    // them, so a new Cue is never given two IDs.
+    saving = saving.then(async () => {
+      const open = get().current
+      const sent = open?.id === closing.id ? open : closing
+      const sentRevision = revision
+      try {
+        const saved = await api.saveProject(sent.id, { name: sent.name, cues: sent.cues })
+        const current = get().current
+        if (current?.id !== sent.id) return set({ saveState: 'saved' })
+        if (revision === sentRevision) {
+          set({ current: { ...current, ...saved, lastJob: current.lastJob }, saveState: 'saved' })
+          return
+        }
+        // Edited meanwhile: keep the edits but adopt the IDs handed to new Cues.
+        const known = new Set(sent.cues?.map((cue) => cue.id))
+        const newIds = (saved.cues ?? []).map((cue) => cue.id).filter((id) => !known.has(id))
+        const tmpIds = [...(sent.cues ?? [])].sort(byStart).filter(isNewCue).map((cue) => cue.id)
+        const rename = new Map(tmpIds.map((id, index) => [id, newIds[index]]))
+        const cues = current.cues?.map((cue) => (rename.has(cue.id) ? { ...cue, id: rename.get(cue.id)! } : cue))
+        set({ current: { ...current, cues } })
+      } catch (error) {
+        set({ saveState: 'failed', error: message(error) })
+      }
+    })
+    await saving
+  },
 
   checkHealth: async () => {
     try {
@@ -57,10 +111,11 @@ export const useStore = create<State>((set, get) => ({
       set({ uploading: false })
     }
   },
-  open: (project) => set({ current: project, error: null }),
+  open: (project) => set({ current: project, error: null, saveState: 'saved' }),
   generate: async (language) => {
     const id = get().current?.id
     if (!id) return
+    await get().flush()
     set({ error: null })
     try {
       const { jobId } = await api.generate(id, language)
@@ -86,7 +141,8 @@ export const useStore = create<State>((set, get) => ({
       const job = polling ? await api.readJob(current.lastJob!.id).catch(() => null) : null
       // The finished Job's Cues live in the Project document.
       const next = job?.status === 'running' ? { ...current, lastJob: job } : await api.readProject(current.id)
-      if (stale()) return
+      // Unsaved edits are newer than what the server holds.
+      if (stale() || get().saveState !== 'saved') return
       // A successful poll clears the error left by an earlier failed one.
       set(polling ? { current: next, error: null } : { current: next })
     } catch (error) {
@@ -94,6 +150,7 @@ export const useStore = create<State>((set, get) => ({
     }
   },
   close: () => {
+    void get().flush()
     set({ current: null })
     void get().loadProjects()
   },

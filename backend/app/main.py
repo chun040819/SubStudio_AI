@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import Depends, FastAPI, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 from app import generate, media
 from app.config import REPO_ROOT, Settings, get_settings
@@ -71,6 +71,53 @@ def read_project(
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
     return runner.settle(store, store.read(project_id))
+
+
+class CueEdit(BaseModel):
+    # A Cue added in the editor has no ID yet; the server hands one out.
+    id: str | None = None
+    start: float = Field(ge=0)
+    end: float
+    text: str
+    translation: str | None = None
+    translationStale: bool = False
+    translationEdited: bool = False
+
+    @model_validator(mode="after")
+    def _ordered(self):
+        if self.end <= self.start:
+            raise ValueError("a Cue must end after it starts")
+        return self
+
+
+class ProjectEdit(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    cues: list[CueEdit] | None = None
+
+
+@app.put("/api/projects/{project_id}")
+def save_project(
+    project_id: str,
+    edit: ProjectEdit,
+    store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    with runner.idle(project_id):
+        project = store.read(project_id)
+        fields: dict = {}
+        if edit.name is not None:
+            fields["name"] = edit.name.strip() or project["name"]
+        if edit.cues is not None:
+            next_number = project.get("nextCueNumber", 1)
+            cues = []
+            for cue in sorted(edit.cues, key=lambda c: c.start):
+                if cue.id is None:
+                    cue.id = f"c_{next_number:04d}"
+                    next_number += 1
+                cues.append(cue.model_dump())
+            fields.update(cues=cues, nextCueNumber=next_number)
+        store.update(project_id, **fields)
+    return store.read(project_id)
 
 
 @app.delete("/api/projects/{project_id}", status_code=204)
