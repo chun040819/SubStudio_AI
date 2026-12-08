@@ -1,0 +1,154 @@
+# SubStudio AI — Architecture
+
+See ADRs in [`adr/`](./adr/) for the non-obvious choices.
+
+## 1. Overview
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI[React SPA<br/>Cue editor · Video + CSS overlay · Style panel]
+  end
+  subgraph Mac["Local backend (FastAPI)"]
+    API[REST /api]
+    JOB[Job runner<br/>in-process thread, 1 at a time]
+    FF[ffmpeg-full / ffprobe]
+    FS[(data/projects/&lt;id&gt;/)]
+  end
+  subgraph iAI["iAI gateway (OpenAI-compatible)"]
+    ASR[Asr<br/>/audio/transcriptions]
+    LLM[Furen-std<br/>/chat/completions]
+  end
+  UI -- poll /jobs/id 1s, PUT project --> API
+  UI -- Range GET video --> API
+  API --> JOB
+  JOB --> FF
+  JOB -- ≤4 concurrent Chunks --> ASR
+  JOB -- batches of 40 Cues --> LLM
+  API --> FS
+  JOB --> FS
+```
+
+## 2. Stack
+
+| Layer | Choice |
+|---|---|
+| Frontend | React, Vite, TypeScript, Tailwind CSS, shadcn/ui, Zustand. English UI. Vite dev proxy → `/api`. |
+| Backend | Python 3.12 (uv), FastAPI, `openai` SDK (ASR + LLM), `pysubs2`, `opencc` (`s2twp`), pytest. |
+| Media | `ffmpeg-full` (Homebrew, keg-only, has libass) via `FFMPEG_BIN`; `ffprobe` via `FFPROBE_BIN`. Startup check for `subtitles` filter. |
+| Fonts | Noto Sans TC, Noto Serif TC bundled in repo; served to browser (`@font-face`) and passed to libass (`fontsdir`). |
+
+## 3. Repository layout
+
+```
+SubStudio_AI/
+├── backend/
+│   ├── app/
+│   │   ├── main.py          # FastAPI app, routes
+│   │   ├── config.py        # env vars
+│   │   ├── projects.py      # project folder + project.json IO
+│   │   ├── jobs.py          # job runner, status, retry
+│   │   ├── media.py         # ffprobe, audio extract, silencedetect, chunking, burn-in
+│   │   ├── asr.py           # iAI transcription per Chunk, language lock, merge
+│   │   ├── cues.py          # Cue shaping, snapping, hallucination filter, OpenCC
+│   │   ├── translate.py     # batched ID-locked translation (+ AI Polish)
+│   │   └── subtitles.py     # SRT / VTT / ASS generation
+│   ├── fonts/
+│   ├── tests/
+│   └── pyproject.toml
+├── frontend/
+├── data/projects/           # runtime, gitignored
+├── docs/
+├── GLOSSARY.md
+├── .env.example
+└── README.md
+```
+
+## 4. Data model — `data/projects/<id>/project.json`
+
+```jsonc
+{
+  "id": "p_20261208_ab12",
+  "name": "lecture-01",
+  "createdAt": "...", "updatedAt": "...",
+  "video": {
+    "file": "source.mp4", "durationSec": 1800.0,
+    "width": 1920, "height": 1080, "hasAudio": true, "codec": "h264"
+  },
+  "sourceLang": "zh",            // locked after detection
+  "targetLang": "en" | null,
+  "cues": [
+    {
+      "id": "c_0001",            // stable, never reused
+      "start": 12.34, "end": 15.80,
+      "text": "今天我們要介紹深度學習。",
+      "translation": "Today we will introduce deep learning." | null,
+      "translationStale": false,
+      "translationEdited": false  // manual edit: batch re-translate asks first
+    }
+  ],
+  "displayMode": "original" | "translation" | "bilingual",
+  "style": {
+    "preset": "lecture",
+    "font": "Noto Sans TC", "bold": false,
+    "position": "bottom", "marginPct": 6,
+    "align": "center",
+    "order": "originalFirst" | "translationFirst",
+    "decoration": { "type": "outline", "width": 2, "color": "#000000" }
+               // or { "type": "box", "color": "#000000", "opacity": 0.6 }
+    , "original":    { "sizePct": 5.0, "color": "#FFFFFF" },
+    "translation": { "sizePct": 3.8, "color": "#FFE066" }
+  },
+  "lastJob": { "id": "...", "type": "generate", "status": "failed", "failedStep": "translate" }
+}
+```
+
+Folder: `source.<ext>`, `audio.mp3`, `silences.json`, `chunks/` (raw ASR responses, for resume), `exports/`, `tmp/`.
+
+Size unit rule: `sizePct` = font size as % of video height. ASS uses `PlayResX/Y = video width/height`, so `Fontsize = sizePct/100 × height`; CSS uses `sizePct/100 × rendered video height` px. Margins likewise.
+
+## 5. API
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/health` | ffmpeg/libass + API key check |
+| GET | `/api/projects` | recent list |
+| POST | `/api/projects` | multipart upload → ffprobe → create |
+| GET / PUT / DELETE | `/api/projects/{id}` | read / auto-save (cues, style, displayMode) / delete |
+| GET | `/api/projects/{id}/video` | Range-capable stream |
+| POST | `/api/projects/{id}/jobs` | `{type: generate\|translate\|polish\|render, ...params}` → job id |
+| GET | `/api/jobs/{jobId}` | `{status, step, progress 0–1, message, error}` |
+| POST | `/api/jobs/{jobId}/retry` | resume from failed step |
+| GET | `/api/projects/{id}/export/{srt\|vtt\|ass}?mode=` | subtitle file download |
+| GET | `/api/projects/{id}/exports/{file}` | rendered MP4 download |
+
+## 6. Pipelines
+
+**Generate** (steps: `extract → detect_silence → chunk → transcribe → shape → [translate]`)
+
+1. `ffmpeg` → 16 kHz mono mp3 32 kbps. No audio track → Generate disabled upstream.
+2. `silencedetect` (≈ −35 dB, ≥0.3 s) → `silences.json`. All silent → 0 Cues, "No speech detected".
+3. Chunks ≤25 s cut at longest silence in the last ~8 s before the limit; else energy minimum.
+4. First speech Chunk with `language` unset (or user's choice) → locked `sourceLang`. Remaining Chunks ≤4 concurrent, each 3 retries w/ exponential backoff. Raw responses cached in `chunks/` (retry skips done Chunks). Progress = done/total.
+5. Offset segment times by Chunk start; merge; OpenCC `s2twp` for zh.
+6. Shape Cues: split long segments at punctuation (char-proportional time), enforce length/duration limits, merge too-short, snap edges to speech onset/offset (±1.5 s), drop Cues in silent regions / known hallucination phrases.
+7. Optional translate.
+
+**Translate**: batches of 40 Cues + 5 read-only context Cues each side → `Furen-std`, `response_format: json_object`, `{items:[{id,text}]}`. Validate exact ID set; retry batch once; then per-Cue for missing. Writes `translation` only.
+
+**Render**: frontend sends nothing extra — backend builds ASS from `project.json` (same generator as ASS download) → `ffmpeg -vf subtitles=…:fontsdir=fonts -c:v libx264 -crf 20 -preset veryfast -pix_fmt yuv420p -c:a aac -b:a 192k -progress pipe:1`; progress = `out_time / duration`.
+
+## 7. Preview ↔ export consistency
+
+| Style property | CSS overlay | ASS |
+|---|---|---|
+| Font | `@font-face` bundled Noto | `Fontname` + `fontsdir` |
+| Size | `sizePct × videoHeight` px | `Fontsize` at PlayRes = source |
+| Outline | `-webkit-text-stroke`/`paint-order` or multi text-shadow | `BorderStyle=1`, `Outline`, `OutlineColour` |
+| Box | `background: rgba()` inline span w/ padding | `BorderStyle=3`, `OutlineColour` (alpha) |
+| Position / align | absolute container, `marginPct × height` | `Alignment` (numpad) + `MarginV` |
+| Bilingual | two stacked spans | one Dialogue, `\N`, `{\rTranslation}` |
+
+## 8. Configuration (`.env`)
+
+`API_KEY`, `API_BASE_URL=https://www.iai.nkust.edu.tw/aihub/v1`, `ASR_MODEL=Asr`, `LLM_MODEL=Furen-std`, `FFMPEG_BIN`, `FFPROBE_BIN`, `DATA_DIR=./data`.
