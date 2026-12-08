@@ -79,6 +79,12 @@ def test_lines_are_short_and_split_at_punctuation(segments, language, expected):
             id="too long split between words, not clipped",
         ),
         pytest.param(
+            # No punctuation; 27 chars over 20 s would outlast 7 s, so split into words:
+            # 22 chars -> 20/22 s per char. Join while chars (minus space) * 20/22 <= 7:
+            # "one two" (6 -> 5.45 s), "three" ("three four" 9 -> 8.2 s, too long),
+            # "four" ("four five" 8 -> 7.3 s, too long), "five six" (7 -> 6.4 s).
+            # Re-time by line length incl. spaces: 7+5+4+8 = 24 chars -> 20/24 s per char,
+            # so edges after 7, 12, 16 chars = 5.833, 10, 13.333, then 20.
             [seg(0, 20, "one two three four five six")],
             [(0, 5.833, "one two"), (5.833, 10, "three"), (10, 13.333, "four"), (13.333, 20, "five six")],
             id="far too long split into pieces of at most 7 s",
@@ -108,6 +114,18 @@ def test_lines_are_short_and_split_at_punctuation(segments, language, expected):
             [seg(0, 0.3, "Alone."), seg(0.6, 3, "This one is quite a long sentence here.")],
             [(0, 1, "Alone."), (1, 3, "This one is quite a long sentence here.")],
             id="short cue that cannot merge borrows time from its neighbour",
+        ),
+        pytest.param(
+            [
+                seg(0, 1.5, "A sentence that is almost forty chars."),
+                seg(1.5, 1.8, "Tiny."),
+                seg(1.8, 3, "Another sentence of almost forty chars."),
+            ],
+            [
+                (0, 1.8, "A sentence that is almost forty chars.\nTiny."),
+                (1.8, 3, "Another sentence of almost forty chars."),
+            ],
+            id="short cue that can neither merge nor borrow joins nearer neighbour on a new line",
         ),
     ],
 )

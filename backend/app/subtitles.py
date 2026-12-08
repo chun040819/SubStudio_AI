@@ -24,10 +24,10 @@ _STYLES = {"srt": _Style(",", True, ""), "vtt": _Style(".", False, "WEBVTT\n")}
 
 
 def render(cues: list[dict], kind: Format) -> str:
-    """Original-text subtitle file. Cues are stored in time order (see save_project)."""
+    """Original-text subtitle file, numbered in time order whatever order Cues arrive in."""
     style = _STYLES[kind]
     blocks = []
-    for number, cue in enumerate(cues, start=1):
+    for number, cue in enumerate(sorted(cues, key=lambda c: c["start"]), start=1):
         timing = f"{_timestamp(cue['start'], style.separator)} --> {_timestamp(cue['end'], style.separator)}"
         lines = [str(number), timing] if style.numbered else [timing]
         blocks.append("\n".join([*lines, cue["text"]]) + "\n")

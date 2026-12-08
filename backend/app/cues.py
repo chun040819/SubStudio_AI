@@ -236,6 +236,17 @@ def _merge_short(spans: list[Span], rules: LineRules) -> list[Span]:
                 following = spans[index + 1]
             limit_end = following.start if following else float("inf")
             span = span._replace(end=max(span.end, min(wanted, limit_end)))
+            if span.end - span.start < _SHORT_SECONDS and (result or following):
+                # Last resort: join the nearer neighbour on an extra line.
+                before = span.start - result[-1].end if result else float("inf")
+                after = following.start - span.end if following else float("inf")
+                if before <= after:
+                    last = result[-1]
+                    result[-1] = Span(last.start, span.end, last.text + "\n" + span.text)
+                else:
+                    spans[index + 1] = Span(span.start, following.end, span.text + "\n" + following.text)
+                index += 1
+                continue
         result.append(span)
         index += 1
     return result

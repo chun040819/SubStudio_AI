@@ -1,3 +1,4 @@
+from app.subtitles import render
 from tests.test_generate import generate, new_project, segments
 
 
@@ -51,3 +52,12 @@ def test_unknown_format_or_mode_is_rejected(client, tmp_path):
 
     assert export(client, project, "doc").status_code == 422
     assert export(client, project, "srt", mode="bilingual").status_code == 422
+
+
+def test_export_orders_cues_by_start_even_when_given_unsorted():
+    cues = [{"start": 3.5, "end": 5.25, "text": "Second"}, {"start": 0.0, "end": 1.2, "text": "First"}]
+
+    assert render(cues, "srt") == (
+        "1\n00:00:00,000 --> 00:00:01,200\nFirst\n\n"
+        "2\n00:00:03,500 --> 00:00:05,250\nSecond\n"
+    )
