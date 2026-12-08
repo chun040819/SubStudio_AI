@@ -1,6 +1,7 @@
 """Transcribe Chunks: cached, retried, a few at a time, in one locked language."""
 
 import json
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -16,15 +17,12 @@ _RETRIES = 3
 # A Chunk with less sound than this is silence; sending it only invites hallucinations.
 _MIN_SPEECH_SEC = 0.1
 
-Chunk = tuple[float, float]
-
-
 def transcribe(
     settings: Settings,
     gateway: AIGateway,
     audio: Path,
     cache: Path,
-    chunks: list[Chunk],
+    chunks: list[media.Chunk],
     silences: list[media.Silence],
     language: str | None,
     on_progress: Callable[[int, int], None],
@@ -37,12 +35,13 @@ def transcribe(
     cache.mkdir(exist_ok=True)
     pending = [chunk for chunk in chunks if _has_speech(chunk, silences)]
     total = len(pending)
-    responses: dict[Chunk, dict] = {}
+    responses: dict[media.Chunk, dict] = {}
     failed = threading.Event()
 
-    def one(chunk: Chunk, requested: str | None) -> dict | None:
+    def one(chunk: media.Chunk, requested: str | None) -> dict | None:
         name = f"{round(chunk[0] * 1000)}-{round(chunk[1] * 1000)}-{requested or 'auto'}"
-        saved = cache / f"{name}.json"
+        # Another model's answers must not be mixed into this run.
+        saved = cache / f"{name}-{re.sub(r'[^A-Za-z0-9]', '_', settings.asr_model)}.json"
         if saved.is_file():
             return json.loads(saved.read_text("utf-8"))
         if failed.is_set():
@@ -54,12 +53,14 @@ def transcribe(
         except BaseException:
             failed.set()
             raise
+        finally:
+            piece.unlink(missing_ok=True)
         partial = saved.with_suffix(".tmp")
         partial.write_text(json.dumps(response, ensure_ascii=False), "utf-8")
         partial.replace(saved)
         return response
 
-    def done(chunk: Chunk, response: dict) -> None:
+    def done(chunk: media.Chunk, response: dict) -> None:
         responses[chunk] = response
         on_progress(len(responses), total)
 
@@ -103,18 +104,18 @@ def _request(
     return gateway.transcribe(piece, language)
 
 
-def _has_speech(chunk: Chunk, silences: list[media.Silence]) -> bool:
+def _has_speech(chunk: media.Chunk, silences: list[media.Silence]) -> bool:
     start, end = chunk
     quiet = sum(max(0.0, min(b, end) - max(a, start)) for a, b in silences)
     return end - start - quiet >= _MIN_SPEECH_SEC
 
 
-def _merge(responses: dict[Chunk, dict]) -> list[dict]:
+def _merge(responses: dict[media.Chunk, dict]) -> list[dict]:
     merged = []
     for (start, end), response in sorted(responses.items()):
         for segment in response.get("segments") or []:
             # The ASR can report times past the audio it was given.
-            if segment["start"] >= end - start:
+            if segment["start"] >= end - start or not segment["text"].strip():
                 continue
             merged.append(
                 {

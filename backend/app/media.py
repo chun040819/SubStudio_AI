@@ -79,6 +79,7 @@ def extract_audio(ffmpeg_bin: str, source: Path, target: Path) -> None:
 
 
 Silence = tuple[float, float]
+Chunk = tuple[float, float]
 
 CHUNK_LIMIT_SEC = 25.0
 _CUT_WINDOW_SEC = 8.0
@@ -112,7 +113,7 @@ def detect_silences(ffmpeg_bin: str, audio: Path, length: float) -> list[Silence
     return silences
 
 
-def plan_chunks(ffmpeg_bin: str, audio: Path, length: float, silences: list[Silence]) -> list[tuple[float, float]]:
+def plan_chunks(ffmpeg_bin: str, audio: Path, length: float, silences: list[Silence]) -> list[Chunk]:
     """Back-to-back (start, end) Chunks of at most 25 s, cut where nobody is speaking."""
     chunks = []
     start = 0.0

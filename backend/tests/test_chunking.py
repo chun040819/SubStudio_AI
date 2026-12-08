@@ -65,7 +65,24 @@ def test_an_edge_far_from_any_pause_is_left_alone(client, gateway, tmp_path):
 
     _, project = generate(client, project_with(client, tmp_path, ((12, 0.5),)), "en")
 
-    assert times(project) == [(0.0, 4.0, "first"), (4.0, 8.0, "second")]
+    assert times(project) == [(0.4, 4.0, "first"), (4.0, 8.0, "second")]
+
+
+def test_a_blank_segment_does_not_take_the_pause_from_a_real_cue(client, gateway, tmp_path):
+    parts = ((3, 0), (4, 0.5))
+    gateway.transcript = segments((3.0, 3.5, "  "), (3.8, 6, "words"))
+
+    _, project = generate(client, project_with(client, tmp_path, parts), "en")
+
+    assert [start for start, _, _ in times(project)] == pytest.approx([3], abs=0.1)
+
+
+def test_a_detected_language_outside_the_menu_is_locked_too(client, gateway, tmp_path):
+    gateway.transcript = segments((1, 3, "bonjour"), language="french")
+
+    generate(client, project_with(client, tmp_path, THREE_CHUNKS))
+
+    assert [language for _, language in gateway.requests] == [None, "fr", "fr"]
 
 
 def test_the_language_of_the_first_speech_chunk_is_locked_for_the_rest(client, gateway, tmp_path):

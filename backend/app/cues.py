@@ -10,6 +10,8 @@ _KANA = re.compile(r"[぀-ヿ]")
 _LANGUAGES = {
     "chinese": "zh", "mandarin": "zh", "cantonese": "zh", "yue": "zh",
     "english": "en", "japanese": "ja", "korean": "ko",
+    "french": "fr", "german": "de", "spanish": "es", "italian": "it", "portuguese": "pt",
+    "russian": "ru", "vietnamese": "vi", "thai": "th", "indonesian": "id", "malay": "ms",
 }
 _MIN_SECONDS = 0.1
 _SNAP_SECONDS = 1.5
@@ -29,11 +31,9 @@ def language_code(reported: str | None, segments: list[dict]) -> str | None:
 def snap(segments: list[dict], silences: list[tuple[float, float]], length: float) -> list[dict]:
     """Move segment edges onto nearby moments where speech starts or stops."""
     ordered = sorted(segments, key=lambda s: s["start"])
-    # Speech runs between consecutive silences.
-    edges = [0.0, *(t for silence in silences for t in silence), length]
-    speech = [(a, b) for a, b in zip(edges[::2], edges[1::2]) if b > a]
-    starts = _claims([s["start"] for s in ordered], [onset for onset, _ in speech])
-    ends = _claims([s["end"] for s in ordered], [offset for _, offset in speech])
+    # Speech starts where a pause ends. The file's own edges are not pauses.
+    starts = _claims([s["start"] for s in ordered], [end for _, end in silences if end < length])
+    ends = _claims([s["end"] for s in ordered], [start for start, _ in silences if start > 0])
     snapped = []
     for index, segment in enumerate(ordered):
         start = starts[index] if index in starts else segment["start"]

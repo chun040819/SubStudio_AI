@@ -36,7 +36,7 @@ def steps(
     # What each step hands to the later ones.
     length = 0.0
     silences: list[media.Silence] = []
-    chunks: list[asr.Chunk] = []
+    chunks: list[media.Chunk] = []
     segments: list[dict] = []
     language: str | None = None
     shaped: list[dict] = []
