@@ -1,11 +1,12 @@
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from app import generate, media
+from app import generate, media, subtitles
 from app.config import REPO_ROOT, Settings, get_settings
 from app.gateway import AIGateway, get_gateway
 from app.jobs import JobBusy, JobNotFound, JobRunner, get_runner
@@ -114,3 +115,20 @@ def read_job(
 def stream_video(project_id: str, store: ProjectStore = Depends(get_store)) -> FileResponse:
     path, media_type = store.video(project_id)
     return FileResponse(path, media_type=media_type)
+
+
+@app.get("/api/projects/{project_id}/export/{kind}")
+def export_subtitles(
+    project_id: str,
+    kind: subtitles.Format,
+    mode: Literal["original"] = "original",
+    store: ProjectStore = Depends(get_store),
+) -> Response:
+    project = store.read(project_id)
+    # Percent-encoded so non-ASCII Project names survive the latin-1 header.
+    name = quote(subtitles.filename(project, kind))
+    return Response(
+        subtitles.render(project.get("cues") or [], kind),
+        media_type=subtitles.MEDIA_TYPES[kind],
+        headers={"Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{name}"},
+    )
