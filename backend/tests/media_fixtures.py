@@ -1,0 +1,75 @@
+"""Fixture media generated at test time with real ffmpeg and macOS `say`."""
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from app.config import load_settings
+
+_settings = load_settings()
+FFMPEG = shutil.which(_settings.ffmpeg_bin) or shutil.which("ffmpeg") or "ffmpeg"
+FFPROBE = shutil.which(_settings.ffprobe_bin) or shutil.which("ffprobe") or "ffprobe"
+
+LANDSCAPE = (320, 180)
+PORTRAIT = (180, 320)
+
+
+def _ffmpeg(*args: str) -> None:
+    subprocess.run([FFMPEG, "-v", "error", "-y", *args], check=True)
+
+
+def _video_source(size: tuple[int, int], seconds: float) -> list[str]:
+    return ["-f", "lavfi", "-i", f"testsrc=size={size[0]}x{size[1]}:rate=10:duration={seconds}"]
+
+
+def speech(path: Path, size: tuple[int, int] = LANDSCAPE) -> Path:
+    """Video whose audio track is synthesised speech."""
+    voice = path.with_suffix(".aiff")
+    subprocess.run(["say", "-o", os.fspath(voice), "Hello, this is a subtitle test."], check=True)
+    _ffmpeg(*_video_source(size, 3), "-i", os.fspath(voice), "-shortest", "-pix_fmt", "yuv420p", os.fspath(path))
+    return path
+
+
+def silent(path: Path, size: tuple[int, int] = LANDSCAPE) -> Path:
+    """Video with an audio track that contains only silence."""
+    _ffmpeg(
+        *_video_source(size, 2), "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono",
+        "-shortest", "-pix_fmt", "yuv420p", os.fspath(path),
+    )
+    return path
+
+
+def no_audio(path: Path, size: tuple[int, int] = LANDSCAPE) -> Path:
+    _ffmpeg(*_video_source(size, 2), "-pix_fmt", "yuv420p", os.fspath(path))
+    return path
+
+
+def rotated(path: Path) -> Path:
+    """Phone-style portrait clip: stored landscape with a 90 degree display matrix."""
+    flat = no_audio(path.with_name(f"flat-{path.name}"))
+    _ffmpeg("-display_rotation", "90", "-i", os.fspath(flat), "-c", "copy", os.fspath(path))
+    return path
+
+
+def streamed_webm(path: Path) -> Path:
+    """WebM written to a pipe, like a browser recorder: no duration in the header."""
+    result = subprocess.run(
+        [FFMPEG, "-v", "error", *_video_source(LANDSCAPE, 2), "-c:v", "libvpx", "-f", "webm", "pipe:1"],
+        check=True, capture_output=True,
+    )
+    path.write_bytes(result.stdout)
+    return path
+
+
+def audio_only(path: Path) -> Path:
+    _ffmpeg("-f", "lavfi", "-i", "sine=duration=1", os.fspath(path))
+    return path
+
+
+def corrupt(path: Path) -> Path:
+    """A valid MP4 cut off before its index, as left by an interrupted copy."""
+    whole = no_audio(path.with_name(f"whole-{path.name}"))
+    data = whole.read_bytes()
+    path.write_bytes(data[: len(data) // 2])
+    return path
