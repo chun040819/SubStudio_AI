@@ -1,10 +1,13 @@
 export type Cue = {
+  /** `tmp_…` on a Cue added in the editor until the server gives it a real ID. */
   id: string
   start: number
   end: number
   text: string
   translation: string | null
 }
+
+export const isNewCue = (cue: Cue) => cue.id.startsWith('tmp_')
 
 export type Job = {
   id: string
@@ -65,6 +68,15 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ type: 'generate', params: { language } }),
+    })
+    return response.json()
+  },
+  saveProject: async (id: string, edit: { name: string; cues?: Cue[] }): Promise<Project> => {
+    const cues = edit.cues?.map((cue) => (isNewCue(cue) ? { ...cue, id: null } : cue))
+    const response = await request(`/api/projects/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...edit, cues }),
     })
     return response.json()
   },

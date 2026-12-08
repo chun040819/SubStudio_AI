@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { isRunning, type Cue, type Project } from '@/api'
 import { CueList } from '@/components/CueList'
 import { ExportMenu } from '@/components/ExportMenu'
@@ -10,6 +10,37 @@ import { formatDuration } from '@/lib/format'
 import { useStore } from '@/store'
 
 const NO_CUES: Cue[] = []
+
+function ProjectName({ name, locked }: { name: string; locked: boolean }) {
+  const edit = useStore((s) => s.edit)
+  const [draft, setDraft] = useState(name)
+  const commit = () => {
+    const trimmed = draft.trim()
+    if (trimmed && trimmed !== name) edit({ name: trimmed })
+    else setDraft(name)
+  }
+  return (
+    <input
+      aria-label="Project name"
+      value={draft}
+      disabled={locked}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+      className="min-w-0 truncate rounded bg-transparent px-1 font-medium hover:bg-accent focus:bg-background"
+    />
+  )
+}
+
+function SaveIndicator() {
+  const state = useStore((s) => s.saveState)
+  const label = { saved: 'Saved', saving: 'Saving…', failed: 'Not saved' }[state]
+  return (
+    <span aria-live="polite" className={`text-xs ${state === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
+      {label}
+    </span>
+  )
+}
 
 export function Workspace({ project }: { project: Project }) {
   const close = useStore((s) => s.close)
@@ -45,7 +76,8 @@ export function Workspace({ project }: { project: Project }) {
         <Button variant="ghost" onClick={close}>
           ← Projects
         </Button>
-        <h1 className="truncate font-medium">{project.name}</h1>
+        <ProjectName key={project.name} name={project.name} locked={running} />
+        <SaveIndicator />
         <GenerateControl project={project} />
         <div className="ml-auto">
           <ExportMenu project={project} />

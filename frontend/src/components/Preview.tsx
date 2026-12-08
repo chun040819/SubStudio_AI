@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, type Cue, type Project } from '@/api'
+import { player } from '@/lib/player'
 
 // Default Subtitle Style; sizes are % of video height so they match the later ASS export.
 const SIZE_PCT = 5
@@ -24,6 +25,23 @@ export function Preview({ project, cues }: { project: Project; cues: Cue[] }) {
     observer.observe(element)
     return () => observer.disconnect()
   }, [width, height])
+
+  useEffect(() => {
+    player.video = video.current
+    // Space plays and pauses, except while typing.
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement
+      if (event.code !== 'Space' || target.closest('input, textarea, select, button, [contenteditable]')) return
+      event.preventDefault()
+      const element = video.current
+      if (element) void (element.paused ? element.play() : element.pause())
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      player.video = null
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [])
 
   // Checked every frame: `timeupdate` fires too rarely to keep captions in sync.
   useEffect(() => {
