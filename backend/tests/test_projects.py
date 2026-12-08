@@ -64,6 +64,12 @@ def _disguised_avi(path: Path) -> Path:
     return media.no_audio(path.with_suffix(".avi")).rename(path)
 
 
+def _unknown_codec(path: Path) -> Path:
+    data = media.no_audio(path.with_name(f"known-{path.name}")).read_bytes()
+    path.write_bytes(data.replace(b"avc1", b"zzzz"))
+    return path
+
+
 @pytest.mark.parametrize(
     "make, reason",
     [
@@ -72,8 +78,9 @@ def _disguised_avi(path: Path) -> Path:
         (lambda tmp: media.audio_only(tmp / "song.mp4"), "no video"),
         (lambda tmp: _disguised_avi(tmp / "old.mp4"), "MP4, MOV or WebM"),
         (lambda tmp: media.no_audio(tmp / "clip.mkv"), "MP4, MOV or WebM"),
+        (lambda tmp: _unknown_codec(tmp / "odd.mp4"), "codec"),
     ],
-    ids=["truncated", "garbage", "audio-only", "disguised-avi", "unsupported-extension"],
+    ids=["truncated", "garbage", "audio-only", "disguised-avi", "unsupported-extension", "unknown-codec"],
 )
 def test_unusable_files_are_rejected_with_a_reason_and_leave_no_project(client, tmp_path, make, reason):
     response = upload(client, make(tmp_path))

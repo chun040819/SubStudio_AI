@@ -46,6 +46,7 @@ SubStudio_AI/
 │   ├── app/
 │   │   ├── main.py          # FastAPI app, routes
 │   │   ├── config.py        # env vars
+│   │   ├── gateway.py       # only boundary to the iAI API (faked in tests)
 │   │   ├── projects.py      # project folder + project.json IO
 │   │   ├── jobs.py          # job runner, status, retry
 │   │   ├── media.py         # ffprobe, audio extract, silencedetect, chunking, burn-in

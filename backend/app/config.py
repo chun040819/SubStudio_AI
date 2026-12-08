@@ -21,8 +21,8 @@ class Settings:
 
 
 def _default_bin(name: str) -> str:
-    bundled = FFMPEG_FULL / name
-    return str(bundled) if bundled.exists() else name
+    keg = FFMPEG_FULL / name
+    return str(keg) if keg.exists() else name
 
 
 def load_settings() -> Settings:

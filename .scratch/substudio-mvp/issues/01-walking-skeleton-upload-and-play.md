@@ -4,14 +4,22 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Backend (uv, Python 3.12, FastAPI) and frontend (Vite + React + TS + Tailwind + shadcn/ui + Zustand) scaffolded; dev proxy routes `/api` to backend
-- [ ] `.env` read for `API_KEY`, `API_BASE_URL`, `ASR_MODEL`, `LLM_MODEL`, `FFMPEG_BIN`, `FFPROBE_BIN`, `DATA_DIR`; nothing secret reaches the browser
-- [ ] Health endpoint reports ffmpeg `subtitles` filter availability and API key validity; UI shows a warning banner when either fails
-- [ ] Upload of MP4/MOV/WebM creates a Project with ffprobe metadata (duration, width, height, hasAudio, codec); unreadable file rejected with a reason
-- [ ] Video streamed with HTTP Range support; portrait and landscape both preview uncropped
-- [ ] Home screen lists recent Projects; open and delete work
-- [ ] Bundled Noto Sans TC / Noto Serif TC fonts present for later style work
-- [ ] Test harness: API tests via FastAPI test client; fake AI gateway via dependency override; fixture generator makes speech (macOS `say`), silent, no-audio, corrupt, portrait and landscape media
-- [ ] Tests: upload valid/corrupt files, list/delete Projects, Range request returns 206
+- [x] Backend (uv, Python 3.12, FastAPI) and frontend (Vite + React + TS + Tailwind + shadcn/ui + Zustand) scaffolded; dev proxy routes `/api` to backend
+- [x] `.env` read for `API_KEY`, `API_BASE_URL`, `ASR_MODEL`, `LLM_MODEL`, `FFMPEG_BIN`, `FFPROBE_BIN`, `DATA_DIR`; nothing secret reaches the browser
+- [x] Health endpoint reports ffmpeg `subtitles` filter availability and API key validity; UI shows a warning banner when either fails
+- [x] Upload of MP4/MOV/WebM creates a Project with ffprobe metadata (duration, width, height, hasAudio, codec); unreadable file rejected with a reason
+- [x] Video streamed with HTTP Range support; portrait and landscape both preview uncropped
+- [x] Home screen lists recent Projects; open and delete work
+- [x] Bundled Noto Sans TC / Noto Serif TC fonts present for later style work
+- [x] Test harness: API tests via FastAPI test client; fake AI gateway via dependency override; fixture generator makes speech (macOS `say`), silent, no-audio, corrupt, portrait and landscape media
+- [x] Tests: upload valid/corrupt files, list/delete Projects, Range request returns 206
+
+## Comments
+
+Left open from review (2026-12-08):
+
+- A truncated faststart MP4 or WebM passes ffprobe's header check and becomes a Project (candidate for #10).
+- Non-square pixels (`sample_aspect_ratio`) are ignored in stored width/height (check in #09).
+- An MKV renamed to `.webm`/`.mp4` is accepted.

@@ -10,7 +10,7 @@ from tests import media_fixtures
 
 
 class FakeGateway:
-    """Stands in for the iAI API: the only substitution tests make."""
+    """Stands in for the iAI API."""
 
     def __init__(self) -> None:
         self.key_status = KeyStatus(ok=True, message="API key accepted")

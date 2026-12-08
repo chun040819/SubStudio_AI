@@ -6,6 +6,8 @@ from app.main import app
 
 
 def _stub_ffmpeg(tmp_path, filters: str) -> str:
+    """Exception to "ffmpeg is real": one machine cannot hold both a build with
+    libass and one without, so the filter listing is scripted."""
     stub = tmp_path / "ffmpeg"
     stub.write_text(f"#!/bin/sh\ncat <<'END'\n{filters}\nEND\n")
     stub.chmod(0o755)

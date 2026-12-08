@@ -48,13 +48,16 @@ def probe(ffprobe_bin: str, path: Path) -> VideoInfo:
         raise MediaError("The video could not be read: its resolution is unknown")
     if _rotation(video) % 180 == 90:
         width, height = height, width
+    codec = video.get("codec_name")
+    if not codec:
+        raise MediaError("The video uses a codec that ffmpeg does not recognise")
     duration = data["format"].get("duration")
     return VideoInfo(
         duration_sec=float(duration) if duration else _last_packet_time(ffprobe_bin, path),
         width=width,
         height=height,
         has_audio=any(s.get("codec_type") == "audio" for s in streams),
-        codec=video["codec_name"],
+        codec=codec,
     )
 
 
