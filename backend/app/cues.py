@@ -1,6 +1,7 @@
 """Cue shaping: a pure function from ASR segments to Cues."""
 
 import re
+from typing import NamedTuple
 
 from opencc import OpenCC
 
@@ -60,9 +61,14 @@ def _claims(times: list[float], targets: list[float]) -> dict[int, float]:
 _MAX_SECONDS = 7.0
 _SHORT_SECONDS = 1.0
 _MERGE_GAP = 1.0
+# A segment counts as phantom when at least this share of it lies in silence.
 _SILENT_SHARE = 0.8
 _CJK = {"zh", "ja"}
+# Characters per line. Japanese shares the Chinese limit for now (MVP scope).
+_CJK_LINE_LIMIT = 16
+_LATIN_LINE_LIMIT = 42
 _BREAK = re.compile(r"(?<=[，。！？、；：…])|(?<=[,.!?;:])\s+")
+# Known ASR hallucinations, dropped in every language (MVP scope).
 _PHRASES = [
     "thanks for watching", "thank you for watching", "please subscribe",
     "subscribe to my channel", "like and subscribe", "see you next time",
@@ -79,6 +85,32 @@ def _key(text: str) -> str:
 _HALLUCINATIONS = {_key(p) for p in _PHRASES}
 
 
+class Span(NamedTuple):
+    start: float
+    end: float
+    text: str
+
+
+class LineRules(NamedTuple):
+    """How long a line may be and how its words join, per language."""
+
+    limit: int
+    joiner: str
+
+    @classmethod
+    def for_language(cls, language: str | None) -> "LineRules":
+        if language in _CJK:
+            return cls(_CJK_LINE_LIMIT, "")
+        return cls(_LATIN_LINE_LIMIT, " ")
+
+    def words(self, text: str) -> list[str]:
+        return text.split(" ") if self.joiner else list(text)
+
+
+def mint_cue_id(number: int) -> str:
+    return f"c_{number:04d}"
+
+
 def shape(
     segments: list[dict],
     language: str | None,
@@ -88,12 +120,11 @@ def shape(
     """Readable Cues in time order, never overlapping, numbered from `first_number`.
 
     Lines fit the language's length limit, Cues last 1-7 s, long segments split at
-    punctuation with char-proportional timing, and phantoms in silence are dropped.
+    punctuation (then between words) with char-proportional timing, and phantoms in
+    silence are dropped.
     """
-    cjk = language in _CJK
-    limit = 16 if cjk else 42
-    joiner = "" if cjk else " "
-    spans: list[list] = []
+    rules = LineRules.for_language(language)
+    spans: list[Span] = []
     previous_end = 0.0
     for segment in sorted(segments, key=lambda s: s["start"]):
         text = " ".join(segment["text"].split())
@@ -103,24 +134,22 @@ def shape(
             continue
         start = max(segment["start"], previous_end)
         end = max(segment["end"], start + _MIN_SECONDS)
-        for piece in _split(text, start, end, limit, joiner):
-            spans.append(piece)
+        spans.extend(_split(text, start, end, rules))
         previous_end = end
-    spans = _merge_short(spans, limit, joiner)
-    cues = []
-    for index, (start, end, text) in enumerate(spans):
-        cues.append(
-            {
-                "id": f"c_{first_number + index:04d}",
-                "start": round(start, 3),
-                "end": round(min(end, start + _MAX_SECONDS), 3),
-                "text": text,
-                "translation": None,
-                "translationStale": False,
-                "translationEdited": False,
-            }
-        )
-    return cues
+    spans = _merge_short(spans, rules)
+    return [
+        {
+            "id": mint_cue_id(first_number + index),
+            "start": round(span.start, 3),
+            # A single word longer than 7 s cannot be split, so it is clipped.
+            "end": round(min(span.end, span.start + _MAX_SECONDS), 3),
+            "text": span.text,
+            "translation": None,
+            "translationStale": False,
+            "translationEdited": False,
+        }
+        for index, span in enumerate(spans)
+    ]
 
 
 def _silent(segment: dict, silences) -> bool:
@@ -131,19 +160,21 @@ def _silent(segment: dict, silences) -> bool:
     return hushed >= _SILENT_SHARE * length
 
 
-def _split(text: str, start: float, end: float, limit: int, joiner: str) -> list[list]:
+def _split(text: str, start: float, end: float, rules: LineRules) -> list[Span]:
     """Pack clauses into lines that fit both limits; time each by its share of characters."""
     units = [u.strip() for u in _BREAK.split(text) if u.strip()]
     pieces: list[str] = []
     for unit in units:
-        pieces.extend(_cut(unit, limit, joiner) if len(unit) > limit else [unit])
-    total = sum(len(p) for p in pieces)
-    seconds = (end - start) / total
+        pieces.extend(_cut(unit, rules) if len(unit) > rules.limit else [unit])
+    seconds = (end - start) / sum(len(p) for p in pieces)
+    # A clause that would outlast a Cue is broken into words so no speech is clipped.
+    pieces = [w for p in pieces for w in (rules.words(p) if len(p) * seconds > _MAX_SECONDS else [p]) if w]
+    seconds = (end - start) / sum(len(p) for p in pieces)
     lines: list[str] = []
     for piece in pieces:
         if lines:
-            joined = lines[-1] + joiner + piece
-            if len(joined) <= limit and (len(joined) - len(joiner)) * seconds <= _MAX_SECONDS:
+            joined = lines[-1] + rules.joiner + piece
+            if len(joined) <= rules.limit and (len(joined) - len(rules.joiner)) * seconds <= _MAX_SECONDS:
                 lines[-1] = joined
                 continue
         lines.append(piece)
@@ -152,51 +183,59 @@ def _split(text: str, start: float, end: float, limit: int, joiner: str) -> list
     for line in lines:
         begin = start + seconds * done
         done += len(line)
-        spans.append([begin, start + seconds * done, line])
-    spans[-1][1] = end
+        spans.append(Span(begin, start + seconds * done, line))
+    spans[-1] = spans[-1]._replace(end=end)
     return spans
 
 
-def _cut(unit: str, limit: int, joiner: str) -> list[str]:
+def _cut(unit: str, rules: LineRules) -> list[str]:
     """A clause too long for one line: break between words, or mid-word as a last resort."""
-    words = unit.split(" ") if joiner else list(unit)
     lines: list[str] = []
-    for word in words:
-        while len(word) > limit:
-            lines.append(word[:limit])
-            word = word[limit:]
-        if lines and len(lines[-1] + joiner + word) <= limit:
-            lines[-1] += joiner + word
+    for word in rules.words(unit):
+        while len(word) > rules.limit:
+            lines.append(word[: rules.limit])
+            word = word[rules.limit :]
+        if lines and len(lines[-1] + rules.joiner + word) <= rules.limit:
+            lines[-1] += rules.joiner + word
         else:
             lines.append(word)
     return lines
 
 
-def _merge_short(spans: list[list], limit: int, joiner: str) -> list[list]:
-    """Fold Cues under a second into a neighbour, else stretch them toward a second."""
-    def fits(a: list, b: list) -> bool:
+def _merge_short(spans: list[Span], rules: LineRules) -> list[Span]:
+    """Fold Cues under a second into a neighbour, else take time from the gap or the next Cue."""
+
+    def fits(a: Span, b: Span) -> bool:
         return (
-            b[0] - a[1] <= _MERGE_GAP
-            and len(a[2] + joiner + b[2]) <= limit
-            and b[1] - a[0] <= _MAX_SECONDS
+            b.start - a.end <= _MERGE_GAP
+            and len(a.text + rules.joiner + b.text) <= rules.limit
+            and b.end - a.start <= _MAX_SECONDS
         )
 
-    result: list[list] = []
+    def joined(a: Span, b: Span) -> Span:
+        return Span(a.start, b.end, a.text + rules.joiner + b.text)
+
+    spans = list(spans)
+    result: list[Span] = []
     index = 0
     while index < len(spans):
-        span = list(spans[index])
+        span = spans[index]
         following = spans[index + 1] if index + 1 < len(spans) else None
-        if span[1] - span[0] < _SHORT_SECONDS:
+        if span.end - span.start < _SHORT_SECONDS:
             if result and fits(result[-1], span):
-                result[-1] = [result[-1][0], span[1], result[-1][2] + joiner + span[2]]
+                result[-1] = joined(result[-1], span)
                 index += 1
                 continue
             if following and fits(span, following):
-                spans[index + 1] = [span[0], following[1], span[2] + joiner + following[2]]
+                spans[index + 1] = joined(span, following)
                 index += 1
                 continue
-            limit_end = following[0] if following else float("inf")
-            span[1] = max(span[1], min(span[0] + _SHORT_SECONDS, limit_end))
+            wanted = span.start + _SHORT_SECONDS
+            if following and following.start < wanted and following.end - wanted >= _SHORT_SECONDS:
+                spans[index + 1] = following._replace(start=wanted)
+                following = spans[index + 1]
+            limit_end = following.start if following else float("inf")
+            span = span._replace(end=max(span.end, min(wanted, limit_end)))
         result.append(span)
         index += 1
     return result

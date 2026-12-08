@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
 from app import generate, media, subtitles
+from app.cues import mint_cue_id
 from app.config import REPO_ROOT, Settings, get_settings
 from app.gateway import AIGateway, get_gateway
 from app.jobs import JobBusy, JobNotFound, JobRunner, get_runner
@@ -81,8 +82,9 @@ class CueEdit(BaseModel):
     end: float
     text: str
     translation: str | None = None
-    translationStale: bool = False
-    translationEdited: bool = False
+    # Left out, the stored flags are kept; the editor need not round-trip them.
+    translationStale: bool | None = None
+    translationEdited: bool | None = None
 
     @model_validator(mode="after")
     def _ordered(self):
@@ -94,6 +96,27 @@ class CueEdit(BaseModel):
 class ProjectEdit(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     cues: list[CueEdit] | None = None
+
+
+def _merge_cues(project: dict, edits: list[CueEdit]) -> tuple[list[dict], int]:
+    """Edited Cues in time order: new ones get IDs, translation flags carry over,
+    and a text change on a translated Cue marks its translation stale."""
+    stored = {c["id"]: c for c in project.get("cues") or []}
+    next_number = project.get("nextCueNumber", 1)
+    merged = []
+    for edit in sorted(edits, key=lambda c: c.start):
+        cue = edit.model_dump()
+        if cue["id"] is None:
+            cue["id"] = mint_cue_id(next_number)
+            next_number += 1
+        before = stored.get(cue["id"], {})
+        for flag in ("translationStale", "translationEdited"):
+            if cue[flag] is None:
+                cue[flag] = before.get(flag, False)
+        if cue["translation"] and before and before.get("text") != cue["text"]:
+            cue["translationStale"] = True
+        merged.append(cue)
+    return merged, next_number
 
 
 @app.put("/api/projects/{project_id}")
@@ -109,13 +132,7 @@ def save_project(
         if edit.name is not None:
             fields["name"] = edit.name.strip() or project["name"]
         if edit.cues is not None:
-            next_number = project.get("nextCueNumber", 1)
-            cues = []
-            for cue in sorted(edit.cues, key=lambda c: c.start):
-                if cue.id is None:
-                    cue.id = f"c_{next_number:04d}"
-                    next_number += 1
-                cues.append(cue.model_dump())
+            cues, next_number = _merge_cues(project, edit.cues)
             fields.update(cues=cues, nextCueNumber=next_number)
         store.update(project_id, **fields)
     return store.read(project_id)

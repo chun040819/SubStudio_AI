@@ -80,7 +80,7 @@ def test_lines_are_short_and_split_at_punctuation(segments, language, expected):
         ),
         pytest.param(
             [seg(0, 20, "one two three four five six")],
-            [(0, 6.667, "one two"), (6.667, 13.333, "three four"), (13.333, 20, "five six")],
+            [(0, 5.833, "one two"), (5.833, 10, "three"), (10, 13.333, "four"), (13.333, 20, "five six")],
             id="far too long split into pieces of at most 7 s",
         ),
         pytest.param([seg(0, 10, "Word.")], [(0, 7, "Word.")], id="single word too long clipped to 7 s"),

@@ -1,4 +1,5 @@
 import type { Project } from '@/api'
+import { useStore } from '@/store'
 
 const FORMATS = [
   { kind: 'srt', label: 'SRT subtitles' },
@@ -7,6 +8,15 @@ const FORMATS = [
 
 /** Top-bar menu; the backend names each download `<project>.<lang>.<ext>`. */
 export function ExportMenu({ project }: { project: Project }) {
+  const flush = useStore((state) => state.flush)
+  // Pending edits are saved first so the download is never an older copy.
+  const download = async (event: React.MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault()
+    const href = event.currentTarget.href
+    await flush()
+    const link = Object.assign(document.createElement('a'), { href, download: '' })
+    link.click()
+  }
   return (
     <details className="relative">
       <summary className="hover:bg-accent cursor-pointer list-none rounded-md px-3 py-1.5 text-sm font-medium">
@@ -19,6 +29,7 @@ export function ExportMenu({ project }: { project: Project }) {
               className="hover:bg-accent block rounded px-3 py-1.5 text-sm"
               href={`/api/projects/${project.id}/export/${kind}?mode=original`}
               download
+              onClick={download}
             >
               {label}
             </a>

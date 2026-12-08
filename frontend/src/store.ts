@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { api, isNewCue, isRunning, type Cue, type Health, type Project, type SourceLanguage } from '@/api'
+import { api, byStart, isNewCue, isRunning, type Cue, type Health, type Project, type SourceLanguage } from '@/api'
 
 type State = {
   health: Health | null
@@ -34,7 +34,14 @@ let saveTimer: number | undefined
 let revision = 0
 let saving: Promise<void> = Promise.resolve()
 
-const byStart = (a: Cue, b: Cue) => a.start - b.start
+/** Give Cues added since `sent` was saved the IDs the server minted for them. */
+function adoptNewIds(sent: Cue[], saved: Cue[], current: Cue[]): Cue[] {
+  const known = new Set(sent.map((cue) => cue.id))
+  const newIds = saved.map((cue) => cue.id).filter((id) => !known.has(id))
+  const tmpIds = [...sent].sort(byStart).filter(isNewCue).map((cue) => cue.id)
+  const rename = new Map(tmpIds.map((id, index) => [id, newIds[index]]))
+  return current.map((cue) => (rename.has(cue.id) ? { ...cue, id: rename.get(cue.id)! } : cue))
+}
 
 export const useStore = create<State>((set, get) => ({
   health: null,
@@ -72,11 +79,7 @@ export const useStore = create<State>((set, get) => ({
           return
         }
         // Edited meanwhile: keep the edits but adopt the IDs handed to new Cues.
-        const known = new Set(sent.cues?.map((cue) => cue.id))
-        const newIds = (saved.cues ?? []).map((cue) => cue.id).filter((id) => !known.has(id))
-        const tmpIds = [...(sent.cues ?? [])].sort(byStart).filter(isNewCue).map((cue) => cue.id)
-        const rename = new Map(tmpIds.map((id, index) => [id, newIds[index]]))
-        const cues = current.cues?.map((cue) => (rename.has(cue.id) ? { ...cue, id: rename.get(cue.id)! } : cue))
+        const cues = current.cues && adoptNewIds(sent.cues ?? [], saved.cues ?? [], current.cues)
         set({ current: { ...current, cues } })
       } catch (error) {
         set({ saveState: 'failed', error: message(error) })

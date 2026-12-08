@@ -5,9 +5,15 @@ export type Cue = {
   end: number
   text: string
   translation: string | null
+  /** Set by the server when the text changes after translating; kept when left out. */
+  translationStale?: boolean
+  translationEdited?: boolean
 }
 
-export const isNewCue = (cue: Cue) => cue.id.startsWith('tmp_')
+/** Prefix of an ID the editor gives a Cue before the server mints a real one. */
+export const NEW_CUE_PREFIX = 'tmp_'
+export const isNewCue = (cue: Cue) => cue.id.startsWith(NEW_CUE_PREFIX)
+export const byStart = (a: Cue, b: Cue) => a.start - b.start
 
 export type Job = {
   id: string

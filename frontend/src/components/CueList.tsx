@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Cue } from '@/api'
+import { byStart, NEW_CUE_PREFIX, type Cue } from '@/api'
 import { Button } from '@/components/ui/button'
 import { player } from '@/lib/player'
 import { useStore } from '@/store'
@@ -8,7 +8,7 @@ const DEFAULT_LENGTH = 2
 let tmpCounter = 0
 
 const round = (seconds: number) => Math.round(seconds * 1000) / 1000
-const sorted = (cues: Cue[]) => [...cues].sort((a, b) => a.start - b.start)
+const sorted = (cues: Cue[]) => [...cues].sort(byStart)
 
 /** IDs of Cues that overlap the one before them. */
 function overlapping(cues: Cue[]): Set<string> {
@@ -53,7 +53,7 @@ export function CueList({ cues, locked }: { cues: Cue[]; locked: boolean }) {
 
   const add = () => {
     const start = round(player.video?.currentTime ?? 0)
-    const cue: Cue = { id: `tmp_${++tmpCounter}`, start, end: round(start + DEFAULT_LENGTH), text: '', translation: null }
+    const cue: Cue = { id: `${NEW_CUE_PREFIX}${++tmpCounter}`, start, end: round(start + DEFAULT_LENGTH), text: '', translation: null }
     edit({ cues: sorted([...cues, cue]) })
   }
 

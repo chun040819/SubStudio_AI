@@ -117,7 +117,7 @@ Size unit rule: `sizePct` = font size as % of video height. ASS uses `PlayResX/Y
 | GET | `/api/health` | ffmpeg/libass + API key check |
 | GET | `/api/projects` | recent list |
 | POST | `/api/projects` | multipart upload → ffprobe → create |
-| GET / PUT / DELETE | `/api/projects/{id}` | read / auto-save (cues, style, displayMode) / delete |
+| GET / PUT / DELETE | `/api/projects/{id}` | read / auto-save (name, cues, style, displayMode; omitted fields and omitted Cue translation flags are kept) / delete |
 | GET | `/api/projects/{id}/video` | Range-capable stream |
 | POST | `/api/projects/{id}/jobs` | `{type: generate\|translate\|polish\|render, ...params}` → job id |
 | GET | `/api/jobs/{jobId}` | `{status, step, progress 0–1, message, error}` |

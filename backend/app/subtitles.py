@@ -1,6 +1,6 @@
 """Plain subtitle files (SRT, VTT) written from a Project's Cues."""
 
-from typing import Literal
+from typing import Literal, NamedTuple
 
 Format = Literal["srt", "vtt"]
 MEDIA_TYPES = {"srt": "application/x-subrip", "vtt": "text/vtt"}
@@ -14,17 +14,26 @@ def _timestamp(seconds: float, separator: str) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d}{separator}{millis:03d}"
 
 
+class _Style(NamedTuple):
+    separator: str
+    numbered: bool
+    header: str
+
+
+_STYLES = {"srt": _Style(",", True, ""), "vtt": _Style(".", False, "WEBVTT\n")}
+
+
 def render(cues: list[dict], kind: Format) -> str:
-    """Original-text subtitle file, Cues in time order."""
-    separator = "," if kind == "srt" else "."
+    """Original-text subtitle file. Cues are stored in time order (see save_project)."""
+    style = _STYLES[kind]
     blocks = []
-    for number, cue in enumerate(sorted(cues, key=lambda c: c["start"]), start=1):
-        timing = f"{_timestamp(cue['start'], separator)} --> {_timestamp(cue['end'], separator)}"
-        lines = [str(number), timing] if kind == "srt" else [timing]
+    for number, cue in enumerate(cues, start=1):
+        timing = f"{_timestamp(cue['start'], style.separator)} --> {_timestamp(cue['end'], style.separator)}"
+        lines = [str(number), timing] if style.numbered else [timing]
         blocks.append("\n".join([*lines, cue["text"]]) + "\n")
     body = "\n".join(blocks)
-    if kind == "vtt":
-        return "WEBVTT\n" + (f"\n{body}" if body else "")
+    if style.header:
+        return style.header + (f"\n{body}" if body else "")
     return body
 
 
