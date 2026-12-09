@@ -86,6 +86,9 @@ _CUT_WINDOW_SEC = 8.0
 _SILENCE = "silencedetect=noise=-35dB:d=0.3"
 _SAMPLE_RATE = 16000
 _FRAME = _SAMPLE_RATE // 10
+# ffprobe's mp3 duration is an estimate that can overshoot the decoded audio
+# (ffmpeg 7 by ~0.1 s). A pause ending this close to the end ran to the end.
+_END_SLACK_SEC = 0.25
 
 
 def duration(ffprobe_bin: str, path: Path) -> float:
@@ -106,7 +109,8 @@ def detect_silences(ffmpeg_bin: str, audio: Path, length: float) -> list[Silence
         if kind == "start":
             start = max(float(value), 0.0)
         elif start is not None:
-            silences.append((start, min(float(value), length)))
+            end = float(value)
+            silences.append((start, length if end >= length - _END_SLACK_SEC else end))
             start = None
     if start is not None:
         silences.append((start, length))
