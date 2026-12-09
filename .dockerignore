@@ -1,0 +1,14 @@
+.git
+.claude
+.scratch
+.env
+.env.*
+data
+docs
+**/.venv
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+frontend/dist
+*.log
+.DS_Store

@@ -1,4 +1,5 @@
-"""Fixture media generated at test time with real ffmpeg and macOS `say`."""
+"""Fixture media generated at test time with real ffmpeg and a speech synthesiser
+(macOS `say`, or `espeak-ng` on Linux / in the container)."""
 
 import os
 import shutil
@@ -25,8 +26,13 @@ def _video_source(size: tuple[int, int], seconds: float) -> list[str]:
 
 def speech(path: Path, size: tuple[int, int] = LANDSCAPE) -> Path:
     """Video whose audio track is synthesised speech."""
-    voice = path.with_suffix(".aiff")
-    subprocess.run(["say", "-o", os.fspath(voice), "Hello, this is a subtitle test."], check=True)
+    line = "Hello, this is a subtitle test."
+    if shutil.which("say"):
+        voice = path.with_suffix(".aiff")
+        subprocess.run(["say", "-o", os.fspath(voice), line], check=True)
+    else:
+        voice = path.with_suffix(".wav")
+        subprocess.run(["espeak-ng", "-w", os.fspath(voice), line], check=True)
     _ffmpeg(*_video_source(size, 3), "-i", os.fspath(voice), "-shortest", "-pix_fmt", "yuv420p", os.fspath(path))
     return path
 

@@ -196,3 +196,10 @@ def export_subtitles(
         media_type=subtitles.MEDIA_TYPES[kind],
         headers={"Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{name}"},
     )
+
+
+# Mounted last so every /api route above wins. Present in the container image
+# (built frontend); absent in local dev, where Vite serves the UI.
+_FRONTEND = REPO_ROOT / "frontend" / "dist"
+if _FRONTEND.is_dir():
+    app.mount("/", StaticFiles(directory=_FRONTEND, html=True), name="frontend")

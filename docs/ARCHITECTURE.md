@@ -33,9 +33,10 @@ flowchart LR
 
 | Layer | Choice |
 |---|---|
-| Frontend | React, Vite, TypeScript, Tailwind CSS, shadcn/ui, Zustand. English UI. Vite dev proxy → `/api`. |
+| Frontend | React, Vite, TypeScript, Tailwind CSS, shadcn/ui, Zustand. English UI. Vite dev proxy → `/api`; in the container FastAPI serves the built `frontend/dist`. |
 | Backend | Python 3.12 (uv), FastAPI, `openai` SDK (ASR + LLM), `pysubs2`, `opencc` (`s2twp`), pytest. |
-| Media | `ffmpeg-full` (Homebrew, keg-only, has libass) via `FFMPEG_BIN`; `ffprobe` via `FFPROBE_BIN`. Startup check for `subtitles` filter. |
+| Media | Debian ffmpeg 7 (has libass) inside the container; locally `ffmpeg-full` (Homebrew, keg-only). Via `FFMPEG_BIN` / `FFPROBE_BIN`. Startup check for `subtitles` filter. |
+| Runtime | One Docker image (`Dockerfile`, target `app`) run by `compose.yaml`: port 8000, `./data` mounted at `/data`, `.env` for the API key. Target `test` runs pytest. See ADR-0004. |
 | Fonts | Noto Sans TC, Noto Serif TC bundled in repo; served to browser (`@font-face`) and passed to libass (`fontsdir`). |
 
 ## 3. Repository layout
@@ -59,6 +60,8 @@ SubStudio_AI/
 │   ├── tests/
 │   └── pyproject.toml
 ├── frontend/
+├── Dockerfile               # targets: app (runtime), test
+├── compose.yaml
 ├── data/projects/           # runtime, gitignored
 ├── docs/
 ├── GLOSSARY.md

@@ -36,7 +36,7 @@ Split Cue at playhead, merge with next, undo/redo, read-only bottom timeline (cl
 
 ### Future / out of scope
 
-Drag/zoom timeline, word-level highlight, speaker diarization, animated captions, mixed-language videos, accounts, collaboration, cloud storage, streaming, model training, Docker/remote deploy.
+Drag/zoom timeline, word-level highlight, speaker diarization, animated captions, mixed-language videos, accounts, collaboration, cloud storage, streaming, model training, remote/cloud deploy (local Docker is the supported way to run it).
 
 ## 3. Acceptance criteria
 
@@ -53,7 +53,7 @@ Drag/zoom timeline, word-level highlight, speaker diarization, animated captions
 - One main language per Project; code-switching speech gets translated into the locked language by the ASR model.
 - No word timestamps: Cues split inside a long ASR segment use char-proportional timing (±1 s).
 - Preview (CSS) and export (libass) are near-identical, not pixel-identical.
-- Requires school iAI API access and `ffmpeg-full` (libass).
+- Requires school iAI API access and Docker (or, without Docker, `ffmpeg-full` with libass).
 
 ## 5. Course deliverables
 
