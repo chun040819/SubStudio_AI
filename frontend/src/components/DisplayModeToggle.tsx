@@ -1,4 +1,5 @@
 import type { DisplayMode, Project } from '@/api'
+import { untranslatedNote } from '@/lib/display'
 import { useStore } from '@/store'
 
 const MODES: [DisplayMode, string][] = [
@@ -28,9 +29,16 @@ export function DisplayModeToggle({ project, locked }: { project: Project; locke
           </button>
         ))}
       </div>
-      {current !== 'original' && !project.targetLang && (
+      {current !== 'original' && !project.targetLang ? (
         <p className="text-muted-foreground text-xs">No Translation yet; use Translate first.</p>
+      ) : (
+        <UntranslatedNote project={project} />
       )}
     </fieldset>
   )
+}
+
+export function UntranslatedNote({ project }: { project: Project }) {
+  const note = untranslatedNote(project.cues ?? [], project.displayMode ?? 'original')
+  return note && <p className="text-xs text-amber-600">{note}</p>
 }

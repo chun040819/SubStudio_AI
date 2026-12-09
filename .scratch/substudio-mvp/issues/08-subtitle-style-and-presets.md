@@ -12,3 +12,5 @@
 - [ ] CSS overlay sizes and margins computed as % of rendered video height; correct in portrait and landscape at any window size
 - [ ] Fonts loaded via `@font-face` from the same bundled files libass will use
 - [ ] Tests: save endpoint validates style (Outline/Box exclusivity, ranges)
+- [ ] Default Subtitle Style defined in one place and read by both the preview and (in #09) ASS; remove the stand-in `SIZE_PCT` / `COLOR` / `MARGIN_PCT` constants in `frontend/src/components/Preview.tsx` (left by #07)
+- [ ] Bilingual order test goes through the API: save `style.order`, then `GET /export/vtt?mode=bilingual`; replace the direct `render()` calls in `backend/tests/test_export.py` (`test_bilingual_vtt_follows_the_style_order`, `test_export_orders_cues_by_start_even_when_given_unsorted`)

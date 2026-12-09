@@ -1,4 +1,5 @@
 import { api, type Project } from '@/api'
+import { UntranslatedNote } from '@/components/DisplayModeToggle'
 import { useStore } from '@/store'
 
 const FORMATS = [
@@ -22,7 +23,7 @@ export function ExportMenu({ project }: { project: Project }) {
       <summary className="hover:bg-accent cursor-pointer list-none rounded-md px-3 py-1.5 text-sm font-medium">
         Export ▾
       </summary>
-      <ul className="bg-popover absolute right-0 z-10 mt-1 min-w-44 rounded-md border p-1 shadow-md">
+      <ul className="bg-popover absolute right-0 z-10 mt-1 w-56 rounded-md border p-1 shadow-md">
         {FORMATS.map(({ kind, label }) => (
           <li key={kind}>
             <a
@@ -35,6 +36,9 @@ export function ExportMenu({ project }: { project: Project }) {
             </a>
           </li>
         ))}
+        <li className="px-3 py-1.5 empty:hidden">
+          <UntranslatedNote project={project} />
+        </li>
       </ul>
     </details>
   )
