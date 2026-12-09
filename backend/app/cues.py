@@ -1,6 +1,7 @@
 """Cue shaping: a pure function from ASR segments to Cues."""
 
 import re
+from collections.abc import Sequence
 from typing import NamedTuple
 
 from opencc import OpenCC
@@ -115,7 +116,7 @@ def shape(
     segments: list[dict],
     language: str | None,
     first_number: int,
-    silences: list[tuple[float, float]] = (),
+    silences: Sequence[tuple[float, float]] = (),
 ) -> list[dict]:
     """Readable Cues in time order, never overlapping, numbered from `first_number`.
 
@@ -152,7 +153,7 @@ def shape(
     ]
 
 
-def _silent(segment: dict, silences) -> bool:
+def _silent(segment: dict, silences: Sequence[tuple[float, float]]) -> bool:
     length = segment["end"] - segment["start"]
     if length <= 0:
         return False
@@ -244,6 +245,8 @@ def _merge_short(spans: list[Span], rules: LineRules) -> list[Span]:
                     last = result[-1]
                     result[-1] = Span(last.start, span.end, last.text + "\n" + span.text)
                 else:
+                    # `after` is finite only when there is a following Span.
+                    assert following is not None
                     spans[index + 1] = Span(span.start, following.end, span.text + "\n" + following.text)
                 index += 1
                 continue
