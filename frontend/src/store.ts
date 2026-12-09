@@ -1,5 +1,18 @@
 import { create } from 'zustand'
-import { api, byStart, isNewCue, isRunning, type Cue, type Health, type Project, type SourceLanguage } from '@/api'
+import {
+  api,
+  byStart,
+  isNewCue,
+  isRunning,
+  type Cue,
+  type Health,
+  type JobType,
+  type Project,
+  type ProjectEdit,
+  type SourceLanguage,
+  type TargetLanguage,
+  type TranslateParams,
+} from '@/api'
 
 type State = {
   health: Health | null
@@ -14,11 +27,13 @@ type State = {
   open: (project: Project) => void
   close: () => void
   remove: (id: string) => Promise<void>
-  generate: (language: SourceLanguage) => Promise<void>
+  /** Generate Cues, and translate them too when given a target. */
+  generate: (language: SourceLanguage, target: TargetLanguage | null) => Promise<void>
+  translate: (params: TranslateParams) => Promise<void>
   /** 'saving' covers both the 1 s debounce and the request in flight. */
   saveState: 'saved' | 'saving' | 'failed'
-  /** Change the open Project's name or Cues; saved 1 s after the last edit. */
-  edit: (fields: { name?: string; cues?: Cue[] }) => void
+  /** Change the open Project's name, Cues or Display Mode; saved 1 s after the last edit. */
+  edit: (fields: ProjectEdit) => void
   /** Save pending edits now. */
   flush: () => Promise<void>
   /** Fetch the open Project and, while its Job runs, its progress. */
@@ -41,6 +56,30 @@ function adoptNewIds(sent: Cue[], saved: Cue[], current: Cue[]): Cue[] {
   const tmpIds = [...sent].sort(byStart).filter(isNewCue).map((cue) => cue.id)
   const rename = new Map(tmpIds.map((id, index) => [id, newIds[index]]))
   return current.map((cue) => (rename.has(cue.id) ? { ...cue, id: rename.get(cue.id)! } : cue))
+}
+
+type Get = () => State
+type Set = (partial: Partial<State>) => void
+
+async function startJob(get: Get, set: Set, job: Parameters<typeof api.startJob>[1]): Promise<void> {
+  const id = get().current?.id
+  if (!id) return
+  // The Job reads the saved Project, so pending edits go first.
+  await get().flush()
+  set({ error: null })
+  try {
+    const { jobId } = await api.startJob(id, job)
+    const current = get().current
+    if (current?.id === id) {
+      // Locks the workspace and starts polling even if the next request fails.
+      const type: JobType = job.type
+      const lastJob = { id: jobId, type, status: 'running', step: '', progress: 0, message: 'Starting', error: null } as const
+      set({ current: { ...current, lastJob } })
+    }
+  } catch (error) {
+    set({ error: message(error) })
+  }
+  await get().refresh()
 }
 
 export const useStore = create<State>((set, get) => ({
@@ -71,7 +110,7 @@ export const useStore = create<State>((set, get) => ({
       const sent = open?.id === closing.id ? open : closing
       const sentRevision = revision
       try {
-        const saved = await api.saveProject(sent.id, { name: sent.name, cues: sent.cues })
+        const saved = await api.saveProject(sent.id, { name: sent.name, cues: sent.cues, displayMode: sent.displayMode })
         const current = get().current
         if (current?.id !== sent.id) return set({ saveState: 'saved' })
         if (revision === sentRevision) {
@@ -115,24 +154,8 @@ export const useStore = create<State>((set, get) => ({
     }
   },
   open: (project) => set({ current: project, error: null, saveState: 'saved' }),
-  generate: async (language) => {
-    const id = get().current?.id
-    if (!id) return
-    await get().flush()
-    set({ error: null })
-    try {
-      const { jobId } = await api.generate(id, language)
-      const current = get().current
-      if (current?.id === id) {
-        // Locks the workspace and starts polling even if the next request fails.
-        const lastJob = { id: jobId, type: 'generate', status: 'running', step: '', progress: 0, message: 'Starting', error: null } as const
-        set({ current: { ...current, lastJob } })
-      }
-    } catch (error) {
-      set({ error: message(error) })
-    }
-    await get().refresh()
-  },
+  generate: (language, target) => startJob(get, set, { type: 'generate', params: { language, target } }),
+  translate: (params) => startJob(get, set, { type: 'translate', params }),
   refresh: async () => {
     const current = get().current
     if (!current) return

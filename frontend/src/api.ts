@@ -17,7 +17,7 @@ export const byStart = (a: Cue, b: Cue) => a.start - b.start
 
 export type Job = {
   id: string
-  type: 'generate'
+  type: JobType
   status: 'running' | 'done' | 'failed'
   step: string
   progress: number
@@ -25,7 +25,25 @@ export type Job = {
   error: string | null
 }
 
+export type JobType = 'generate' | 'translate'
 export type SourceLanguage = 'auto' | 'zh' | 'en' | 'ja' | 'ko'
+export type TargetLanguage = 'zh-TW' | 'en' | 'ja' | 'ko'
+export const TARGET_LANGUAGES: [TargetLanguage, string][] = [
+  ['zh-TW', 'Chinese (Taiwan)'],
+  ['en', 'English'],
+  ['ja', 'Japanese'],
+  ['ko', 'Korean'],
+]
+export type DisplayMode = 'original' | 'translation' | 'bilingual'
+export type RowOrder = 'originalFirst' | 'translationFirst'
+
+export type TranslateParams = {
+  target: TargetLanguage
+  /** Only these Cues; left out, every Cue. */
+  ids?: string[]
+  /** Replace Translations edited by hand too. */
+  overwriteEdited?: boolean
+}
 
 export const isRunning = (project: Project) => project.lastJob?.status === 'running'
 
@@ -42,9 +60,16 @@ export type Project = {
     hasAudio: boolean
     codec: string
   }
+  sourceLang?: string | null
+  targetLang?: TargetLanguage | null
   cues?: Cue[]
+  displayMode?: DisplayMode
+  /** Set by the Subtitle Style; bilingual rows show original first until then. */
+  style?: { order?: RowOrder }
   lastJob?: Job
 }
+
+export type ProjectEdit = { name?: string; cues?: Cue[]; displayMode?: DisplayMode }
 
 type Check = { ok: boolean; message: string }
 export type Health = { ffmpeg: Check; apiKey: Check }
@@ -69,15 +94,18 @@ export const api = {
     return (await request('/api/projects', { method: 'POST', body: form })).json()
   },
   readProject: async (id: string): Promise<Project> => (await request(`/api/projects/${id}`)).json(),
-  generate: async (id: string, language: SourceLanguage): Promise<{ jobId: string }> => {
+  startJob: async (
+    id: string,
+    job: { type: 'generate'; params: { language: SourceLanguage; target: TargetLanguage | null } } | { type: 'translate'; params: TranslateParams },
+  ): Promise<{ jobId: string }> => {
     const response = await request(`/api/projects/${id}/jobs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'generate', params: { language } }),
+      body: JSON.stringify(job),
     })
     return response.json()
   },
-  saveProject: async (id: string, edit: { name: string; cues?: Cue[] }): Promise<Project> => {
+  saveProject: async (id: string, edit: ProjectEdit): Promise<Project> => {
     const cues = edit.cues?.map((cue) => (isNewCue(cue) ? { ...cue, id: null } : cue))
     const response = await request(`/api/projects/${id}`, {
       method: 'PUT',
@@ -91,4 +119,5 @@ export const api = {
     await request(`/api/projects/${id}`, { method: 'DELETE' })
   },
   videoUrl: (id: string) => `/api/projects/${id}/video`,
+  exportUrl: (id: string, kind: 'srt' | 'vtt', mode: DisplayMode) => `/api/projects/${id}/export/${kind}?mode=${mode}`,
 }

@@ -1,3 +1,4 @@
+import json
 import subprocess
 import threading
 import time
@@ -33,9 +34,24 @@ class FakeGateway:
         # Cleared by a test to hold a Job inside the transcribe step.
         self.release = threading.Event()
         self.release.set()
+        # Fake LLM: scripted replies are used first, in order; then each item's text
+        # comes back translated as `<target>:<text>`.
+        self.llm_script: list[str | Exception] = []
+        self.llm_requests: list[dict] = []
 
     def check_key(self) -> KeyStatus:
         return self.key_status
+
+    def complete_json(self, system: str, user: str) -> str:
+        request = json.loads(user)
+        self.llm_requests.append(request)
+        if self.llm_script:
+            reply = self.llm_script.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        items = [{"id": i["id"], "text": f"{request['target']}:{i['text']}"} for i in request["items"]]
+        return json.dumps({"items": items})
 
     def transcribe(self, audio: Path, language: str | None) -> dict:
         assert audio.stat().st_size > 0

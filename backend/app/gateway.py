@@ -51,6 +51,10 @@ class AIGateway(Protocol):
         """`verbose_json` for one audio file; `language` None means detect."""
         ...
 
+    def complete_json(self, system: str, user: str) -> str:
+        """The LLM's reply, asked for as a JSON object; not checked to be one."""
+        ...
+
 
 class IAIGateway:
     def __init__(self, settings: Settings) -> None:
@@ -82,6 +86,21 @@ class IAIGateway:
             raise GatewayError(_reason(error), _transient(error)) from None
         # The gateway sends `duration` as a string, which the SDK model warns about.
         return response.model_dump(warnings=False)
+
+    def complete_json(self, system: str, user: str) -> str:
+        if not self._settings.api_key:
+            raise GatewayError(_NO_KEY)
+        client = self._client(timeout=120, max_retries=2)
+        try:
+            response = client.chat.completions.create(
+                model=self._settings.llm_model,
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                response_format={"type": "json_object"},
+                temperature=0.2,
+            )
+        except APIError as error:
+            raise GatewayError(_reason(error), _transient(error)) from None
+        return response.choices[0].message.content or ""
 
     def _client(self, timeout: float, max_retries: int) -> OpenAI:
         return OpenAI(

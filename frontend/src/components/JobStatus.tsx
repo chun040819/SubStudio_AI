@@ -9,7 +9,7 @@ export function JobStatus({ job }: { job: Job }) {
     <div className="bg-popover/90 text-popover-foreground pointer-events-none absolute inset-x-4 top-4 rounded-lg border p-3 text-sm">
       {job.status === 'failed' ? (
         <p role="alert" className="text-destructive">
-          Generate failed: {job.error}
+          {job.type === 'translate' ? 'Translate' : 'Generate'} failed: {job.error}
         </p>
       ) : (
         <>

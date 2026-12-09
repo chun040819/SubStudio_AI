@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { byStart, NEW_CUE_PREFIX, type Cue } from '@/api'
+import { byStart, isNewCue, NEW_CUE_PREFIX, type Cue, type TargetLanguage } from '@/api'
 import { Button } from '@/components/ui/button'
 import { player } from '@/lib/player'
 import { useStore } from '@/store'
@@ -37,8 +37,11 @@ function usePlayhead(): number {
   return time
 }
 
-export function CueList({ cues, locked }: { cues: Cue[]; locked: boolean }) {
+type ListProps = { cues: Cue[]; locked: boolean; /** Set once the Project has been translated. */ targetLang: TargetLanguage | null }
+
+export function CueList({ cues, locked, targetLang }: ListProps) {
   const edit = useStore((s) => s.edit)
+  const translate = useStore((s) => s.translate)
   const time = usePlayhead()
   const active = cues.find((cue) => time >= cue.start && time < cue.end)?.id
   const overlaps = overlapping(cues)
@@ -77,6 +80,8 @@ export function CueList({ cues, locked }: { cues: Cue[]; locked: boolean }) {
               cue={cue}
               active={cue.id === active}
               overlaps={overlaps.has(cue.id)}
+              targetLang={targetLang}
+              onRetranslate={targetLang ? () => void translate({ target: targetLang, ids: [cue.id] }) : undefined}
               onChange={(fields) => change(cue.id, fields)}
               onDelete={() => edit({ cues: cues.filter((other) => other.id !== cue.id) })}
             />
@@ -92,11 +97,15 @@ type RowProps = {
   cue: Cue
   active: boolean
   overlaps: boolean
+  targetLang: TargetLanguage | null
   onChange: (fields: Partial<Cue>) => void
   onDelete: () => void
+  /** Absent until the Project has a target language. */
+  onRetranslate?: () => void
 }
 
-function CueRow({ ref, cue, active, overlaps, onChange, onDelete }: RowProps) {
+function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onDelete, onRetranslate }: RowProps) {
+  const translation = cue.translation ?? ''
   const [timeError, setTimeError] = useState<string | null>(null)
 
   const setTime = (field: 'start' | 'end', value: number) => {
@@ -132,6 +141,39 @@ function CueRow({ ref, cue, active, overlaps, onChange, onDelete }: RowProps) {
         onFocus={seek}
         className="bg-background w-full resize-none rounded border px-2 py-1"
       />
+      {(targetLang || cue.translation !== null) && (
+        <textarea
+          aria-label="Translation"
+          placeholder={targetLang ? `Translation (${targetLang})` : 'Translation'}
+          value={translation}
+          rows={Math.max(1, translation.split('\n').length)}
+          // Marked as edited by hand on save; an emptied box removes the Translation.
+          onChange={(event) => onChange({ translation: event.target.value || null })}
+          onFocus={seek}
+          className="bg-background w-full resize-none rounded border px-2 py-1 text-amber-700 dark:text-amber-300"
+        />
+      )}
+      {(cue.translationStale || (onRetranslate && cue.translation === null && cue.text.trim())) && (
+        <div className="flex items-center gap-2 text-xs" onClick={(event) => event.stopPropagation()}>
+          {cue.translationStale && (
+            <span role="status" className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">
+              Stale Translation: the original changed
+            </span>
+          )}
+          {onRetranslate && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="ml-auto"
+              // A Cue the server has not given an ID yet cannot be asked for.
+              disabled={isNewCue(cue)}
+              onClick={onRetranslate}
+            >
+              Re-translate
+            </Button>
+          )}
+        </div>
+      )}
       {timeError && <p className="text-destructive text-xs">{timeError}</p>}
       {overlaps && !timeError && <p className="text-xs text-amber-600">Overlaps a neighbouring Cue</p>}
     </li>

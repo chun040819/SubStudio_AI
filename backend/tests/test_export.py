@@ -1,5 +1,8 @@
+import json
+
 from app.subtitles import render
 from tests.test_generate import generate, new_project, segments
+from tests.test_translate import translate
 
 
 def export(client, project, kind, mode="original"):
@@ -51,7 +54,7 @@ def test_unknown_format_or_mode_is_rejected(client, tmp_path):
     project = new_project(client, tmp_path)
 
     assert export(client, project, "doc").status_code == 422
-    assert export(client, project, "srt", mode="bilingual").status_code == 422
+    assert export(client, project, "srt", mode="both").status_code == 422
 
 
 def test_export_orders_cues_by_start_even_when_given_unsorted():
@@ -60,4 +63,63 @@ def test_export_orders_cues_by_start_even_when_given_unsorted():
     assert render(cues, "srt") == (
         "1\n00:00:00,000 --> 00:00:01,200\nFirst\n\n"
         "2\n00:00:03,500 --> 00:00:05,250\nSecond\n"
+    )
+
+
+def translated(client, gateway, tmp_path) -> dict:
+    """Three Cues; the last one's Translation removed again."""
+    project = new_project(client, tmp_path)
+    cues = [
+        {"start": 3.5, "end": 5.25, "text": "第二"},
+        {"start": 0.0, "end": 1.2, "text": "第一"},
+        {"start": 6.0, "end": 7.0, "text": "第三"},
+    ]
+    client.put(f"/api/projects/{project['id']}", json={"cues": cues})
+    gateway.llm_script = [json.dumps({"items": [
+        {"id": "c_0001", "text": "First"}, {"id": "c_0002", "text": "Second"}, {"id": "c_0003", "text": "Third"},
+    ]})]
+    _, project = translate(client, project)
+    cues = project["cues"]
+    cues[2] = {**cues[2], "translation": None}
+    return client.put(f"/api/projects/{project['id']}", json={"cues": cues, "displayMode": "bilingual"}).json()
+
+
+def test_display_mode_is_saved_with_the_project(client, gateway, tmp_path):
+    project = translated(client, gateway, tmp_path)
+
+    assert project["displayMode"] == "bilingual"
+    bad = client.put(f"/api/projects/{project['id']}", json={"displayMode": "subtitles"})
+    assert bad.status_code == 422
+
+
+def test_translation_srt_has_translations_and_skips_untranslated_cues(client, gateway, tmp_path):
+    project = translated(client, gateway, tmp_path)
+
+    response = export(client, project, "srt", mode="translation")
+
+    assert 'filename="talk.en.srt"' in response.headers["content-disposition"]
+    assert response.text == (
+        "1\n00:00:00,000 --> 00:00:01,200\nFirst\n\n"
+        "2\n00:00:03,500 --> 00:00:05,250\nSecond\n"
+    )
+
+
+def test_bilingual_srt_has_two_lines_per_cue_original_first(client, gateway, tmp_path):
+    project = translated(client, gateway, tmp_path)
+
+    response = export(client, project, "srt", mode="bilingual")
+
+    assert 'filename="talk.bi.srt"' in response.headers["content-disposition"]
+    assert response.text == (
+        "1\n00:00:00,000 --> 00:00:01,200\n第一\nFirst\n\n"
+        "2\n00:00:03,500 --> 00:00:05,250\n第二\nSecond\n\n"
+        "3\n00:00:06,000 --> 00:00:07,000\n第三\n"
+    )
+
+
+def test_bilingual_vtt_follows_the_style_order():
+    cues = [{"start": 0.0, "end": 1.2, "text": "第一", "translation": "First"}]
+
+    assert render(cues, "vtt", "bilingual", "translationFirst") == (
+        "WEBVTT\n\n00:00:00.000 --> 00:00:01.200\nFirst\n第一\n"
     )

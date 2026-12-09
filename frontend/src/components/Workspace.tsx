@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { isRunning, type Cue, type Project } from '@/api'
 import { CueList } from '@/components/CueList'
+import { DisplayModeToggle } from '@/components/DisplayModeToggle'
 import { ExportMenu } from '@/components/ExportMenu'
 import { GenerateControl } from '@/components/GenerateControl'
 import { JobStatus } from '@/components/JobStatus'
 import { Preview } from '@/components/Preview'
+import { TranslateControl } from '@/components/TranslateControl'
 import { Button } from '@/components/ui/button'
 import { formatDuration } from '@/lib/format'
 import { useStore } from '@/store'
@@ -78,8 +80,9 @@ export function Workspace({ project }: { project: Project }) {
         </Button>
         <ProjectName key={project.name} name={project.name} locked={running} />
         <SaveIndicator />
-        <GenerateControl project={project} />
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-3">
+          <GenerateControl project={project} />
+          <TranslateControl project={project} />
           <ExportMenu project={project} />
         </div>
       </header>
@@ -90,14 +93,15 @@ export function Workspace({ project }: { project: Project }) {
       )}
 
       <div className="grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)_16rem]">
-        <CueList cues={cues} locked={running} />
+        <CueList cues={cues} locked={running} targetLang={project.targetLang ?? null} />
 
         <main className="relative flex min-h-0 flex-col items-center gap-2 bg-black p-4">
           <Preview key={project.id} project={project} cues={cues} />
           {project.lastJob && <JobStatus job={project.lastJob} />}
         </main>
 
-        <aside className="overflow-y-auto border-l p-4">
+        <aside className="flex flex-col gap-6 overflow-y-auto border-l p-4">
+          <DisplayModeToggle project={project} locked={running} />
           <dl className="grid grid-cols-2 gap-y-2 text-sm">
             <dt className="text-muted-foreground">Duration</dt>
             <dd>{formatDuration(durationSec)}</dd>

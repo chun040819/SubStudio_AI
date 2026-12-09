@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, type Cue, type Project } from '@/api'
+import { rows } from '@/lib/display'
 import { player } from '@/lib/player'
 
 // Default Subtitle Style; sizes are % of video height so they match the later ASS export.
-const SIZE_PCT = 5
+const SIZE_PCT = { original: 5, translation: 3.8 }
+const COLOR = { original: '#FFFFFF', translation: '#FFE066' }
 const MARGIN_PCT = 6
 
 /** The video at its own aspect ratio, with the active Cue drawn over the picture. */
@@ -71,19 +73,22 @@ export function Preview({ project, cues }: { project: Project; cues: Cue[] }) {
             onError={() => setUnplayable(true)}
           />
           {active && (
-            <p
-              className="pointer-events-none absolute inset-x-0 px-[4%] text-center whitespace-pre-wrap text-white"
+            <div
+              className="pointer-events-none absolute inset-x-0 flex flex-col items-center px-[4%] text-center whitespace-pre-wrap"
               style={{
                 bottom: (box.height * MARGIN_PCT) / 100,
                 fontFamily: "'Noto Sans TC', sans-serif",
-                fontSize: (box.height * SIZE_PCT) / 100,
                 lineHeight: 1.3,
                 WebkitTextStroke: `${box.height / 180}px black`,
                 paintOrder: 'stroke fill',
               }}
             >
-              {active.text}
-            </p>
+              {rows(active, project.displayMode ?? 'original', project.style?.order).map((row) => (
+                <p key={row.kind} style={{ fontSize: (box.height * SIZE_PCT[row.kind]) / 100, color: COLOR[row.kind] }}>
+                  {row.text}
+                </p>
+              ))}
+            </div>
           )}
         </div>
       </div>

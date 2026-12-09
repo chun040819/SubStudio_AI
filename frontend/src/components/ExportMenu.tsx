@@ -1,4 +1,4 @@
-import type { Project } from '@/api'
+import { api, type Project } from '@/api'
 import { useStore } from '@/store'
 
 const FORMATS = [
@@ -6,7 +6,7 @@ const FORMATS = [
   { kind: 'vtt', label: 'WebVTT subtitles' },
 ] as const
 
-/** Top-bar menu; the backend names each download `<project>.<lang>.<ext>`. */
+/** Top-bar menu for the current Display Mode; the backend names each download `<project>.<lang>.<ext>`. */
 export function ExportMenu({ project }: { project: Project }) {
   const flush = useStore((state) => state.flush)
   // Pending edits are saved first so the download is never an older copy.
@@ -27,7 +27,7 @@ export function ExportMenu({ project }: { project: Project }) {
           <li key={kind}>
             <a
               className="hover:bg-accent block rounded px-3 py-1.5 text-sm"
-              href={`/api/projects/${project.id}/export/${kind}?mode=original`}
+              href={api.exportUrl(project.id, kind, project.displayMode ?? 'original')}
               download
               onClick={download}
             >

@@ -19,6 +19,11 @@ _MIN_SECONDS = 0.1
 _SNAP_SECONDS = 1.5
 
 
+def to_taiwan(text: str) -> str:
+    """Chinese text in Traditional characters and Taiwan wording."""
+    return _to_taiwan.convert(text)
+
+
 def language_code(reported: str | None, segments: list[dict]) -> str | None:
     """Short code for the ASR's language, guessed from the script when it reports none."""
     if reported:

@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Request, UploadFile
@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
-from app import generate, media, subtitles
+from app import generate, media, subtitles, translate
 from app.cues import mint_cue_id
 from app.config import REPO_ROOT, Settings, get_settings
 from app.gateway import AIGateway, get_gateway
@@ -96,11 +96,13 @@ class CueEdit(BaseModel):
 class ProjectEdit(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     cues: list[CueEdit] | None = None
+    displayMode: subtitles.DisplayMode | None = None
 
 
 def _merge_cues(project: dict, edits: list[CueEdit]) -> tuple[list[dict], int]:
     """Edited Cues in time order: new ones get IDs, translation flags carry over,
-    and a text change on a translated Cue marks its translation stale."""
+    a text change on a translated Cue marks its translation stale, and a changed
+    Translation is marked as edited by hand."""
     stored = {c["id"]: c for c in project.get("cues") or []}
     next_number = project.get("nextCueNumber", 1)
     merged = []
@@ -115,6 +117,8 @@ def _merge_cues(project: dict, edits: list[CueEdit]) -> tuple[list[dict], int]:
                 cue[flag] = before.get(flag, False)
         if cue["translation"] and before and before.get("text") != cue["text"]:
             cue["translationStale"] = True
+        if before and before.get("translation") != cue["translation"]:
+            cue["translationEdited"] = cue["translation"] is not None
         merged.append(cue)
     return merged, next_number
 
@@ -134,6 +138,8 @@ def save_project(
         if edit.cues is not None:
             cues, next_number = _merge_cues(project, edit.cues)
             fields.update(cues=cues, nextCueNumber=next_number)
+        if edit.displayMode is not None:
+            fields["displayMode"] = edit.displayMode
         store.update(project_id, **fields)
     return store.read(project_id)
 
@@ -148,9 +154,17 @@ def delete_project(
         store.delete(project_id)
 
 
-class JobRequest(BaseModel):
+class GenerateJob(BaseModel):
     type: Literal["generate"]
     params: generate.GenerateParams = generate.GenerateParams()
+
+
+class TranslateJob(BaseModel):
+    type: Literal["translate"]
+    params: translate.TranslateParams
+
+
+JobRequest = Annotated[GenerateJob | TranslateJob, Field(discriminator="type")]
 
 
 @app.post("/api/projects/{project_id}/jobs", status_code=202)
@@ -162,7 +176,10 @@ def start_job(
     gateway: AIGateway = Depends(get_gateway),
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
-    steps = generate.steps(settings, store, gateway, project_id, request.params)
+    if isinstance(request, GenerateJob):
+        steps = generate.steps(settings, store, gateway, project_id, request.params)
+    else:
+        steps = translate.steps(settings, store, gateway, project_id, request.params)
     return {"jobId": runner.start(store, project_id, request.type, steps)}
 
 
@@ -185,14 +202,14 @@ def stream_video(project_id: str, store: ProjectStore = Depends(get_store)) -> F
 def export_subtitles(
     project_id: str,
     kind: subtitles.Format,
-    mode: Literal["original"] = "original",
+    mode: subtitles.DisplayMode = "original",
     store: ProjectStore = Depends(get_store),
 ) -> Response:
     project = store.read(project_id)
     # Percent-encoded so non-ASCII Project names survive the latin-1 header.
-    name = quote(subtitles.filename(project, kind))
+    name = quote(subtitles.filename(project, kind, mode))
     return Response(
-        subtitles.render(project.get("cues") or [], kind),
+        subtitles.render(project.get("cues") or [], kind, mode, subtitles.order_of(project)),
         media_type=subtitles.MEDIA_TYPES[kind],
         headers={"Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{name}"},
     )

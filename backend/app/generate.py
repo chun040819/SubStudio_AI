@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app import asr, cues, media
+from app import asr, cues, media, translate
 from app.config import Settings
 from app.gateway import AIGateway, GatewayError
 from app.jobs import JobError, Report, Step
@@ -16,6 +16,8 @@ from app.projects import ProjectStore
 
 class GenerateParams(BaseModel):
     language: Literal["auto", "zh", "en", "ja", "ko"] = "auto"
+    # Set, the new Cues are translated into it in the same Job.
+    target: translate.Target | None = None
 
 
 def steps(
@@ -83,6 +85,11 @@ def steps(
         shutil.rmtree(cache, ignore_errors=True)
         return None if shaped else "No speech detected"
 
+    translating = (
+        translate.steps(settings, store, gateway, project_id, translate.TranslateParams(target=params.target))
+        if params.target
+        else []
+    )
     return [
         _step("extract", "Extracting audio", extract),
         _step("detect_silence", "Detecting silence", detect_silence),
@@ -90,6 +97,7 @@ def steps(
         _step("transcribe", "Transcribing speech", transcribe),
         _step("shape", "Shaping Cues", shape),
         _step("save", "Saving Cues", save),
+        *translating,
     ]
 
 
