@@ -117,8 +117,15 @@ export const useStore = create<State>((set, get) => ({
           set({ current: { ...current, ...saved, lastJob: current.lastJob }, saveState: 'saved' })
           return
         }
-        // Edited meanwhile: keep the edits but adopt the IDs handed to new Cues.
-        const cues = current.cues && adoptNewIds(sent.cues ?? [], saved.cues ?? [], current.cues)
+        // Edited meanwhile: keep the edits but adopt the IDs handed to new Cues
+        // and the translation flags the server worked out.
+        const flags = new Map((saved.cues ?? []).map((cue) => [cue.id, cue]))
+        const cues =
+          current.cues &&
+          adoptNewIds(sent.cues ?? [], saved.cues ?? [], current.cues).map((cue) => {
+            const known = flags.get(cue.id)
+            return known ? { ...cue, translationStale: known.translationStale, translationEdited: known.translationEdited } : cue
+          })
         set({ current: { ...current, cues } })
       } catch (error) {
         set({ saveState: 'failed', error: message(error) })

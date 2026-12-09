@@ -66,21 +66,20 @@ def test_a_batch_with_missing_or_extra_ids_is_asked_again(client, gateway, tmp_p
     job, translated = translate(client, project)
 
     assert job["status"] == "done"
-    assert len(gateway.llm_requests) == 2
-    assert [r["id"] for r in gateway.llm_requests[1]["items"]] == [c]
-    assert [x["translation"] for x in translated["cues"]] == ["A", "B", "en:line 2"]
+    assert [[x["id"] for x in r["items"]] for r in gateway.llm_requests] == [[a, b, c], [a, b, c]]
+    assert [x["translation"] for x in translated["cues"]] == ["en:line 0", "en:line 1", "en:line 2"]
     assert all(x["id"] != "c_9999" for x in translated["cues"])
 
 
 def test_missing_ids_after_the_retry_are_translated_one_cue_at_a_time(client, gateway, tmp_path):
     project = with_cues(client, tmp_path)
     a, b, c = (cue["id"] for cue in project["cues"])
-    gateway.llm_script = [reply((a, "A")), reply((b, "B"))]
+    gateway.llm_script = [reply((a, "A")), reply((a, "A"), (b, "B"))]
 
     job, translated = translate(client, project)
 
     assert job["status"] == "done"
-    assert [[x["id"] for x in r["items"]] for r in gateway.llm_requests] == [[a, b, c], [b, c], [c]]
+    assert [[x["id"] for x in r["items"]] for r in gateway.llm_requests] == [[a, b, c], [a, b, c], [c]]
     assert [x["translation"] for x in translated["cues"]] == ["A", "B", "en:line 2"]
 
 
@@ -95,15 +94,16 @@ def test_malformed_json_is_retried(client, gateway, tmp_path):
     assert [x["translation"] for x in translated["cues"]] == ["en:line 0", "en:line 1", "en:line 2"]
 
 
-def test_a_cue_the_llm_never_answers_fails_the_job_and_keeps_old_translations(client, gateway, tmp_path):
+def test_a_cue_the_llm_never_answers_fails_the_job_but_keeps_the_rest(client, gateway, tmp_path):
     project = with_cues(client, tmp_path)
-    gateway.llm_script = ["{}"] * 10
+    a, b, c = (cue["id"] for cue in project["cues"])
+    gateway.llm_script = [reply((a, "A"), (b, "B")), reply((a, "A"), (b, "B")), "{}"]
 
     job, stored = translate(client, project)
 
     assert (job["status"], job["step"]) == ("failed", "translate")
-    assert project["cues"][0]["id"] in job["error"]
-    assert all(c["translation"] is None for c in stored["cues"])
+    assert c in job["error"]
+    assert [x["translation"] for x in stored["cues"]] == ["A", "B", None]
 
 
 def save(client, project, **body) -> dict:
@@ -193,3 +193,15 @@ def test_generate_with_a_target_language_translates_the_new_cues(client, gateway
         ("Second line.", "zh-TW:Second line."),
     ]
     assert stored["targetLang"] == "zh-TW"
+
+
+def test_changing_the_target_marks_kept_manual_edits_stale(client, gateway, tmp_path):
+    _, project = translate(client, with_cues(client, tmp_path))
+    cues = project["cues"]
+    save(client, project, cues=[{**cues[0], "translation": "Mine"}, *cues[1:]])
+
+    _, same = translate(client, project, "en")
+    _, other = translate(client, project, "ja")
+
+    assert same["cues"][0]["translationStale"] is False
+    assert (other["cues"][0]["translation"], other["cues"][0]["translationStale"]) == ("Mine", True)

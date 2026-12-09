@@ -86,7 +86,7 @@ def steps(
         return None if shaped else "No speech detected"
 
     translating = (
-        translate.steps(settings, store, gateway, project_id, translate.TranslateParams(target=params.target))
+        translate.steps(store, gateway, project_id, translate.TranslateParams(target=params.target))
         if params.target
         else []
     )

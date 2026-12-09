@@ -5,8 +5,9 @@ export type Cue = {
   end: number
   text: string
   translation: string | null
-  /** Set by the server when the text changes after translating; kept when left out. */
+  /** Owned by the server: set when the text changes after translating. */
   translationStale?: boolean
+  /** Owned by the server: set when the Translation is changed by hand. */
   translationEdited?: boolean
 }
 
@@ -106,7 +107,10 @@ export const api = {
     return response.json()
   },
   saveProject: async (id: string, edit: ProjectEdit): Promise<Project> => {
-    const cues = edit.cues?.map((cue) => (isNewCue(cue) ? { ...cue, id: null } : cue))
+    // The flags are left out so the server keeps its own: a copy held here may predate them.
+    const cues = edit.cues?.map(({ translationStale: _stale, translationEdited: _edited, ...cue }) =>
+      isNewCue(cue) ? { ...cue, id: null } : cue,
+    )
     const response = await request(`/api/projects/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },

@@ -179,7 +179,7 @@ def start_job(
     if isinstance(request, GenerateJob):
         steps = generate.steps(settings, store, gateway, project_id, request.params)
     else:
-        steps = translate.steps(settings, store, gateway, project_id, request.params)
+        steps = translate.steps(store, gateway, project_id, request.params)
     return {"jobId": runner.start(store, project_id, request.type, steps)}
 
 

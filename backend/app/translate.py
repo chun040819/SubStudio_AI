@@ -6,8 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app import cues as cue_rules
-from app.config import Settings
+from app.cues import to_taiwan
 from app.gateway import AIGateway, GatewayError
 from app.jobs import JobError, Report, Step
 from app.projects import ProjectStore
@@ -42,7 +41,7 @@ def _system(target: Target) -> str:
     )
 
 
-def _answer(reply: str, wanted: set[str]) -> tuple[dict[str, str], bool]:
+def _parse_reply(reply: str, wanted: set[str]) -> tuple[dict[str, str], bool]:
     """Usable translations in a reply, and whether it answered exactly the wanted IDs."""
     try:
         items = json.loads(reply)["items"]
@@ -61,74 +60,68 @@ def translate(
     chosen: list[str],
     target: Target,
     on_progress: Callable[[int, int], None],
-) -> dict[str, str]:
-    """Translation for each chosen Cue ID, given all Cues in time order for context."""
+) -> tuple[dict[str, str], list[str]]:
+    """Translations for the chosen Cue IDs, given all Cues in time order for context,
+    and the IDs the LLM never answered for."""
     position = {cue["id"]: index for index, cue in enumerate(ordered)}
     picked = sorted(chosen, key=position.__getitem__)
     batches = [picked[i : i + _BATCH] for i in range(0, len(picked), _BATCH)]
     results: dict[str, str] = {}
+    unanswered: list[str] = []
 
-    def brief(cue: dict) -> dict:
+    def text_of(cue: dict) -> dict:
         return {"id": cue["id"], "text": cue["text"]}
 
-    def ask(ids: list[str]) -> str:
+    def request(ids: list[str]) -> bool:
+        """Ask for these Cues, keep what comes back, and say whether it was all of them."""
         first, last = position[ids[0]], position[ids[-1]]
-        inside = set(ids)
-        request = {
+        payload = {
             "target": target,
-            "before": [brief(c) for c in ordered[max(0, first - _CONTEXT) : first] if c["id"] not in inside],
-            "items": [brief(ordered[position[i]]) for i in ids],
-            "after": [brief(c) for c in ordered[last + 1 : last + 1 + _CONTEXT] if c["id"] not in inside],
+            "before": [text_of(c) for c in ordered[max(0, first - _CONTEXT) : first]],
+            "items": [text_of(ordered[position[i]]) for i in ids],
+            "after": [text_of(c) for c in ordered[last + 1 : last + 1 + _CONTEXT]],
         }
-        return gateway.complete_json(_system(target), json.dumps(request, ensure_ascii=False))
-
-    def attempt(ids: list[str]) -> bool:
-        found, exact = _answer(ask(ids), set(ids))
+        reply = gateway.complete_json(_system(target), json.dumps(payload, ensure_ascii=False))
+        found, exact = _parse_reply(reply, set(ids))
         results.update(found)
         return exact
 
     for done, batch in enumerate(batches, start=1):
-        if not attempt(batch) and not attempt([i for i in batch if i not in results] or batch):
+        # The whole batch once more, then each Cue still missing on its own.
+        if not request(batch) and not request(batch):
             for cue_id in [i for i in batch if i not in results]:
-                if not attempt([cue_id]) and not attempt([cue_id]):
-                    raise JobError(f"The LLM did not return a usable translation for Cue {cue_id}")
+                if not request([cue_id]):
+                    unanswered.append(cue_id)
         on_progress(done, len(batches))
     if target == "zh-TW":
-        results = {i: cue_rules.to_taiwan(t) for i, t in results.items()}
-    return results
+        results = {i: to_taiwan(t) for i, t in results.items()}
+    return results, unanswered
 
 
-def steps(
-    settings: Settings,
-    store: ProjectStore,
-    gateway: AIGateway,
-    project_id: str,
-    params: TranslateParams,
-) -> list[Step]:
-    del settings  # Nothing to configure yet; kept for a shape shared with Generate.
+def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: TranslateParams) -> list[Step]:
     store.read(project_id)
+
+    def wanted(cue: dict) -> bool:
+        if not cue["text"].strip():
+            return False
+        if params.ids is not None:
+            # Asked for by name: re-translated even when edited by hand.
+            return cue["id"] in params.ids
+        edited = cue.get("translationEdited") and cue.get("translation")
+        return params.overwriteEdited or not edited
 
     def run(report: Report) -> str | None:
         project = store.read(project_id)
         ordered = sorted(project.get("cues") or [], key=lambda c: c["start"])
-        wanted = set(params.ids) if params.ids is not None else None
-        chosen = [
-            c["id"]
-            for c in ordered
-            if c["text"].strip()
-            and (wanted is None or c["id"] in wanted)
-            and (wanted is not None or params.overwriteEdited or not (c.get("translationEdited") and c.get("translation")))
-        ]
-        if not chosen:
-            store.update(project_id, targetLang=params.target)
-            # With no Cues at all, Generate has already said there was no speech.
-            return "Nothing to translate" if ordered else None
+        chosen = [c["id"] for c in ordered if wanted(c)]
+        # Translations kept in another language no longer match the target.
+        retargeted = project.get("targetLang") not in (None, params.target)
 
         def progress(done: int, total: int) -> None:
             report(done / total, f"Translating ({done}/{total} batches)")
 
         try:
-            found = translate(gateway, ordered, chosen, params.target, progress)
+            found, unanswered = translate(gateway, ordered, chosen, params.target, progress) if chosen else ({}, [])
         except GatewayError as error:
             raise JobError(str(error)) from None
         # Read again: only Translations change, onto the Cues as they are now.
@@ -136,7 +129,14 @@ def steps(
         for cue in latest:
             if cue["id"] in found:
                 cue.update(translation=found[cue["id"]], translationStale=False, translationEdited=False)
+            elif retargeted and cue.get("translation") and cue["id"] not in unanswered:
+                cue["translationStale"] = True
         store.update(project_id, cues=latest, targetLang=params.target)
+        if unanswered:
+            raise JobError(f"The LLM gave no usable translation for Cue {', '.join(unanswered)}; try again")
+        if not chosen:
+            # With no Cues at all, Generate has already said there was no speech.
+            return "Nothing to translate" if ordered else None
         return None
 
     return [Step("translate", "Translating", run)]
