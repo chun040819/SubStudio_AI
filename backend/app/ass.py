@@ -4,14 +4,11 @@
 to pixels of the video itself, exactly as the CSS overlay maps it to the player.
 """
 
-from app import style as styles
+from app.style import LAYOUT
 from app.subtitles import DisplayMode, RowKind, in_time_order
 
 MEDIA_TYPE = "text/x-ssa"
 
-# libass scales a font so ascent + descent (OS/2 winAscent + winDescent) equals
-# Fontsize, while CSS font-size is the em. These are the bundled Noto fonts' ratios.
-_LINE_HEIGHT_EM = {"Noto Sans TC": 1.448, "Noto Serif TC": 1.437}
 _STYLE_NAMES: dict[RowKind, str] = {"original": "Original", "translation": "Translation"}
 # Numpad alignment: bottom row 1-3, middle 4-6, top 7-9; left, center, right.
 _ROW = {"bottom": 0, "middle": 3, "top": 6}
@@ -23,7 +20,7 @@ _FIELDS = (
 )
 
 
-def _number(value: float) -> str:
+def _ass_number(value: float) -> str:
     return f"{round(value, 2):g}"
 
 
@@ -57,15 +54,15 @@ def _style_line(kind: RowKind, style: dict, width: int, height: int) -> str:
         outline_colour = back_colour = _colour(decoration["color"])
     else:
         # BorderStyle=3 draws an opaque box in OutlineColour, Outline px around the text.
-        border, outline = 3, pct(styles.LAYOUT["boxPaddingPct"])
+        border, outline = 3, pct(LAYOUT["boxPaddingPct"])
         outline_colour = back_colour = _colour(decoration["color"], decoration["opacity"])
-    side = round(styles.LAYOUT["sideMarginPct"] / 100 * width)
+    side = round(LAYOUT["sideMarginPct"] / 100 * width)
     vertical = 0 if style["position"] == "middle" else round(pct(style["marginPct"]))
     row = style[kind]
     values = [
         _STYLE_NAMES[kind],
         style["font"],
-        _number(pct(row["sizePct"]) * _LINE_HEIGHT_EM[style["font"]]),
+        _ass_number(pct(row["sizePct"]) * LAYOUT["lineHeightEm"][style["font"]]),
         _colour(row["color"]),
         _colour(row["color"]),
         outline_colour,
@@ -73,7 +70,7 @@ def _style_line(kind: RowKind, style: dict, width: int, height: int) -> str:
         "-1" if style["bold"] else "0",
         "0", "0", "0", "100", "100", "0", "0",
         str(border),
-        _number(outline),
+        _ass_number(outline),
         "0",
         str(_ROW[style["position"]] + _COLUMN[style["align"]]),
         str(side), str(side), str(vertical),
@@ -99,7 +96,8 @@ def render(project: dict, mode: DisplayMode) -> str:
         "ScriptType: v4.00+",
         f"PlayResX: {width}",
         f"PlayResY: {height}",
-        "WrapStyle: 0",
+        # End-of-line (greedy) wrapping, as the browser wraps the overlay.
+        "WrapStyle: 1",
         "ScaledBorderAndShadow: yes",
         "YCbCr Matrix: None",
         "",

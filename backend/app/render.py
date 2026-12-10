@@ -12,6 +12,7 @@ from app.subtitles import DisplayMode
 
 SUBTITLES_FILE = "render.ass"
 VIDEO_FILE = "render.mp4"
+PARTIAL_FILE = "render.part.mp4"
 
 
 class RenderNotFound(Exception):
@@ -36,7 +37,7 @@ def steps(settings: Settings, store: ProjectStore, project_id: str, params: Rend
         subtitles = folder / SUBTITLES_FILE
         # The very text the ASS download serves.
         subtitles.write_text(ass.render(project, mode), "utf-8")
-        partial = folder / f"render.part{Path(VIDEO_FILE).suffix}"
+        partial = folder / PARTIAL_FILE
         shown = -1
 
         def progress(share: float) -> None:

@@ -29,7 +29,8 @@ export function overlayCss(style: SubtitleStyle, layout: Layout, video: Size) {
     paddingInline: (video.width * layout.sideMarginPct) / 100,
     fontFamily: `'${style.font}', sans-serif`,
     fontWeight: style.bold ? 700 : 400,
-    lineHeight: 1.3,
+    // libass stacks lines at the font's ascent + descent; matching it keeps row gaps and bottom placement.
+    lineHeight: layout.lineHeightEm[style.font],
     // ASS draws the Outline outside the glyph; a CSS stroke is centred on the edge,
     // so it is twice as wide with its inner half painted over by the fill.
     ...(decoration.type === 'outline' && {

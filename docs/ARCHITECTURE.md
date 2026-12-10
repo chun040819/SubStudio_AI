@@ -109,11 +109,11 @@ SubStudio_AI/
 }
 ```
 
-Folder: `source.<ext>`, `audio.mp3`, `silences.json`, `chunks/` (raw ASR responses, for resume), `exports/`, `tmp/`.
+Folder: `source.<ext>`, `audio.mp3`, `silences.json`, `chunks/` (raw ASR responses, for resume), `render.ass` + `render.mp4` (last Render), `tmp/`.
 
-Size unit rule: `sizePct` = font size as % of video height. ASS uses `PlayResX/Y = video width/height`, so `Fontsize = sizePct/100 × height × k`, where `k` (1.448 Noto Sans TC, 1.437 Noto Serif TC) converts the CSS em to libass's size, which spans the font's winAscent + winDescent; CSS uses `sizePct/100 × rendered video height` px. Margins and Outline `width` likewise. Ranges: `sizePct` 1–20, `marginPct` 0–40, Outline `width` 0–2, Box `opacity` 0–1, colors `#RRGGBB`.
+Size unit rule: `sizePct` = font size as % of video height. ASS uses `PlayResX/Y = video width/height`, so `Fontsize = sizePct/100 × height × k`, where `k` = `layout.lineHeightEm[font]` (1.448 Noto Sans TC, 1.437 Noto Serif TC) converts the CSS em to libass's size, which spans the font's winAscent + winDescent; the overlay uses the same `k` as CSS `line-height` so row pitch and bottom placement match libass; CSS uses `sizePct/100 × rendered video height` px. Margins and Outline `width` likewise. Ranges: `sizePct` 1–20, `marginPct` 0–40, Outline `width` 0–2, Box `opacity` 0–1, colors `#RRGGBB`.
 
-Presets, the default style (Lecture) and the fixed layout (side margin 4 % of width, Box padding 0.4 % of height) live in `backend/app/style.py`, served at `GET /api/styles`; the preview and the ASS export both read them from there. A saved style still named after a Preset that no longer matches it is stored as `custom`.
+Presets, the default style (Lecture) and the fixed layout (side margin 4 % of width, Box padding 0.4 % of height, per-font line pitch `lineHeightEm`) live in `backend/app/style.py`, served at `GET /api/styles`; the preview and the ASS export both read them from there. A saved style still named after a Preset that no longer matches it is stored as `custom`.
 
 ## 5. API
 

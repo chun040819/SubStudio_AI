@@ -97,6 +97,10 @@ LAYOUT = {
     "sideMarginPct": 4,
     # Box padding around the text as % of video height (ASS Outline under BorderStyle=3).
     "boxPaddingPct": 0.4,
+    # Line pitch in em per font: libass sizes a font so winAscent + winDescent equals
+    # its Fontsize and stacks lines at that span, so the CSS overlay uses it as
+    # line-height and ASS Fontsize = em x this.
+    "lineHeightEm": {"Noto Sans TC": 1.448, "Noto Serif TC": 1.437},
 }
 
 

@@ -60,7 +60,7 @@ export type SubtitleStyle = {
 export type StyleCatalog = {
   presets: Record<PresetName, SubtitleStyle>
   default: PresetName
-  layout: { sideMarginPct: number; boxPaddingPct: number }
+  layout: { sideMarginPct: number; boxPaddingPct: number; lineHeightEm: Record<FontName, number> }
 }
 
 export type TranslateParams = {
