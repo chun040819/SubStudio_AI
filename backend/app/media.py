@@ -197,6 +197,11 @@ def burn_in(
     """H.264 + AAC MP4 at the source resolution with the ASS subtitles drawn in by
     libass using only the bundled fonts. Reports the share of `length` encoded."""
     graph = f"subtitles=filename={_filter_value(str(subtitles))}:fontsdir={_filter_value(str(fonts_dir))}"
+    # Native ASS defaults to ASCII wrapping. Opt in when this build exposes
+    # Unicode line breaking so unspaced CJK text can wrap like the preview.
+    options = _run([ffmpeg_bin, "-hide_banner", "-h", "filter=subtitles"], "FFMPEG_BIN")
+    if any(line.split()[:1] == ["wrap_unicode"] for line in options.stdout.splitlines()):
+        graph += ":wrap_unicode=1"
     command = [
         ffmpeg_bin, "-v", "error", "-nostats", "-y", "-i", str(source),
         "-map", "0:v:0", "-map", "0:a:0?", "-vf", graph,

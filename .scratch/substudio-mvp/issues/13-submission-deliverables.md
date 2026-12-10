@@ -7,8 +7,12 @@
 **Status:** ready-for-agent
 
 - [ ] 30-min real video run: total time measured, 5-point timing spot-check, Chunk/snap parameters tuned (scenario B)
-- [ ] Scenarios A and C verified manually with real videos; results recorded
-- [ ] English README following https://github.com/dr-chenglung/term-project-guide: setup (`uv`, `npm`, `ffmpeg-full`), architecture diagram, ≥3 screenshots, models/tools/references, test results, known limitations
-- [ ] ≤3 min English demo video, subtitled with SubStudio itself
-- [ ] Dependency lists, `.env.example`, `.gitignore` verified; no secrets committed
+- [x] Scenarios A and C verified manually with real videos; results recorded
+- [x] English README following https://github.com/dr-chenglung/term-project-guide: setup (`uv`, `npm`, `ffmpeg-full`), architecture diagram, ≥3 screenshots, models/tools/references, test results, known limitations
+- [x] ≤3 min English demo video, subtitled with SubStudio itself
+- [x] Dependency lists, `.env.example`, `.gitignore` verified; no secrets committed
 - [ ] Public GitHub repo created and pushed (confirm with user before creating)
+
+## Comments
+
+See [acceptance evidence](../../../docs/ACCEPTANCE.md). Scenario B met the speed target and exported SRT. Four of five timing checks passed under both tried configurations. The current default missed one proportional split by 9 ms against the published reference.
