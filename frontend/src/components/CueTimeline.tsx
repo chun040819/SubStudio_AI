@@ -1,3 +1,4 @@
+import { useI18n } from '@/lib/i18n'
 import { memo } from 'react'
 import type { Cue } from '@/api'
 import { formatTime } from '@/lib/format'
@@ -20,6 +21,7 @@ const CueBlocks = memo(function CueBlocks({ cues, duration }: { cues: Cue[]; dur
 })
 
 export function CueTimeline({ cues, duration }: { cues: Cue[]; duration: number }) {
+  const { t } = useI18n()
   const time = usePlayhead()
   if (duration <= 0) return null
 
@@ -33,7 +35,7 @@ export function CueTimeline({ cues, duration }: { cues: Cue[]; duration: number 
         </div>
         <input
           type="range"
-          aria-label="Cue timeline seek"
+          aria-label={t('Cue timeline seek')}
           aria-valuetext={formatTime(time)}
           className="absolute inset-0 size-full cursor-pointer opacity-0"
           min={0}

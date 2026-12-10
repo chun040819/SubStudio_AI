@@ -1,5 +1,7 @@
+import { type Message, useI18n } from '@/lib/i18n'
 import { useEffect, useRef, useState } from 'react'
 import { byStart, isNewCue, NEW_CUE_PREFIX, type Cue, type TargetLanguage } from '@/api'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { Button } from '@/components/ui/button'
 import { player, usePlayhead } from '@/lib/player'
 import { useStore } from '@/store'
@@ -57,6 +59,7 @@ type ListProps = {
 }
 
 export function CueList({ cues, locked, sourceLang, targetLang }: ListProps) {
+  const { t } = useI18n()
   const edit = useStore((s) => s.edit)
   const undo = useStore((s) => s.undo)
   const redo = useStore((s) => s.redo)
@@ -120,18 +123,18 @@ export function CueList({ cues, locked, sourceLang, targetLang }: ListProps) {
   return (
     <aside className="flex min-h-0 flex-col border-r text-sm">
       <div className="flex items-center justify-between border-b px-4 py-2">
-        <span className="text-muted-foreground">{cues.length} Cues</span>
-        <Button size="sm" variant="outline" disabled={locked} onClick={add}>
-          + Add at playhead
-        </Button>
+        <span className="text-muted-foreground">{t(cues.length === 1 ? '{count} Cue' : '{count} Cues', { count: cues.length })}</span>
+        <GlassButton size="sm" material="tinted" disabled={locked} onClick={add}>
+          {t('Add at playhead')}
+        </GlassButton>
       </div>
       <div className="flex gap-2 border-b px-4 py-2">
-        <Button size="sm" variant="outline" disabled={locked || !canUndo} onClick={undo}>Undo</Button>
-        <Button size="sm" variant="outline" disabled={locked || !canRedo} onClick={redo}>Redo</Button>
+        <GlassButton size="sm" material="tinted" disabled={locked || !canUndo} onClick={undo}>{t('Undo')}</GlassButton>
+        <GlassButton size="sm" material="tinted" disabled={locked || !canRedo} onClick={redo}>{t('Redo')}</GlassButton>
       </div>
-      {locked && <p className="text-muted-foreground border-b p-4">Locked while a Job is running.</p>}
+      {locked && <p className="text-muted-foreground border-b p-4">{t('Locked while a Job is running.')}</p>}
       {cues.length === 0 ? (
-        <p className="text-muted-foreground p-4">No Cues yet.</p>
+        <p className="text-muted-foreground p-4">{t('No Cues yet.')}</p>
       ) : (
         <ol inert={locked} className={`overflow-y-auto ${locked ? 'opacity-50' : ''}`}>
           {cues.map((cue, index) => (
@@ -170,9 +173,10 @@ type RowProps = {
 }
 
 function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onMerge, onDelete, onRetranslate }: RowProps) {
+  const { t } = useI18n()
   const translation = cue.translation ?? ''
   const selection = useRef<{ text: string; cursor: number } | null>(null)
-  const [timeError, setTimeError] = useState<string | null>(null)
+  const [timeError, setTimeError] = useState<Message | null>(null)
 
   const setTime = (field: 'start' | 'end', value: number) => {
     if (!Number.isFinite(value) || value < 0) return setTimeError('Times must be 0 or more')
@@ -193,14 +197,14 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
       className={`flex flex-col gap-1 border-b px-4 py-2 ${active ? 'bg-accent' : ''}`}
     >
       <div className="flex items-center gap-1 text-xs tabular-nums" onClick={(event) => event.stopPropagation()}>
-        <TimeInput key={`s${cue.start}`} label="Start" value={cue.start} onCommit={(v) => setTime('start', v)} />
-        <TimeInput key={`e${cue.end}`} label="End" value={cue.end} onCommit={(v) => setTime('end', v)} />
-        <Button size="sm" variant="ghost" className="ml-auto" aria-label="Delete Cue" onClick={onDelete}>
+        <TimeInput key={`s${cue.start}`} field="start" value={cue.start} onCommit={(v) => setTime('start', v)} />
+        <TimeInput key={`e${cue.end}`} field="end" value={cue.end} onCommit={(v) => setTime('end', v)} />
+        <Button size="sm" variant="ghost" className="ml-auto" aria-label={t('Delete Cue')} onClick={onDelete}>
           ✕
         </Button>
       </div>
       <textarea
-        aria-label="Cue text"
+        aria-label={t('Cue text')}
         value={cue.text}
         rows={Math.max(1, cue.text.split('\n').length)}
         onChange={(event) => onChange({ text: event.target.value })}
@@ -215,8 +219,8 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
       />
       {(targetLang || cue.translation !== null) && (
         <textarea
-          aria-label="Translation"
-          placeholder={targetLang ? `Translation (${targetLang})` : 'Translation'}
+          aria-label={t('Translation')}
+          placeholder={targetLang ? t('Translation ({language})', { language: targetLang }) : t('Translation')}
           value={translation}
           rows={Math.max(1, translation.split('\n').length)}
           // Marked as edited by hand on save; an emptied box removes the Translation.
@@ -229,7 +233,7 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
         <div className="flex items-center gap-2 text-xs" onClick={(event) => event.stopPropagation()}>
           {cue.translationStale && (
             <span role="status" className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">
-              Stale Translation: the original changed
+              {t('Stale Translation: the original changed')}
             </span>
           )}
           {onRetranslate && (
@@ -241,7 +245,7 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
               disabled={isNewCue(cue)}
               onClick={onRetranslate}
             >
-              Re-translate
+              {t('Re-translate')}
             </Button>
           )}
         </div>
@@ -253,17 +257,19 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
           disabled={!onSplit}
           onClick={() => onSplit?.(selection.current?.text === cue.text ? selection.current?.cursor : undefined)}
         >
-          Split at playhead
+          {t('Split at playhead')}
         </Button>
-        <Button size="sm" variant="ghost" disabled={!onMerge} onClick={onMerge}>Merge with next</Button>
+        <Button size="sm" variant="ghost" disabled={!onMerge} onClick={onMerge}>{t('Merge with next')}</Button>
       </div>
-      {timeError && <p className="text-destructive text-xs">{timeError}</p>}
-      {overlaps && !timeError && <p className="text-xs text-amber-600">Overlaps a neighbouring Cue</p>}
+      {timeError && <p className="text-destructive text-xs">{t(timeError)}</p>}
+      {overlaps && !timeError && <p className="text-xs text-amber-600">{t('Overlaps a neighbouring Cue')}</p>}
     </li>
   )
 }
 
-function TimeInput({ label, value, onCommit }: { label: string; value: number; onCommit: (seconds: number) => void }) {
+function TimeInput({ field, value, onCommit }: { field: 'start' | 'end'; value: number; onCommit: (seconds: number) => void }) {
+  const { t } = useI18n()
+  const setToPlayhead = t(field === 'start' ? 'Set start to current time' : 'Set end to current time')
   const [draft, setDraft] = useState(String(value))
   const commit = () => {
     const seconds = Number(draft)
@@ -273,7 +279,7 @@ function TimeInput({ label, value, onCommit }: { label: string; value: number; o
   return (
     <span className="flex items-center gap-0.5">
       <input
-        aria-label={`${label} (seconds)`}
+        aria-label={t(field === 'start' ? 'Start time (seconds)' : 'End time (seconds)')}
         type="number"
         step="0.1"
         min="0"
@@ -286,8 +292,8 @@ function TimeInput({ label, value, onCommit }: { label: string; value: number; o
       <Button
         size="sm"
         variant="ghost"
-        title={`Set ${label.toLowerCase()} to current time`}
-        aria-label={`Set ${label.toLowerCase()} to current time`}
+        title={setToPlayhead}
+        aria-label={setToPlayhead}
         onClick={() => onCommit(player.video?.currentTime ?? 0)}
       >
         ⏱

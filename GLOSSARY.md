@@ -24,6 +24,9 @@ _Avoid_: Workspace, session, file
 One long-running backend task on a Project (transcribe, translate, polish, render), with status and progress.
 _Avoid_: Task, process, worker
 
+**Interface Language**:
+The language of SubStudio AI's controls, prompts, and status messages: Traditional Chinese (Taiwan) or English. It is independent of the source language, the target language of a **Translation**, and the **Display Mode**.
+
 **Display Mode**:
 Which text the viewer sees: Original, Translation, or Bilingual. A view choice only; switching it never regenerates text.
 _Avoid_: Subtitle mode, language mode

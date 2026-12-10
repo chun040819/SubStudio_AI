@@ -18,6 +18,7 @@ A local, single-user AI subtitle studio. User drops in a video, gets timed subti
 |---|---|
 | Import | Upload MP4/MOV/WebM (≤2 GB, ≤2 h). ffprobe metadata (duration, resolution, aspect, audio presence). Reject unreadable files with reason. Preview immediately, aspect preserved (portrait and landscape). |
 | Projects | One video per Project. Home lists recent Projects (open/delete). Auto-save (debounce 1 s). |
+| Interface | Dark Liquid Glass UI with Traditional Chinese (Taiwan) and English. The Interface Language follows the browser on first visit, switches in place on Home and in the editor, and remembers manual choices per browser. It is independent of subtitle and Translation settings. |
 | ASR | Generate dialog: source language (Auto/zh/en/ja/ko) + optional translation target. Chained Job with step + progress display. Any length via ≤25 s Chunks. zh output always Traditional (Taiwan). |
 | Cue shaping | Deterministic: zh ≤16 chars, en ≤42 chars; 1–7 s; split at punctuation; merge too-short; snap edges to speech; drop hallucinations in silent regions. |
 | Translation | zh-TW ↔ en verified; ja/ko available, unverified. Context-aware batches, ID-locked. Stale Translation flag + per-Cue re-translate. |
@@ -46,6 +47,7 @@ Drag/zoom timeline, word-level highlight, speaker diarization, animated captions
 | B | ~30 min landscape lecture/interview | ASR + Cue shaping complete in **≤15 min** with continuously updating progress. SRT exported. Spot-check 5 points: Cue start after a pause ≤0.5 s off; proportional-split Cues ≤1 s off. |
 | C | Style customisation | Changing size, color, position, Outline/Box, bilingual order updates preview instantly. Exported MP4 frame vs preview screenshot side by side: visually consistent. |
 | D | Failure handling | Invalid file, no-audio video, silent video, wrong API key, offline network: understandable message, no crash. Interrupted Job can be retried. |
+| E | Switch Interface Language | Home and editor update immediately, including supported Job states and error summaries. The manual choice survives reload. Cue edits, source and target languages, and Display Mode stay intact. |
 | T | Automated tests | pytest passes for Cue shaping, Chunk offset merge, translation ID validation, ASS generation. |
 
 ## 4. Known limitations (to report in README)

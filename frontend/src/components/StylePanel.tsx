@@ -1,8 +1,9 @@
+import { type Message, useI18n } from '@/lib/i18n'
 import type { ReactNode } from 'react'
 import type { Decoration, PresetName, Project, StyleCatalog, SubtitleStyle } from '@/api'
 import { useStore } from '@/store'
 
-const PRESET_LABELS: Record<PresetName, string> = { shortform: 'Short-form', lecture: 'Lecture', cinema: 'Cinema' }
+const PRESET_LABELS: Record<PresetName, Message> = { shortform: 'Short-form', lecture: 'Lecture', cinema: 'Cinema' }
 
 function Choice<T extends string>({
   label,
@@ -95,7 +96,7 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="text-muted-foreground text-xs font-medium tracking-wide uppercase">{title}</h3>
+      <h3 className="text-muted-foreground text-xs font-medium">{title}</h3>
       {children}
     </section>
   )
@@ -108,6 +109,7 @@ function decorationFrom(presets: StyleCatalog['presets'], type: Decoration['type
 
 /** Right-panel Subtitle Style controls; every change shows in the preview at once. */
 export function StylePanel({ project, locked }: { project: Project; locked: boolean }) {
+  const { t } = useI18n()
   const edit = useStore((s) => s.edit)
   const presets = useStore((s) => s.styles?.presets)
   const presetNames = (presets ? Object.keys(presets) : Object.keys(PRESET_LABELS)) as PresetName[]
@@ -118,10 +120,10 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
 
   return (
     <fieldset disabled={locked} className="flex flex-col gap-5 text-sm">
-      <legend className="text-muted-foreground mb-2">Subtitle Style</legend>
+      <legend className="text-muted-foreground mb-2">{t('Subtitle Style')}</legend>
 
       <div className="flex flex-col gap-1">
-        <div role="radiogroup" aria-label="Preset" className="grid grid-cols-3 gap-1">
+        <div role="radiogroup" aria-label={t('Preset')} className="grid grid-cols-3 gap-1">
           {presetNames.map((name) => (
             <button
               key={name}
@@ -132,42 +134,42 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
               onClick={() => presets && edit({ style: structuredClone(presets[name]) })}
               className={`rounded-md border px-1 py-1.5 text-xs ${style.preset === name ? 'bg-primary text-primary-foreground' : 'hover:bg-accent'}`}
             >
-              {PRESET_LABELS[name] ?? name}
+              {t(PRESET_LABELS[name])}
             </button>
           ))}
         </div>
-        {style.preset === 'custom' && <p className="text-muted-foreground text-xs">Custom — pick a Preset to start over.</p>}
+        {style.preset === 'custom' && <p className="text-muted-foreground text-xs">{t('Custom — pick a Preset to start over.')}</p>}
       </div>
 
-      <Section title="Text">
+      <Section title={t('Text')}>
         <Choice
-          label="Font"
+          label={t('Font')}
           value={style.font}
           options={[
-            ['Noto Sans TC', 'Sans'],
-            ['Noto Serif TC', 'Serif'],
+            ['Noto Sans TC', t('Sans')],
+            ['Noto Serif TC', t('Serif')],
           ]}
           onChange={(font) => change({ font })}
         />
         <label className="flex items-center gap-2 text-xs">
           <input type="checkbox" checked={style.bold} onChange={(event) => change({ bold: event.target.checked })} />
-          Bold
+          {t('Bold')}
         </label>
       </Section>
 
-      <Section title="Layout">
+      <Section title={t('Layout')}>
         <Choice
-          label="Position"
+          label={t('Position')}
           value={style.position}
           options={[
-            ['top', 'Top'],
-            ['middle', 'Middle'],
-            ['bottom', 'Bottom'],
+            ['top', t('Top')],
+            ['middle', t('Middle')],
+            ['bottom', t('Bottom')],
           ]}
           onChange={(position) => change({ position })}
         />
         <Slider
-          label="Margin"
+          label={t('Margin')}
           value={style.marginPct}
           min={0}
           max={40}
@@ -176,33 +178,33 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
           onChange={(marginPct) => change({ marginPct })}
         />
         <Choice
-          label="Alignment"
+          label={t('Alignment')}
           value={style.align}
           options={[
-            ['left', 'Left'],
-            ['center', 'Center'],
-            ['right', 'Right'],
+            ['left', t('Left')],
+            ['center', t('Center')],
+            ['right', t('Right')],
           ]}
           onChange={(align) => change({ align })}
         />
         <Choice
-          label="Bilingual order"
+          label={t('Bilingual order')}
           value={style.order}
           options={[
-            ['originalFirst', 'Original on top'],
-            ['translationFirst', 'Translation on top'],
+            ['originalFirst', t('Original on top')],
+            ['translationFirst', t('Translation on top')],
           ]}
           onChange={(order) => change({ order })}
         />
       </Section>
 
-      <Section title="Legibility">
+      <Section title={t('Legibility')}>
         <Choice
-          label="Decoration"
+          label={t('Decoration')}
           value={decoration.type}
           options={[
-            ['outline', 'Outline'],
-            ['box', 'Box'],
+            ['outline', t('Outline')],
+            ['box', t('Box')],
           ]}
           onChange={(type) => {
             const next = presets && decorationFrom(presets, type)
@@ -212,41 +214,41 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
         {decoration.type === 'outline' ? (
           <>
             <Slider
-              label="Outline width"
+              label={t('Outline width')}
               value={decoration.width}
               min={0}
               max={2}
               step={0.05}
               onChange={(width) => change({ decoration: { ...decoration, width } })}
             />
-            <ColorField label="Outline color" value={decoration.color} onChange={(color) => change({ decoration: { ...decoration, color } })} />
+            <ColorField label={t('Outline color')} value={decoration.color} onChange={(color) => change({ decoration: { ...decoration, color } })} />
           </>
         ) : (
           <>
             <Slider
-              label="Box opacity"
+              label={t('Box opacity')}
               value={Math.round(decoration.opacity * 100)}
               min={0}
               max={100}
               step={5}
               onChange={(opacity) => change({ decoration: { ...decoration, opacity: opacity / 100 } })}
             />
-            <ColorField label="Box color" value={decoration.color} onChange={(color) => change({ decoration: { ...decoration, color } })} />
+            <ColorField label={t('Box color')} value={decoration.color} onChange={(color) => change({ decoration: { ...decoration, color } })} />
           </>
         )}
       </Section>
 
       {(['original', 'translation'] as const).map((kind) => (
-        <Section key={kind} title={kind === 'original' ? 'Original row' : 'Translation row'}>
+        <Section key={kind} title={t(kind === 'original' ? 'Original row' : 'Translation row')}>
           <Slider
-            label="Size (of video height)"
+            label={t('Size (of video height)')}
             value={style[kind].sizePct}
             min={1}
             max={20}
             step={0.1}
             onChange={(sizePct) => change({ [kind]: { ...style[kind], sizePct } })}
           />
-          <ColorField label="Color" value={style[kind].color} onChange={(color) => change({ [kind]: { ...style[kind], color } })} />
+          <ColorField label={t('Color')} value={style[kind].color} onChange={(color) => change({ [kind]: { ...style[kind], color } })} />
         </Section>
       ))}
     </fieldset>
