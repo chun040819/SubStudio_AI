@@ -111,7 +111,7 @@ SubStudio_AI/
 
 Folder: `source.<ext>`, `audio.mp3`, `silences.json`, `chunks/` (raw ASR responses, for resume), `exports/`, `tmp/`.
 
-Size unit rule: `sizePct` = font size as % of video height. ASS uses `PlayResX/Y = video width/height`, so `Fontsize = sizePct/100 × height`; CSS uses `sizePct/100 × rendered video height` px. Margins and Outline `width` likewise. Ranges: `sizePct` 1–20, `marginPct` 0–40, Outline `width` 0–2, Box `opacity` 0–1, colors `#RRGGBB`.
+Size unit rule: `sizePct` = font size as % of video height. ASS uses `PlayResX/Y = video width/height`, so `Fontsize = sizePct/100 × height × k`, where `k` (1.448 Noto Sans TC, 1.437 Noto Serif TC) converts the CSS em to libass's size, which spans the font's winAscent + winDescent; CSS uses `sizePct/100 × rendered video height` px. Margins and Outline `width` likewise. Ranges: `sizePct` 1–20, `marginPct` 0–40, Outline `width` 0–2, Box `opacity` 0–1, colors `#RRGGBB`.
 
 Presets, the default style (Lecture) and the fixed layout (side margin 4 % of width, Box padding 0.4 % of height) live in `backend/app/style.py`, served at `GET /api/styles`; the preview and the ASS export both read them from there. A saved style still named after a Preset that no longer matches it is stored as `custom`.
 
@@ -129,7 +129,7 @@ Presets, the default style (Lecture) and the fixed layout (side margin 4 % of wi
 | GET | `/api/jobs/{jobId}` | `{status, step, progress 0–1, message, error}` |
 | POST | `/api/jobs/{jobId}/retry` | resume from failed step |
 | GET | `/api/projects/{id}/export/{srt\|vtt\|ass}?mode=` | subtitle file download |
-| GET | `/api/projects/{id}/exports/{file}` | rendered MP4 download |
+| GET | `/api/projects/{id}/render` | last rendered MP4 download (404 until a Render Job finishes) |
 
 ## 6. Pipelines
 
@@ -145,7 +145,7 @@ Presets, the default style (Lecture) and the fixed layout (side margin 4 % of wi
 
 **Translate**: batches of 40 Cues + 5 read-only context Cues each side → `Furen-std`, `response_format: json_object`, `{items:[{id,text}]}`. Validate exact ID set; retry batch once; then per-Cue for missing. Writes `translation` only.
 
-**Render**: frontend sends nothing extra — backend builds ASS from `project.json` (same generator as ASS download) → `ffmpeg -vf subtitles=…:fontsdir=fonts -c:v libx264 -crf 20 -preset veryfast -pix_fmt yuv420p -c:a aac -b:a 192k -progress pipe:1`; progress = `out_time / duration`.
+**Render** (params `{displayMode?}`, default the saved Display Mode): backend builds ASS from `project.json` (same generator as ASS download) → `ffmpeg -vf subtitles=…:fontsdir=fonts -c:v libx264 -crf 20 -preset veryfast -pix_fmt yuv420p -c:a aac -b:a 192k -progress pipe:1`; progress = `out_time / duration`. The ASS is kept as `render.ass`; the MP4 is written as `render.part.mp4` and swapped to `render.mp4` on success. Refused with HTTP 503 when ffmpeg lacks the `subtitles` filter.
 
 ## 7. Preview ↔ export consistency
 

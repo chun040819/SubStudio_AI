@@ -6,17 +6,17 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
-from app import generate, media, style, subtitles, translate
+from app import ass, generate, media, render, style, subtitles, translate
 from app.cues import mint_cue_id
-from app.config import REPO_ROOT, Settings, get_settings
+from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
 from app.gateway import AIGateway, get_gateway
 from app.jobs import JobBusy, JobNotFound, JobRunner, get_runner
 from app.projects import ProjectNotFound, ProjectStore
 from app.style import SubtitleStyle
 
 app = FastAPI(title="SubStudio AI")
-# The browser preview and (later) libass load the very same font files.
-app.mount("/api/fonts", StaticFiles(directory=REPO_ROOT / "backend" / "fonts"), name="fonts")
+# The browser preview and libass load the very same font files.
+app.mount("/api/fonts", StaticFiles(directory=FONTS_DIR), name="fonts")
 
 
 def _error(status: int):
@@ -30,6 +30,7 @@ app.add_exception_handler(media.MediaError, _error(422))
 app.add_exception_handler(media.ToolMissingError, _error(503))
 app.add_exception_handler(ProjectNotFound, _error(404))
 app.add_exception_handler(JobNotFound, _error(404))
+app.add_exception_handler(render.RenderNotFound, _error(404))
 app.add_exception_handler(JobBusy, _error(409))
 
 
@@ -45,10 +46,7 @@ def health(
         if media.has_subtitles_filter(settings.ffmpeg_bin):
             ffmpeg = {"ok": True, "message": "ffmpeg can burn in subtitles"}
         else:
-            ffmpeg = {
-                "ok": False,
-                "message": "ffmpeg was built without libass; install ffmpeg-full and set FFMPEG_BIN",
-            }
+            ffmpeg = {"ok": False, "message": media.NO_LIBASS}
     except media.ToolMissingError as error:
         ffmpeg = {"ok": False, "message": str(error)}
     key = gateway.check_key()
@@ -174,7 +172,12 @@ class TranslateJob(BaseModel):
     params: translate.TranslateParams
 
 
-JobRequest = Annotated[GenerateJob | TranslateJob, Field(discriminator="type")]
+class RenderJob(BaseModel):
+    type: Literal["render"]
+    params: render.RenderParams = render.RenderParams()
+
+
+JobRequest = Annotated[GenerateJob | TranslateJob | RenderJob, Field(discriminator="type")]
 
 
 @app.post("/api/projects/{project_id}/jobs", status_code=202)
@@ -188,8 +191,10 @@ def start_job(
 ) -> dict:
     if isinstance(request, GenerateJob):
         steps = generate.steps(settings, store, gateway, project_id, request.params)
-    else:
+    elif isinstance(request, TranslateJob):
         steps = translate.steps(store, gateway, project_id, request.params)
+    else:
+        steps = render.steps(settings, store, project_id, request.params)
     return {"jobId": runner.start(store, project_id, request.type, steps)}
 
 
@@ -208,21 +213,33 @@ def stream_video(project_id: str, store: ProjectStore = Depends(get_store)) -> F
     return FileResponse(path, media_type=media_type)
 
 
+def _attachment(filename: str) -> dict:
+    # Percent-encoded so non-ASCII Project names survive the latin-1 header.
+    name = quote(filename)
+    return {"Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{name}"}
+
+
 @app.get("/api/projects/{project_id}/export/{kind}")
 def export_subtitles(
     project_id: str,
-    kind: subtitles.Format,
+    kind: Literal["srt", "vtt", "ass"],
     mode: subtitles.DisplayMode = "original",
     store: ProjectStore = Depends(get_store),
 ) -> Response:
     project = store.read(project_id)
-    # Percent-encoded so non-ASCII Project names survive the latin-1 header.
-    name = quote(subtitles.filename(project, kind, mode))
-    return Response(
-        subtitles.render(project.get("cues") or [], kind, mode, project["style"]["order"]),
-        media_type=subtitles.MEDIA_TYPES[kind],
-        headers={"Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{name}"},
-    )
+    if kind == "ass":
+        content, media_type = ass.render(project, mode), ass.MEDIA_TYPE
+    else:
+        content = subtitles.render(project.get("cues") or [], kind, mode, project["style"]["order"])
+        media_type = subtitles.MEDIA_TYPES[kind]
+    return Response(content, media_type=media_type, headers=_attachment(subtitles.filename(project, kind, mode)))
+
+
+@app.get("/api/projects/{project_id}/render")
+def download_render(project_id: str, store: ProjectStore = Depends(get_store)) -> FileResponse:
+    path, mode = render.video(store, project_id)
+    name = subtitles.filename(store.read(project_id), "mp4", mode)
+    return FileResponse(path, media_type="video/mp4", headers=_attachment(name))
 
 
 # Mounted last so every /api route above wins. Present in the container image

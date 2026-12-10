@@ -4,6 +4,7 @@ import json
 import re
 import subprocess
 from array import array
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -166,10 +167,63 @@ def _quietest(ffmpeg_bin: str, audio: Path, start: float, end: float) -> float:
     return start + (quietest + _FRAME / 2) / _SAMPLE_RATE
 
 
+NO_LIBASS = "ffmpeg was built without libass, so it cannot burn in subtitles; install ffmpeg-full and set FFMPEG_BIN"
+
+
 def has_subtitles_filter(ffmpeg_bin: str) -> bool:
     """True when this ffmpeg build includes libass."""
     result = _run([ffmpeg_bin, "-hide_banner", "-filters"], "FFMPEG_BIN")
     return any(line.split()[1:2] == ["subtitles"] for line in result.stdout.splitlines())
+
+
+def _filter_value(value: str) -> str:
+    """A filter option value escaped for both levels of ffmpeg's filtergraph syntax."""
+    for special in "\\':":
+        value = value.replace(special, "\\" + special)
+    for special in "\\'[],;":
+        value = value.replace(special, "\\" + special)
+    return value
+
+
+def burn_in(
+    ffmpeg_bin: str,
+    source: Path,
+    subtitles: Path,
+    fonts_dir: Path,
+    target: Path,
+    length: float,
+    on_progress: Callable[[float], None],
+) -> None:
+    """H.264 + AAC MP4 at the source resolution with the ASS subtitles drawn in by
+    libass using only the bundled fonts. Reports the share of `length` encoded."""
+    graph = f"subtitles=filename={_filter_value(str(subtitles))}:fontsdir={_filter_value(str(fonts_dir))}"
+    command = [
+        ffmpeg_bin, "-v", "error", "-nostats", "-y", "-i", str(source),
+        "-map", "0:v:0", "-map", "0:a:0?", "-vf", graph,
+        "-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        "-progress", "pipe:1", "-f", "mp4", str(target),
+    ]
+    log = target.with_suffix(".log")
+    try:
+        with log.open("w+", encoding="utf-8", errors="replace") as errors:
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, text=True)
+            assert process.stdout is not None
+            for line in process.stdout:
+                key, _, value = line.strip().partition("=")
+                # out_time_us is in microseconds; "N/A" before the first frame.
+                if key == "out_time_us" and value.lstrip("-").isdigit() and length > 0:
+                    on_progress(min(max(int(value) / 1e6 / length, 0.0), 1.0))
+            process.wait()
+            errors.seek(0)
+            message = errors.read().strip()
+    except OSError:
+        raise ToolMissingError(f"Cannot run {ffmpeg_bin}; check FFMPEG_BIN in .env") from None
+    finally:
+        log.unlink(missing_ok=True)
+    if process.returncode != 0:
+        last = message.splitlines()[-1] if message else f"ffmpeg exited with code {process.returncode}"
+        raise MediaError(f"The video could not be rendered: {last}")
 
 
 def _rotation(stream: dict) -> int:

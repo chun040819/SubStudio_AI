@@ -26,7 +26,7 @@ export type Job = {
   error: string | null
 }
 
-export type JobType = 'generate' | 'translate'
+export type JobType = 'generate' | 'translate' | 'render'
 export type SourceLanguage = 'auto' | 'zh' | 'en' | 'ja' | 'ko'
 export type TargetLanguage = 'zh-TW' | 'en' | 'ja' | 'ko'
 export const TARGET_LANGUAGES: [TargetLanguage, string][] = [
@@ -91,6 +91,8 @@ export type Project = {
   cues?: Cue[]
   displayMode?: DisplayMode
   style: SubtitleStyle
+  /** The last burned-in MP4, once a Render Job has finished. */
+  render?: { file: string; displayMode: DisplayMode }
   lastJob?: Job
 }
 
@@ -122,7 +124,10 @@ export const api = {
   readProject: async (id: string): Promise<Project> => (await request(`/api/projects/${id}`)).json(),
   startJob: async (
     id: string,
-    job: { type: 'generate'; params: { language: SourceLanguage; target: TargetLanguage | null } } | { type: 'translate'; params: TranslateParams },
+    job:
+      | { type: 'generate'; params: { language: SourceLanguage; target: TargetLanguage | null } }
+      | { type: 'translate'; params: TranslateParams }
+      | { type: 'render'; params: { displayMode: DisplayMode } },
   ): Promise<{ jobId: string }> => {
     const response = await request(`/api/projects/${id}/jobs`, {
       method: 'POST',
@@ -148,5 +153,6 @@ export const api = {
     await request(`/api/projects/${id}`, { method: 'DELETE' })
   },
   videoUrl: (id: string) => `/api/projects/${id}/video`,
-  exportUrl: (id: string, kind: 'srt' | 'vtt', mode: DisplayMode) => `/api/projects/${id}/export/${kind}?mode=${mode}`,
+  exportUrl: (id: string, kind: 'srt' | 'vtt' | 'ass', mode: DisplayMode) => `/api/projects/${id}/export/${kind}?mode=${mode}`,
+  renderUrl: (id: string) => `/api/projects/${id}/render`,
 }

@@ -34,6 +34,8 @@ type State = {
   /** Generate Cues, and translate them too when given a target. */
   generate: (language: SourceLanguage, target: TargetLanguage | null) => Promise<void>
   translate: (params: TranslateParams) => Promise<void>
+  /** Burn the subtitles of the current Display Mode into an MP4. */
+  render: () => Promise<void>
   /** 'saving' covers both the 1 s debounce and the request in flight. */
   saveState: 'saved' | 'saving' | 'failed'
   /** Change the open Project's name, Cues, Display Mode or Subtitle Style; saved 1 s after the last edit. */
@@ -180,6 +182,8 @@ export const useStore = create<State>((set, get) => ({
   open: (project) => set({ current: project, error: null, saveState: 'saved' }),
   generate: (language, target) => startJob(get, set, { type: 'generate', params: { language, target } }),
   translate: (params) => startJob(get, set, { type: 'translate', params }),
+  render: () =>
+    startJob(get, set, { type: 'render', params: { displayMode: get().current?.displayMode ?? 'original' } }),
   refresh: async () => {
     const current = get().current
     if (!current) return

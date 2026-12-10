@@ -1,4 +1,6 @@
-import type { Job } from '@/api'
+import type { Job, JobType } from '@/api'
+
+const NAMES: Record<JobType, string> = { generate: 'Generate', translate: 'Translate', render: 'Render' }
 
 /** Step and progress of the Project's last Job, drawn over the preview. */
 export function JobStatus({ job }: { job: Job }) {
@@ -9,7 +11,7 @@ export function JobStatus({ job }: { job: Job }) {
     <div className="bg-popover/90 text-popover-foreground pointer-events-none absolute inset-x-4 top-4 rounded-lg border p-3 text-sm">
       {job.status === 'failed' ? (
         <p role="alert" className="text-destructive">
-          {job.type === 'translate' ? 'Translate' : 'Generate'} failed: {job.error}
+          {NAMES[job.type]} failed: {job.error}
         </p>
       ) : (
         <>

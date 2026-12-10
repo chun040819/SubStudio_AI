@@ -1,4 +1,4 @@
-"""Plain subtitle files (SRT, VTT) written from a Project's Cues."""
+"""Plain subtitle files (SRT, VTT) written from a Project's Cues, and the rows each Cue shows."""
 
 from typing import Literal, NamedTuple
 
@@ -25,23 +25,33 @@ class _Style(NamedTuple):
 _STYLES = {"srt": _Style(",", True, ""), "vtt": _Style(".", False, "WEBVTT\n")}
 
 
-def _lines(cue: dict, mode: DisplayMode, order: Order) -> list[str]:
+RowKind = Literal["original", "translation"]
+
+
+def rows(cue: dict, mode: DisplayMode, order: Order) -> list[tuple[RowKind, str]]:
     """What a Cue shows in a Display Mode; nothing for an untranslated one in Translation."""
+    original: tuple[RowKind, str] = ("original", cue["text"])
     translation = cue.get("translation")
+    translated: tuple[RowKind, str] | None = ("translation", translation) if translation else None
     if mode == "original":
-        return [cue["text"]]
+        return [original]
     if mode == "translation":
-        return [translation] if translation else []
-    pair = [cue["text"], translation] if order == "originalFirst" else [translation, cue["text"]]
-    return [line for line in pair if line]
+        return [translated] if translated else []
+    pair = [original, translated] if order == "originalFirst" else [translated, original]
+    return [row for row in pair if row and row[1]]
+
+
+def in_time_order(cues: list[dict], mode: DisplayMode, order: Order) -> list[tuple[dict, list[tuple[RowKind, str]]]]:
+    """Cues that show anything in a Display Mode, by start time, with their rows."""
+    return [(cue, shown) for cue in sorted(cues, key=lambda c: c["start"]) if (shown := rows(cue, mode, order))]
 
 
 def render(cues: list[dict], kind: Format, mode: DisplayMode = "original", order: Order = "originalFirst") -> str:
     """A subtitle file for a Display Mode, numbered in time order whatever order Cues arrive in."""
     style = _STYLES[kind]
     blocks = []
-    shown = [(cue, lines) for cue in sorted(cues, key=lambda c: c["start"]) if (lines := _lines(cue, mode, order))]
-    for number, (cue, lines) in enumerate(shown, start=1):
+    for number, (cue, shown) in enumerate(in_time_order(cues, mode, order), start=1):
+        lines = [text for _, text in shown]
         timing = f"{_timestamp(cue['start'], style.separator)} --> {_timestamp(cue['end'], style.separator)}"
         heading = [str(number), timing] if style.numbered else [timing]
         blocks.append("\n".join([*heading, *lines]) + "\n")
@@ -51,7 +61,7 @@ def render(cues: list[dict], kind: Format, mode: DisplayMode = "original", order
     return body
 
 
-def filename(project: dict, kind: Format, mode: DisplayMode = "original") -> str:
+def filename(project: dict, kind: str, mode: DisplayMode = "original") -> str:
     """`<project>.<lang>.<ext>`, with `bi` as the language of a bilingual file."""
     language = {"original": project.get("sourceLang"), "translation": project.get("targetLang"), "bilingual": "bi"}[mode]
     parts = [project.get("name") or "subtitles", language, kind]

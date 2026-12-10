@@ -6,6 +6,8 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+# Served to the browser and handed to libass, so preview and burn-in share fonts.
+FONTS_DIR = REPO_ROOT / "backend" / "fonts"
 FFMPEG_FULL = Path("/opt/homebrew/opt/ffmpeg-full/bin")
 
 
