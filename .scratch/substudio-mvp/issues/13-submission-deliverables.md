@@ -17,4 +17,4 @@
 
 See [acceptance evidence](../../../docs/ACCEPTANCE.md). Scenario B met the speed target and exported SRT. Four of five timing checks passed under both tried configurations. The current default missed one proportional split by 9 ms against the published reference.
 
-The [public repository](https://github.com/chun040819/SubStudio_AI) and [GitHub Pages demo](https://chun040819.github.io/SubStudio_AI/) were configured after confirmation.
+The [public repository](https://github.com/chun040819/SubStudio_AI) was published after confirmation. The demo is available as an MP4 download from the README.

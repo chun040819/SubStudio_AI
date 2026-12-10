@@ -4,7 +4,7 @@ SubStudio AI is a local subtitle studio for video creators, teachers, and studen
 
 ## Demo video
 
-[Watch the 64-second English demo](https://chun040819.github.io/SubStudio_AI/). SubStudio generated and burned in the English narration captions. The demo opens with the original Mandarin interview audio and uses a synthetic macOS voice for the English narration.
+[Download the 64-second English demo (MP4)](https://raw.githubusercontent.com/chun040819/SubStudio_AI/main/docs/demo.mp4). SubStudio generated and burned in the English narration captions. The demo opens with the original Mandarin interview audio and uses a synthetic macOS voice for the English narration.
 
 ## Screenshots
 
