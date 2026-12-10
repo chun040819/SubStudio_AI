@@ -14,3 +14,5 @@
 - [x] Tests (fake gateway + fixtures) for each case above
 
 The browser checks size and readable duration before uploading; ffprobe enforces the duration limit for every upload accepted by the server. Retry (`POST /api/jobs/{jobId}/retry`) keeps the same Job ID and original parameters. Verified upload progress, no-audio manual Cue editing, silent completion, and Retry in Chromium against a local backend with a fake gateway.
+
+The full backend suite passed in Docker with `docker compose --profile test run --rm --build test`. All 134 tests passed in 47.25 seconds with zero skips, including the five render tests that require libass.
