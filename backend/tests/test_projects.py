@@ -92,6 +92,7 @@ def test_unusable_files_are_rejected_with_a_reason_and_leave_no_project(client, 
 
 
 def test_upload_size_limit_is_inclusive(client, tmp_path, monkeypatch):
+    assert projects.MAX_UPLOAD_BYTES == 2_000_000_000
     clip = media.no_audio(tmp_path / "clip.mp4")
     # Exercise the real multipart upload with a small fixture instead of sending 2 GB.
     monkeypatch.setattr(projects, "MAX_UPLOAD_BYTES", clip.stat().st_size - 1)

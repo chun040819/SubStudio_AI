@@ -34,11 +34,17 @@ Report = Callable[[float, str], None]
 
 
 @dataclass(frozen=True)
+class StepResult:
+    project_fields: dict
+    message: str | None = None
+
+
+@dataclass(frozen=True)
 class Step:
     name: str
     message: str
-    run: Callable[[Report], str | None]
-    """May return a closing message that replaces "Done"."""
+    run: Callable[[Report], str | StepResult | None]
+    """May return a closing message or Project fields to save with Job progress."""
 
 
 class JobRunner:
@@ -135,23 +141,34 @@ class JobRunner:
             store.update(project_id, lastJob=job)
 
         try:
-            for step in steps:
-                job.update(step=step.name, message=step.message)
-                store.update(project_id, lastJob=job)
-                if closing := step.run(report):
-                    job["completionMessage"] = closing
-            job.update(status="done", progress=1, message=job.pop("completionMessage", "Done"))
+            for index, step in enumerate(steps):
+                result = step.run(report)
+                fields = result.project_fields if isinstance(result, StepResult) else {}
+                closing = result.message if isinstance(result, StepResult) else result
+                next_job = dict(job)
+                if closing:
+                    next_job["completionMessage"] = closing
+                if index + 1 < len(steps):
+                    following = steps[index + 1]
+                    next_job.update(step=following.name, message=following.message)
+                    store.update(project_id, lastJob=next_job, **fields)
+                    job.update(next_job)
+                else:
+                    next_job.update(status="done", progress=1, message=next_job.pop("completionMessage", "Done"))
+                    with self._lock:
+                        store.update(project_id, lastJob=next_job, **fields)
+                        self._active = None
+                    return
         except JobError as error:
             job.update(status="failed", error=str(error))
         except Exception:
             log.exception("Job %s failed in step %s", job["id"], job["step"])
             job.update(status="failed", error="An unexpected error occurred; check the backend logs for details")
-        finally:
-            with self._lock:
-                try:
-                    store.update(project_id, lastJob=job)
-                finally:
-                    self._active = None
+        with self._lock:
+            try:
+                store.update(project_id, lastJob=job)
+            finally:
+                self._active = None
 
 
 @lru_cache

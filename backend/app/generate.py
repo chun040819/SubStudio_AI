@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from app import asr, cues, media, translate
 from app.config import Settings
 from app.gateway import AIGateway, GatewayError
-from app.jobs import JobError, JobNotRetryable, Report, Step
+from app.jobs import JobError, JobNotRetryable, Report, Step, StepResult
 from app.projects import ProjectStore, write_json
 
 
@@ -75,22 +75,19 @@ def steps(
         snapped = cues.snap(state["segments"], silences, state["length"])
         remember(shaped=cues.shape(snapped, state["language"], 1, silences))
 
-    def save(_: Report) -> str | None:
+    def save(_: Report) -> StepResult:
         # Allocate IDs on save, including when the Project was edited before a retry.
         next_number = store.read(project_id).get("nextCueNumber", 1)
         shaped = [
             {**cue, "id": cues.mint_cue_id(number)}
             for number, cue in enumerate(state["shaped"], start=next_number)
         ]
-        store.update(
-            project_id,
-            sourceLang=state["language"],
-            cues=shaped,
-            nextCueNumber=next_number + len(shaped),
-        )
         # The cache is for resuming a failed run; generating again starts afresh.
         shutil.rmtree(cache, ignore_errors=True)
-        return None if shaped else "No speech detected"
+        return StepResult(
+            {"sourceLang": state["language"], "cues": shaped, "nextCueNumber": next_number + len(shaped)},
+            None if shaped else "No speech detected",
+        )
 
     translating = (
         translate.steps(store, gateway, project_id, translate.TranslateParams(target=params.target))
@@ -108,10 +105,10 @@ def steps(
     ]
 
 
-def _step(name: str, message: str, run: Callable[[Report], str | None]) -> Step:
+def _step(name: str, message: str, run: Callable[[Report], str | StepResult | None]) -> Step:
     """A step whose expected failures reach the user as the Job's error."""
 
-    def guarded(report: Report) -> str | None:
+    def guarded(report: Report) -> str | StepResult | None:
         try:
             return run(report)
         except (media.MediaError, media.ToolMissingError, GatewayError) as error:

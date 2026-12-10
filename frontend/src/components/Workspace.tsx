@@ -100,7 +100,7 @@ export function Workspace({ project }: { project: Project }) {
 
         <main className="relative flex min-h-0 flex-col items-center gap-2 bg-black p-4">
           <Preview key={project.id} project={project} cues={cues} />
-          {project.lastJob && <JobStatus job={project.lastJob} />}
+          {project.lastJob && <JobStatus job={project.lastJob} cueCount={cues.length} />}
         </main>
 
         <aside className="flex flex-col gap-6 overflow-y-auto border-l p-4">

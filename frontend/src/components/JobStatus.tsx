@@ -5,11 +5,19 @@ import { useStore } from '@/store'
 const NAMES: Record<JobType, string> = { generate: 'Generate', translate: 'Translate', render: 'Render' }
 
 /** Step and progress of the Project's last Job, drawn over the preview. */
-export function JobStatus({ job }: { job: Job }) {
+export function JobStatus({ job, cueCount }: { job: Job; cueCount: number }) {
   const retry = useStore((s) => s.retry)
   const startingJob = useStore((s) => s.startingJob)
   const percent = Math.round(job.progress * 100)
   if (job.status === 'done' && job.message === 'Done') return null
+
+  function retryJob() {
+    const replacesCues = job.type === 'generate' && job.step !== 'translate' && cueCount > 0
+    if (replacesCues && !window.confirm(`Retry Generate and replace all ${cueCount} existing Cues, including your edits?`)) {
+      return
+    }
+    void retry()
+  }
 
   return (
     <div className="bg-popover/90 text-popover-foreground pointer-events-none absolute inset-x-4 top-4 rounded-lg border p-3 text-sm">
@@ -24,7 +32,7 @@ export function JobStatus({ job }: { job: Job }) {
               size="sm"
               className="pointer-events-auto"
               disabled={startingJob}
-              onClick={() => void retry()}
+              onClick={retryJob}
             >
               Retry
             </Button>
