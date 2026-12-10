@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
-from app import ass, generate, media, render, style, subtitles, translate
+from app import ass, generate, media, polish, render, style, subtitles, translate
 from app.cues import mint_cue_id
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
 from app.gateway import AIGateway, get_gateway
@@ -33,6 +33,7 @@ app.add_exception_handler(JobNotFound, _error(404))
 app.add_exception_handler(render.RenderNotFound, _error(404))
 app.add_exception_handler(JobBusy, _error(409))
 app.add_exception_handler(JobNotRetryable, _error(409))
+app.add_exception_handler(polish.ReviewConflict, _error(409))
 
 
 def get_store(settings: Settings = Depends(get_settings)) -> ProjectStore:
@@ -163,6 +164,17 @@ def delete_project(
         store.delete(project_id)
 
 
+@app.post("/api/projects/{project_id}/polish/review")
+def review_polish(
+    project_id: str,
+    decision: polish.Review,
+    store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    with runner.idle(project_id):
+        return polish.review(store, project_id, decision)
+
+
 class GenerateJob(BaseModel):
     type: Literal["generate"]
     params: generate.GenerateParams = generate.GenerateParams()
@@ -178,7 +190,16 @@ class RenderJob(BaseModel):
     params: render.RenderParams = render.RenderParams()
 
 
-JobRequest = Annotated[GenerateJob | TranslateJob | RenderJob, Field(discriminator="type")]
+class PolishParams(BaseModel):
+    pass
+
+
+class PolishJob(BaseModel):
+    type: Literal["polish"]
+    params: PolishParams = PolishParams()
+
+
+JobRequest = Annotated[GenerateJob | TranslateJob | RenderJob | PolishJob, Field(discriminator="type")]
 _JOB_REQUEST = TypeAdapter(JobRequest)
 
 
@@ -190,6 +211,8 @@ def _job_steps(
         return generate.steps(settings, store, gateway, project_id, request.params, resume_step)
     if isinstance(request, TranslateJob):
         return translate.steps(store, gateway, project_id, request.params)
+    if isinstance(request, PolishJob):
+        return polish.steps(store, gateway, project_id)
     return render.steps(settings, store, project_id, request.params)
 
 

@@ -28,7 +28,7 @@ export type Job = {
   params?: object
 }
 
-export type JobType = 'generate' | 'translate' | 'render'
+export type JobType = 'generate' | 'translate' | 'polish' | 'render'
 export type SourceLanguage = 'auto' | 'zh' | 'en' | 'ja' | 'ko'
 export type TargetLanguage = 'zh-TW' | 'en' | 'ja' | 'ko'
 export const TARGET_LANGUAGES: [TargetLanguage, string][] = [
@@ -75,6 +75,9 @@ export type TranslateParams = {
 
 export const isRunning = (project: Project) => project.lastJob?.status === 'running'
 
+export type PolishSuggestions = Record<string, { original: string; text: string }>
+export type PolishAction = 'accept' | 'revert'
+
 export type Project = {
   id: string
   name: string
@@ -91,6 +94,7 @@ export type Project = {
   sourceLang?: string | null
   targetLang?: TargetLanguage | null
   cues?: Cue[]
+  polishSuggestions?: PolishSuggestions
   displayMode?: DisplayMode
   style: SubtitleStyle
   /** The last burned-in MP4, once a Render Job has finished. */
@@ -180,6 +184,7 @@ export const api = {
     job:
       | { type: 'generate'; params: { language: SourceLanguage; target: TargetLanguage | null } }
       | { type: 'translate'; params: TranslateParams }
+      | { type: 'polish' }
       | { type: 'render'; params: { displayMode: DisplayMode } },
   ): Promise<{ jobId: string }> => {
     const response = await request(`/api/projects/${id}/jobs`, {
@@ -191,6 +196,12 @@ export const api = {
   },
   retryJob: async (jobId: string): Promise<{ jobId: string }> =>
     (await request(`/api/jobs/${jobId}/retry`, { method: 'POST' })).json(),
+  reviewPolish: async (id: string, action: PolishAction, suggestions: PolishSuggestions): Promise<Project> =>
+    (await request(`/api/projects/${id}/polish/review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, suggestions }),
+    })).json(),
   saveProject: async (id: string, edit: ProjectEdit): Promise<Project> => {
     // The flags are left out so the server keeps its own: a copy held here may predate them.
     const cues = edit.cues?.map(({ translationStale: _stale, translationEdited: _edited, ...cue }) =>

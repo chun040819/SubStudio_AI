@@ -50,7 +50,11 @@ class FakeGateway:
             if isinstance(reply, Exception):
                 raise reply
             return reply
-        items = [{"id": i["id"], "text": f"{request['target']}:{i['text']}"} for i in request["items"]]
+        target = request.get("target")
+        items = [
+            {"id": item["id"], "text": f"{target}:{item['text']}" if target else item["text"]}
+            for item in request["items"]
+        ]
         return json.dumps({"items": items})
 
     def transcribe(self, audio: Path, language: str | None) -> dict:

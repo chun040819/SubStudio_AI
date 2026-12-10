@@ -5,6 +5,7 @@ import { DisplayModeToggle } from '@/components/DisplayModeToggle'
 import { ExportMenu } from '@/components/ExportMenu'
 import { GenerateControl } from '@/components/GenerateControl'
 import { JobStatus } from '@/components/JobStatus'
+import { PolishControl } from '@/components/PolishControl'
 import { Preview } from '@/components/Preview'
 import { StylePanel } from '@/components/StylePanel'
 import { TranslateControl } from '@/components/TranslateControl'
@@ -86,6 +87,7 @@ export function Workspace({ project }: { project: Project }) {
         <div className="ml-auto flex items-center gap-3">
           <GenerateControl project={project} />
           <TranslateControl project={project} />
+          <PolishControl key={project.id} project={project} locked={locked} />
           <ExportMenu project={project} />
         </div>
       </header>

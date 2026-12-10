@@ -2,7 +2,7 @@ import type { Job, JobType } from '@/api'
 import { Button } from '@/components/ui/button'
 import { useStore } from '@/store'
 
-const NAMES: Record<JobType, string> = { generate: 'Generate', translate: 'Translate', render: 'Render' }
+const NAMES: Record<JobType, string> = { generate: 'Generate', translate: 'Translate', polish: 'AI Polish', render: 'Render' }
 
 /** Step and progress of the Project's last Job, drawn over the preview. */
 export function JobStatus({ job, cueCount }: { job: Job; cueCount: number }) {

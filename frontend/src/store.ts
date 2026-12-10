@@ -13,6 +13,8 @@ import {
   type StyleCatalog,
   type TargetLanguage,
   type TranslateParams,
+  type PolishAction,
+  type PolishSuggestions,
 } from '@/api'
 
 type State = {
@@ -36,6 +38,8 @@ type State = {
   /** Generate Cues, and translate them too when given a target. */
   generate: (language: SourceLanguage, target: TargetLanguage | null) => Promise<void>
   translate: (params: TranslateParams) => Promise<void>
+  polish: () => Promise<void>
+  reviewPolish: (action: PolishAction, suggestions: PolishSuggestions) => Promise<void>
   /** Burn the subtitles of the current Display Mode into an MP4. */
   render: () => Promise<void>
   retry: () => Promise<void>
@@ -199,6 +203,29 @@ export const useStore = create<State>((set, get) => ({
   open: (project) => set({ current: project, error: null, saveState: 'saved' }),
   generate: (language, target) => startJob(get, set, { type: 'generate', params: { language, target } }),
   translate: (params) => startJob(get, set, { type: 'translate', params }),
+  polish: () => startJob(get, set, { type: 'polish' }),
+  reviewPolish: async (action, suggestions) => {
+    const current = get().current
+    if (!current || isRunning(current) || get().startingJob) return
+    set({ startingJob: true, error: null })
+    try {
+      if (get().saveState === 'failed') set({ saveState: 'saving' })
+      await get().flush()
+      if (get().current?.id !== current.id || get().saveState !== 'saved') return
+      const reviewed = await api.reviewPolish(current.id, action, suggestions)
+      if (get().current?.id === current.id) {
+        latestRefresh++
+        set({ current: reviewed })
+      }
+    } catch (error) {
+      if (get().current?.id === current.id) {
+        await get().refresh()
+        if (get().current?.id === current.id) set({ error: message(error) })
+      }
+    } finally {
+      set({ startingJob: false })
+    }
+  },
   render: () =>
     startJob(get, set, { type: 'render', params: { displayMode: get().current?.displayMode ?? 'original' } }),
   retry: async () => {

@@ -4,9 +4,11 @@
 
 **Blocked by:** #07
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Polish Job reuses ID-locked batching; returns suggestions, does not write original text directly
-- [ ] Diff view per Cue with accept / revert, plus accept-all
-- [ ] Accepting marks the Cue's Translation stale if one exists
-- [ ] Tests (fake LLM): suggestions keyed by existing IDs only; timing/count untouched; accepting updates text
+- [x] Polish Job reuses ID-locked batching; returns suggestions, does not write original text directly
+- [x] Diff view per Cue with accept / revert, plus accept-all
+- [x] Accepting marks the Cue's Translation stale if one exists
+- [x] Tests (fake LLM): suggestions keyed by existing IDs only; timing/count untouched; accepting updates text
+
+The full backend suite passed with `docker compose --profile test run --rm --build test` (137 passed, zero skips). Python type checking and the frontend build passed.

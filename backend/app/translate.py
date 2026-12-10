@@ -42,11 +42,13 @@ def _system(target: Target) -> str:
 
 
 def _parse_reply(reply: str, wanted: set[str]) -> tuple[dict[str, str], bool]:
-    """Usable translations in a reply, and whether it answered exactly the wanted IDs."""
+    """Usable text in a reply, and whether it answered exactly the wanted IDs."""
     try:
         items = json.loads(reply)["items"]
         pairs = [(item["id"], item["text"]) for item in items]
     except (ValueError, KeyError, TypeError):
+        return {}, False
+    if any(not isinstance(i, str) for i, _ in pairs):
         return {}, False
     found = {i: t.strip() for i, t in pairs if i in wanted and isinstance(t, str) and t.strip()}
     ids = [i for i, _ in pairs]
@@ -54,14 +56,16 @@ def _parse_reply(reply: str, wanted: set[str]) -> tuple[dict[str, str], bool]:
     return found, exact
 
 
-def translate(
+def suggest_text(
     gateway: AIGateway,
     ordered: list[dict],
     chosen: list[str],
-    target: Target,
+    system: str,
     on_progress: Callable[[int, int], None],
+    *,
+    target: Target | None = None,
 ) -> tuple[dict[str, str], list[str]]:
-    """Translations for the chosen Cue IDs, given all Cues in time order for context,
+    """Proposed text for the chosen Cue IDs, given all Cues in time order for context,
     and the IDs the LLM never answered for."""
     position = {cue["id"]: index for index, cue in enumerate(ordered)}
     picked = sorted(chosen, key=position.__getitem__)
@@ -75,13 +79,14 @@ def translate(
     def request(ids: list[str]) -> bool:
         """Ask for these Cues, keep what comes back, and say whether it was all of them."""
         first, last = position[ids[0]], position[ids[-1]]
-        payload = {
-            "target": target,
+        payload: dict = {
             "before": [text_of(c) for c in ordered[max(0, first - _CONTEXT) : first]],
             "items": [text_of(ordered[position[i]]) for i in ids],
             "after": [text_of(c) for c in ordered[last + 1 : last + 1 + _CONTEXT]],
         }
-        reply = gateway.complete_json(_system(target), json.dumps(payload, ensure_ascii=False))
+        if target is not None:
+            payload["target"] = target
+        reply = gateway.complete_json(system, json.dumps(payload, ensure_ascii=False))
         found, exact = _parse_reply(reply, set(ids))
         results.update(found)
         return exact
@@ -121,7 +126,9 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: Tran
             report(done / total, f"Translating ({done}/{total} batches)")
 
         try:
-            found, unanswered = translate(gateway, ordered, chosen, params.target, progress) if chosen else ({}, [])
+            found, unanswered = suggest_text(
+                gateway, ordered, chosen, _system(params.target), progress, target=params.target,
+            )
         except GatewayError as error:
             raise JobError(str(error)) from None
         # Read again: only Translations change, onto the Cues as they are now.
