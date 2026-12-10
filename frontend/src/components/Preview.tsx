@@ -1,3 +1,4 @@
+import { useI18n } from '@/lib/i18n'
 import { useEffect, useRef, useState } from 'react'
 import { api, type Cue, type Project } from '@/api'
 import { rows } from '@/lib/display'
@@ -7,6 +8,7 @@ import { useStore } from '@/store'
 
 /** The video at its own aspect ratio, with the active Cue drawn over the picture. */
 export function Preview({ project, cues }: { project: Project; cues: Cue[] }) {
+  const { t } = useI18n()
   const { width, height, codec } = project.video
   const area = useRef<HTMLDivElement>(null)
   const video = useRef<HTMLVideoElement>(null)
@@ -32,7 +34,7 @@ export function Preview({ project, cues }: { project: Project; cues: Cue[] }) {
     // Space plays and pauses, except while typing.
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement
-      if (event.code !== 'Space' || target.closest('input, textarea, select, button, [contenteditable]')) return
+      if (event.defaultPrevented || event.code !== 'Space' || target.closest('input, textarea, select, button, a, summary, [contenteditable], [role=menu], [role=dialog], [role=alertdialog]')) return
       event.preventDefault()
       const element = video.current
       if (element) void (element.paused ? element.play() : element.pause())
@@ -90,7 +92,7 @@ export function Preview({ project, cues }: { project: Project; cues: Cue[] }) {
       </div>
       {unplayable && (
         <p role="alert" className="text-destructive text-sm">
-          This browser cannot play the video's codec ({codec}).
+          {t("This browser cannot play the video's codec ({codec}).", { codec })}
         </p>
       )}
     </>

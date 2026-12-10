@@ -31,12 +31,12 @@ export type Job = {
 export type JobType = 'generate' | 'translate' | 'polish' | 'render'
 export type SourceLanguage = 'auto' | 'zh' | 'en' | 'ja' | 'ko'
 export type TargetLanguage = 'zh-TW' | 'en' | 'ja' | 'ko'
-export const TARGET_LANGUAGES: [TargetLanguage, string][] = [
+export const TARGET_LANGUAGES = [
   ['zh-TW', 'Chinese (Taiwan)'],
   ['en', 'English'],
   ['ja', 'Japanese'],
   ['ko', 'Korean'],
-]
+] as const satisfies ReadonlyArray<readonly [TargetLanguage, string]>
 export type DisplayMode = 'original' | 'translation' | 'bilingual'
 export type RowOrder = 'originalFirst' | 'translationFirst'
 

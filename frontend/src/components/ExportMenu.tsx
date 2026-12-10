@@ -1,62 +1,62 @@
-import { api, isRunning, type DisplayMode, type Project } from '@/api'
+import { api, isRunning, type Project } from '@/api'
 import { UntranslatedNote } from '@/components/DisplayModeToggle'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { GlassMenu, GlassMenuContent, GlassMenuGroup, GlassMenuItem, GlassMenuSeparator, GlassMenuTrigger } from '@/components/liquid-glass/glass-menu'
+import { useI18n } from '@/lib/i18n'
+import { displayModeNames } from '@/lib/display'
 import { useStore } from '@/store'
+import { ChevronDown } from 'lucide-react'
 
-const FORMATS = [
+const itemLayout = 'h-auto! min-h-10 py-2 whitespace-normal!'
+const formats = [
   { kind: 'srt', label: 'SRT subtitles' },
   { kind: 'vtt', label: 'WebVTT subtitles' },
   { kind: 'ass', label: 'ASS subtitles (styled)' },
 ] as const
 
-const MODE_NAMES: Record<DisplayMode, string> = { original: 'Original', translation: 'Translation', bilingual: 'Bilingual' }
-const ITEM = 'hover:bg-accent block w-full rounded px-3 py-1.5 text-left text-sm'
+function download(href: string) {
+  const link = Object.assign(document.createElement('a'), { href, download: '' })
+  link.click()
+}
 
 /** Top-bar menu for the current Display Mode; the backend names each download `<project>.<lang>.<ext>`. */
 export function ExportMenu({ project }: { project: Project }) {
+  const { t } = useI18n()
   const flush = useStore((state) => state.flush)
   const render = useStore((state) => state.render)
-  const running = isRunning(project)
   const mode = project.displayMode ?? 'original'
-  // Pending edits are saved first so the download is never an older copy.
-  const download = async (event: React.MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault()
-    const href = event.currentTarget.href
-    await flush()
-    const link = Object.assign(document.createElement('a'), { href, download: '' })
-    link.click()
-  }
+  const rendered = project.render
+
   return (
-    <details className="relative">
-      <summary className="hover:bg-accent cursor-pointer list-none rounded-md px-3 py-1.5 text-sm font-medium">
-        Export ▾
-      </summary>
-      <ul className="bg-popover absolute right-0 z-10 mt-1 w-64 rounded-md border p-1 shadow-md">
-        {FORMATS.map(({ kind, label }) => (
-          <li key={kind}>
-            <a className={ITEM} href={api.exportUrl(project.id, kind, mode)} download onClick={download}>
-              {label}
-            </a>
-          </li>
+    <GlassMenu>
+      <GlassMenuTrigger asChild>
+        <GlassButton size="sm" material="tinted" icon={<ChevronDown />} iconPosition="end">{t('Export')}</GlassButton>
+      </GlassMenuTrigger>
+      <GlassMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
+        {formats.map(({ kind, label }) => (
+          <GlassMenuItem key={kind} className={itemLayout} onSelect={async () => {
+            // Pending edits are saved first so the download is never an older copy.
+            await flush()
+            download(api.exportUrl(project.id, kind, mode))
+          }}>
+            {t(label)}
+          </GlassMenuItem>
         ))}
-        <li className="my-1 border-t" role="separator" />
-        <li>
-          {/* Progress shows over the preview while the Render Job runs. */}
-          <button type="button" className={`${ITEM} disabled:opacity-50`} disabled={running} onClick={() => void render()}>
-            Render MP4 with burned-in subtitles
-          </button>
-        </li>
-        {project.render && (
-          <li>
-            {/* The finished file needs no flush: it is whatever was last rendered. */}
-            <a className={ITEM} href={api.renderUrl(project.id)} download>
-              Download rendered MP4 ({MODE_NAMES[project.render.displayMode]})
-            </a>
-          </li>
+        <GlassMenuSeparator />
+        {/* Progress shows over the preview while the Render Job runs. */}
+        <GlassMenuItem className={itemLayout} disabled={isRunning(project)} onSelect={() => void render()}>
+          {t('Render MP4 with burned-in subtitles')}
+        </GlassMenuItem>
+        {rendered && (
+          // The finished file needs no flush: it is whatever was last rendered.
+          <GlassMenuItem className={itemLayout} onSelect={() => download(api.renderUrl(project.id))}>
+            {t('Download rendered MP4 ({mode})', { mode: t(displayModeNames[rendered.displayMode]) })}
+          </GlassMenuItem>
         )}
-        <li className="px-3 py-1.5 empty:hidden">
+        <GlassMenuGroup className="px-3 empty:hidden">
           <UntranslatedNote project={project} />
-        </li>
-      </ul>
-    </details>
+        </GlassMenuGroup>
+      </GlassMenuContent>
+    </GlassMenu>
   )
 }

@@ -10,13 +10,18 @@ import { PolishControl } from '@/components/PolishControl'
 import { Preview } from '@/components/Preview'
 import { StylePanel } from '@/components/StylePanel'
 import { TranslateControl } from '@/components/TranslateControl'
-import { Button } from '@/components/ui/button'
+import { ArrowLeft } from 'lucide-react'
+import { Diagnostic } from '@/components/Diagnostic'
+import { LanguageControl } from '@/components/LanguageControl'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { useI18n } from '@/lib/i18n'
 import { formatDuration } from '@/lib/format'
 import { useStore } from '@/store'
 
 const NO_CUES: Cue[] = []
 
 function ProjectName({ name, locked }: { name: string; locked: boolean }) {
+  const { t } = useI18n()
   const edit = useStore((s) => s.edit)
   const [draft, setDraft] = useState(name)
   const commit = () => {
@@ -26,12 +31,15 @@ function ProjectName({ name, locked }: { name: string; locked: boolean }) {
   }
   return (
     <input
-      aria-label="Project name"
+      aria-label={t('Project name')}
       value={draft}
       disabled={locked}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
-      onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+        event.currentTarget.blur()
+      }}
       className="min-w-0 truncate rounded bg-transparent px-1 font-medium hover:bg-accent focus:bg-background"
     />
   )
@@ -39,15 +47,17 @@ function ProjectName({ name, locked }: { name: string; locked: boolean }) {
 
 function SaveIndicator() {
   const state = useStore((s) => s.saveState)
-  const label = { saved: 'Saved', saving: 'Saving…', failed: 'Not saved' }[state]
+  const { t } = useI18n()
+  const labels = { saved: 'Saved', saving: 'Saving…', failed: 'Not saved' } as const
   return (
     <span aria-live="polite" className={`text-xs ${state === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
-      {label}
+      {t(labels[state])}
     </span>
   )
 }
 
 export function Workspace({ project }: { project: Project }) {
+  const { t } = useI18n()
   const close = useStore((s) => s.close)
   const refresh = useStore((s) => s.refresh)
   const error = useStore((s) => s.error)
@@ -79,26 +89,24 @@ export function Workspace({ project }: { project: Project }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex items-center gap-3 border-b px-4 py-2">
-        <Button variant="ghost" onClick={close}>
-          ← Projects
-        </Button>
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-card px-4 py-2.5">
+        <GlassButton size="sm" material="tinted" icon={<ArrowLeft />} iconPosition="start" onClick={close}>
+          {t('Projects')}
+        </GlassButton>
         <ProjectName key={project.name} name={project.name} locked={locked} />
         <SaveIndicator />
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {!hasAudio && <span className="text-muted-foreground text-xs">{t('This video has no audio track')}</span>}
           <GenerateControl project={project} />
           <TranslateControl project={project} />
           <PolishControl key={project.id} project={project} locked={locked} />
           <ExportMenu project={project} />
+          <LanguageControl />
         </div>
       </header>
-      {error && (
-        <p role="alert" className="text-destructive border-b px-4 py-2 text-sm">
-          {error}
-        </p>
-      )}
+      {error && <Diagnostic detail={error} className="border-b px-4 py-2" />}
 
-      <div className="grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)_17rem]">
+      <div className="grid min-h-0 flex-1 overflow-y-auto lg:grid-cols-[18rem_minmax(0,1fr)_17rem] lg:overflow-hidden">
         <CueList
           cues={cues}
           locked={locked}
@@ -106,7 +114,7 @@ export function Workspace({ project }: { project: Project }) {
           targetLang={project.targetLang ?? null}
         />
 
-        <main className="relative flex min-h-0 flex-col items-center gap-2 bg-black p-4">
+        <main className="relative order-first flex min-h-64 flex-col items-center gap-2 bg-black p-4 lg:order-none lg:min-h-0">
           <Preview key={project.id} project={project} cues={cues} />
           {project.lastJob && <JobStatus job={project.lastJob} cueCount={cues.length} />}
         </main>
@@ -115,16 +123,16 @@ export function Workspace({ project }: { project: Project }) {
           <DisplayModeToggle project={project} locked={locked} />
           <StylePanel project={project} locked={locked} />
           <dl className="grid grid-cols-2 gap-y-2 text-sm">
-            <dt className="text-muted-foreground">Duration</dt>
+            <dt className="text-muted-foreground">{t('Duration')}</dt>
             <dd>{formatDuration(durationSec)}</dd>
-            <dt className="text-muted-foreground">Resolution</dt>
+            <dt className="text-muted-foreground">{t('Resolution')}</dt>
             <dd>
               {width}×{height}
             </dd>
-            <dt className="text-muted-foreground">Codec</dt>
+            <dt className="text-muted-foreground">{t('Codec')}</dt>
             <dd>{codec}</dd>
-            <dt className="text-muted-foreground">Audio</dt>
-            <dd>{hasAudio ? 'Yes' : 'No audio track'}</dd>
+            <dt className="text-muted-foreground">{t('Audio')}</dt>
+            <dd>{t(hasAudio ? 'Yes' : 'No audio track')}</dd>
           </dl>
         </aside>
       </div>
