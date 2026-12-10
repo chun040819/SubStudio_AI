@@ -54,7 +54,8 @@ SubStudio_AI/
 │   │   ├── generate.py      # Generate Job step chain
 │   │   ├── asr.py           # iAI transcription per Chunk, language lock, merge
 │   │   ├── cues.py          # Cue shaping, snapping, hallucination filter, OpenCC
-│   │   ├── translate.py     # batched ID-locked translation (+ AI Polish)
+│   │   ├── translate.py     # Translation and shared ID-locked text batches
+│   │   ├── polish.py        # AI Polish suggestions and review decisions
 │   │   └── subtitles.py     # SRT / VTT / ASS generation
 │   ├── fonts/
 │   ├── tests/
@@ -104,6 +105,7 @@ SubStudio_AI/
     , "original":    { "sizePct": 5.0, "color": "#FFFFFF" },
     "translation": { "sizePct": 3.8, "color": "#FFE066" }
   },
+  "polishSuggestions": { "c_0001": { "original": "helo", "text": "Hello." } },
   "lastJob": { "id": "...", "type": "generate", "status": "failed", "step": "transcribe",
                "progress": 0.25, "message": "...", "error": "..." }
 }
@@ -128,6 +130,7 @@ Presets, the default style (Lecture) and the fixed layout (side margin 4 % of wi
 | POST | `/api/projects/{id}/jobs` | `{type: generate\|translate\|polish\|render, ...params}` → job id |
 | GET | `/api/jobs/{jobId}` | `{status, step, progress 0–1, message, error}` |
 | POST | `/api/jobs/{jobId}/retry` | resume from failed step |
+| POST | `/api/projects/{id}/polish/review` | `{action: accept\|revert, suggestions: {cueId: {original, text}}}` → updated Project. Submit multiple suggestions to accept them together. Returns 409 if the Project is busy or the review is stale. |
 | GET | `/api/projects/{id}/export/{srt\|vtt\|ass}?mode=` | subtitle file download |
 | GET | `/api/projects/{id}/render` | last rendered MP4 download (404 until a Render Job finishes) |
 
@@ -144,6 +147,8 @@ Presets, the default style (Lecture) and the fixed layout (side margin 4 % of wi
 7. Optional translate.
 
 **Translate**: batches of 40 Cues + 5 read-only context Cues each side → `Furen-std`, `response_format: json_object`, `{items:[{id,text}]}`. Validate exact ID set; retry batch once; then per-Cue for missing. Writes `translation` only.
+
+**AI Polish** uses the same batches to suggest corrections to original text. The Job stores changed text by Cue ID in `polishSuggestions`. A review removes the selected suggestions. Accepting updates the original text and marks any existing Translation stale. Cue IDs and times remain the same.
 
 **Render** (params `{displayMode?}`, default the saved Display Mode): backend builds ASS from `project.json` (same generator as ASS download) → `ffmpeg -vf subtitles=…:fontsdir=fonts -c:v libx264 -crf 20 -preset veryfast -pix_fmt yuv420p -c:a aac -b:a 192k -progress pipe:1`; progress = `out_time / duration`. The ASS is kept as `render.ass`; the MP4 is written as `render.part.mp4` and swapped to `render.mp4` on success. Refused with HTTP 503 when ffmpeg lacks the `subtitles` filter.
 

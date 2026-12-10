@@ -1,6 +1,7 @@
 """The Translate Job: ID-locked, context-aware batches that fill in Translations."""
 
 import json
+from collections import Counter
 from collections.abc import Callable
 from typing import Literal
 
@@ -41,7 +42,7 @@ def _system(target: Target) -> str:
     )
 
 
-def _parse_reply(reply: str, wanted: set[str]) -> tuple[dict[str, str], bool]:
+def _parse_reply(reply: str, wanted: set[str], allow_empty: bool) -> tuple[dict[str, str], bool]:
     """Usable text in a reply, and whether it answered exactly the wanted IDs."""
     try:
         items = json.loads(reply)["items"]
@@ -50,9 +51,12 @@ def _parse_reply(reply: str, wanted: set[str]) -> tuple[dict[str, str], bool]:
         return {}, False
     if any(not isinstance(i, str) for i, _ in pairs):
         return {}, False
-    found = {i: t.strip() for i, t in pairs if i in wanted and isinstance(t, str) and t.strip()}
-    ids = [i for i, _ in pairs]
-    exact = len(ids) == len(set(ids)) == len(wanted) and set(ids) == wanted and len(found) == len(wanted)
+    counts = Counter(i for i, _ in pairs)
+    found = {
+        i: t for i, t in pairs
+        if i in wanted and counts[i] == 1 and isinstance(t, str) and (allow_empty or t.strip())
+    }
+    exact = counts.keys() == wanted and found.keys() == wanted
     return found, exact
 
 
@@ -63,7 +67,8 @@ def suggest_text(
     system: str,
     on_progress: Callable[[int, int], None],
     *,
-    target: Target | None = None,
+    request_fields: dict[str, str] | None = None,
+    allow_empty: bool = False,
 ) -> tuple[dict[str, str], list[str]]:
     """Proposed text for the chosen Cue IDs, given all Cues in time order for context,
     and the IDs the LLM never answered for."""
@@ -79,15 +84,14 @@ def suggest_text(
     def request(ids: list[str]) -> bool:
         """Ask for these Cues, keep what comes back, and say whether it was all of them."""
         first, last = position[ids[0]], position[ids[-1]]
-        payload: dict = {
+        payload = {
+            **(request_fields or {}),
             "before": [text_of(c) for c in ordered[max(0, first - _CONTEXT) : first]],
             "items": [text_of(ordered[position[i]]) for i in ids],
             "after": [text_of(c) for c in ordered[last + 1 : last + 1 + _CONTEXT]],
         }
-        if target is not None:
-            payload["target"] = target
         reply = gateway.complete_json(system, json.dumps(payload, ensure_ascii=False))
-        found, exact = _parse_reply(reply, set(ids))
+        found, exact = _parse_reply(reply, set(ids), allow_empty)
         results.update(found)
         return exact
 
@@ -98,8 +102,6 @@ def suggest_text(
                 if not request([cue_id]):
                     unanswered.append(cue_id)
         on_progress(done, len(batches))
-    if target == "zh-TW":
-        results = {i: to_taiwan(t) for i, t in results.items()}
     return results, unanswered
 
 
@@ -127,7 +129,7 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: Tran
 
         try:
             found, unanswered = suggest_text(
-                gateway, ordered, chosen, _system(params.target), progress, target=params.target,
+                gateway, ordered, chosen, _system(params.target), progress, request_fields={"target": params.target},
             )
         except GatewayError as error:
             raise JobError(str(error)) from None
@@ -135,7 +137,12 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: Tran
         latest = store.read(project_id).get("cues") or []
         for cue in latest:
             if cue["id"] in found:
-                cue.update(translation=found[cue["id"]], translationStale=False, translationEdited=False)
+                text = found[cue["id"]].strip()
+                cue.update(
+                    translation=to_taiwan(text) if params.target == "zh-TW" else text,
+                    translationStale=False,
+                    translationEdited=False,
+                )
             elif retargeted and cue.get("translation") and cue["id"] not in unanswered:
                 cue["translationStale"] = True
         store.update(project_id, cues=latest, targetLang=params.target)

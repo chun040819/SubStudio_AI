@@ -4,6 +4,43 @@ import { Button } from '@/components/ui/button'
 import { formatDuration } from '@/lib/format'
 import { useStore } from '@/store'
 
+function cueDiff(original: string, suggested: string) {
+  const before = Array.from(original)
+  const after = Array.from(suggested)
+  const length = Math.min(before.length, after.length)
+  let prefix = 0
+  let suffix = 0
+  while (prefix < length && before[prefix] === after[prefix]) prefix++
+  while (suffix < length - prefix && before.at(-1 - suffix) === after.at(-1 - suffix)) suffix++
+
+  return {
+    prefix: before.slice(0, prefix).join(''),
+    removed: before.slice(prefix, before.length - suffix).join(''),
+    added: after.slice(prefix, after.length - suffix).join(''),
+    suffix: before.slice(before.length - suffix).join(''),
+  }
+}
+
+function CueDiff({ original, text }: { original: string; text: string }) {
+  const { prefix, removed, added, suffix } = cueDiff(original, text)
+  return (
+    <div className="grid gap-2 sm:grid-cols-2">
+      <div className="rounded bg-muted p-2 text-sm">
+        <p className="text-muted-foreground mb-1 text-xs">Original</p>
+        <p className="whitespace-pre-wrap break-words">
+          {prefix}<del className="text-destructive">{removed}</del>{suffix}
+        </p>
+      </div>
+      <div className="rounded bg-muted p-2 text-sm">
+        <p className="text-muted-foreground mb-1 text-xs">Suggested</p>
+        <p className="whitespace-pre-wrap break-words">
+          {text ? <>{prefix}<ins className="font-medium">{added}</ins>{suffix}</> : 'Remove all text'}
+        </p>
+      </div>
+    </div>
+  )
+}
+
 export function PolishControl({ project, locked }: { project: Project; locked: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const polish = useStore((s) => s.polish)
@@ -45,16 +82,7 @@ export function PolishControl({ project, locked }: { project: Project; locked: b
           {entries.map(({ cue, suggestion }) => (
             <li key={cue.id} className="space-y-2 py-3">
               <p className="text-muted-foreground text-xs tabular-nums">{formatDuration(cue.start)}</p>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="rounded bg-muted p-2 text-sm">
-                  <p className="text-muted-foreground mb-1 text-xs">Original</p>
-                  <del className="whitespace-pre-wrap break-words">{suggestion.original}</del>
-                </div>
-                <div className="rounded bg-muted p-2 text-sm">
-                  <p className="text-muted-foreground mb-1 text-xs">Suggested</p>
-                  <ins className="whitespace-pre-wrap break-words">{suggestion.text}</ins>
-                </div>
-              </div>
+              <CueDiff original={suggestion.original} text={suggestion.text} />
               <div className="flex justify-end gap-2">
                 <Button size="sm" variant="ghost" disabled={locked} onClick={() => void review('revert', { [cue.id]: suggestion })}>
                   Revert

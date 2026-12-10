@@ -63,3 +63,23 @@ def test_accept_all_does_not_apply_a_partial_review_if_a_cue_changed(client, gat
     assert response.status_code == 200, response.text
     assert [cue["text"] for cue in response.json()["cues"]] == ["Line zero.", "Hand-edited!"]
     assert response.json()["polishSuggestions"] == {}
+
+
+def test_polish_retries_duplicate_ids_and_can_clear_filler_only_text(client, gateway, tmp_path):
+    project = with_cues(client, tmp_path, count=2)
+    path = f"/api/projects/{project['id']}"
+    a, b = project["cues"]
+    a["text"], b["text"] = "Um.", "  Keep this.  "
+    client.put(path, json={"cues": [a, b]})
+    duplicate = reply((a["id"], "Uh."), (a["id"], "Hmm."), (b["id"], b["text"]))
+    gateway.llm_script = [duplicate, duplicate, reply((a["id"], ""))]
+
+    started = client.post(f"{path}/jobs", json={"type": "polish"})
+    assert finish(client, started.json()["jobId"])["status"] == "done"
+    assert [item["id"] for item in gateway.llm_requests[-1]["items"]] == [a["id"]]
+    proposals = client.get(path).json()["polishSuggestions"]
+    assert proposals == {a["id"]: {"original": "Um.", "text": ""}}
+
+    accepted = client.post(f"{path}/polish/review", json={"action": "accept", "suggestions": proposals})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["cues"] == [{**a, "text": ""}, b]

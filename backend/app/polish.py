@@ -14,6 +14,7 @@ _SYSTEM = (
     "typos and punctuation, and remove filler words only when doing so preserves meaning. "
     "Keep each Cue in its original language and writing system. Preserve meaning and "
     "keep text within its original Cue. Keep the text as is if no correction is needed. "
+    "An item containing only removable filler may have empty text. "
     "The before and after arrays are read-only context. "
     'Return JSON only: {"items": [{"id": "<same id>", "text": "<full revised text>"}]}. '
     "Return exactly one entry for every item with the same ID and no context entries."
@@ -66,7 +67,7 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str) -> list[Step
             report(done / total, f"Polishing ({done}/{total} batches)")
 
         try:
-            found, unanswered = suggest_text(gateway, cues, list(originals), _SYSTEM, progress)
+            found, unanswered = suggest_text(gateway, cues, list(originals), _SYSTEM, progress, allow_empty=True)
         except GatewayError as error:
             raise JobError(str(error)) from None
         if unanswered:
