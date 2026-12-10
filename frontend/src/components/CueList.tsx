@@ -38,11 +38,25 @@ function splitText(text: string, ratio: number, cursor?: number): [string, strin
   return [text.slice(0, cut).trimEnd(), text.slice(cut).trimStart()]
 }
 
-const joinText = (left: string, right: string) => [left.trimEnd(), right.trimStart()].filter(Boolean).join(' ')
+function joinText(left: string, right: string, language: string | null) {
+  const first = left.trimEnd()
+  const second = right.trimStart()
+  if (!first || !second) return first || second
+  const joinsWithoutSpaces = language
+    ? /^(zh|ja)(-|$)/.test(language)
+    : /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(first + second)
+  return first + (joinsWithoutSpaces ? '' : ' ') + second
+}
 
-type ListProps = { cues: Cue[]; locked: boolean; /** Set once the Project has been translated. */ targetLang: TargetLanguage | null }
+type ListProps = {
+  cues: Cue[]
+  locked: boolean
+  sourceLang: string | null
+  /** Set once the Project has been translated. */
+  targetLang: TargetLanguage | null
+}
 
-export function CueList({ cues, locked, targetLang }: ListProps) {
+export function CueList({ cues, locked, sourceLang, targetLang }: ListProps) {
   const edit = useStore((s) => s.edit)
   const undo = useStore((s) => s.undo)
   const redo = useStore((s) => s.redo)
@@ -58,8 +72,13 @@ export function CueList({ cues, locked, targetLang }: ListProps) {
     if (active && player.video && !player.video.paused) activeRow.current?.scrollIntoView({ block: 'nearest' })
   }, [active])
 
-  const change = (id: string, fields: Partial<Cue>) =>
-    edit({ cues: sorted(cues.map((cue) => (cue.id === id ? { ...cue, ...fields } : cue))) })
+  const change = (cue: Cue, fields: Partial<Cue>) => {
+    if (Object.entries(fields).every(([key, value]) => cue[key as keyof Cue] === value)) return
+    const next = { ...cue, ...fields }
+    next.translationStale = !!next.translation && (!!cue.translationStale || cue.text !== next.text)
+    next.translationEdited = !!next.translation && (!!cue.translationEdited || cue.translation !== next.translation)
+    edit({ cues: sorted(cues.map((other) => other.id === cue.id ? next : other)) })
+  }
 
   const add = () => {
     const start = round(player.video?.currentTime ?? 0)
@@ -86,11 +105,11 @@ export function CueList({ cues, locked, targetLang }: ListProps) {
   }
 
   const merge = (cue: Cue, next: Cue) => {
-    const translation = joinText(cue.translation ?? '', next.translation ?? '') || null
+    const translation = joinText(cue.translation ?? '', next.translation ?? '', targetLang) || null
     const merged = {
       ...cue,
       end: Math.max(cue.end, next.end),
-      text: joinText(cue.text, next.text),
+      text: joinText(cue.text, next.text, sourceLang),
       translation,
       translationStale: !!translation,
       translationEdited: !!cue.translationEdited || !!next.translationEdited,
@@ -124,7 +143,7 @@ export function CueList({ cues, locked, targetLang }: ListProps) {
               overlaps={overlaps.has(cue.id)}
               targetLang={targetLang}
               onRetranslate={targetLang ? () => void translate({ target: targetLang, ids: [cue.id] }) : undefined}
-              onChange={(fields) => change(cue.id, fields)}
+              onChange={(fields) => change(cue, fields)}
               onSplit={round(time) > cue.start && round(time) < cue.end ? (cursor) => split(cue, cursor) : undefined}
               onMerge={index + 1 < cues.length ? () => merge(cue, cues[index + 1]) : undefined}
               onDelete={() => edit({ cues: cues.filter((other) => other.id !== cue.id) })}

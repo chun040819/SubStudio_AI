@@ -69,6 +69,36 @@ let saving: Promise<void> = Promise.resolve()
 const emptyHistory = { pastCues: [], futureCues: [] }
 const HISTORY_LIMIT = 100
 
+function sameTranslation(a: Cue, b: Cue) {
+  return a.translation === b.translation && a.translationStale === b.translationStale
+    && a.translationEdited === b.translationEdited
+}
+
+/** Keep same-language translations of untouched Cues when replaying earlier edits. */
+function historyAfterRefresh(current: Project, next: Project, { pastCues, futureCues }: State) {
+  const before = current.cues ?? []
+  const after = next.cues ?? []
+  if (before === after || (!pastCues.length && !futureCues.length)) return {}
+  if (current.targetLang !== next.targetLang || before.length !== after.length) return emptyHistory
+
+  const changed = new Map<string, { previous: Cue; updated: Cue }>()
+  for (const [index, previous] of before.entries()) {
+    const updated = after[index]
+    if (previous.id !== updated.id || previous.start !== updated.start
+      || previous.end !== updated.end || previous.text !== updated.text) return emptyHistory
+    if (!sameTranslation(previous, updated)) changed.set(previous.id, { previous, updated })
+  }
+  if (!changed.size) return {}
+
+  const updateSnapshot = (cues: Cue[]) => cues.map((cue) => {
+    const change = changed.get(cue.id)
+    if (!change || cue.text !== change.previous.text || !sameTranslation(cue, change.previous)) return cue
+    const { translation, translationStale, translationEdited } = change.updated
+    return { ...cue, translation, translationStale, translationEdited }
+  })
+  return { pastCues: pastCues.map(updateSnapshot), futureCues: futureCues.map(updateSnapshot) }
+}
+
 /** Match temporary IDs to the IDs minted in the server's stable time order. */
 function cueIdChanges(sent: Cue[], saved: Cue[]): Map<string, string> {
   const rename = new Map<string, string>()
@@ -155,17 +185,7 @@ export const useStore = create<State>((set, get) => ({
       return
     }
     const previous = current.cues ?? []
-    const byId = new Map(previous.map((cue) => [cue.id, cue]))
-    const cues = fields.cues.map((cue) => {
-      const before = byId.get(cue.id)
-      if (!before || before === cue) return cue
-      return {
-        ...cue,
-        translationStale: !!cue.translation && (!!cue.translationStale || before.text !== cue.text),
-        translationEdited: !!cue.translation && (!!cue.translationEdited || before.translation !== cue.translation),
-      }
-    })
-    commitEdit(get, set, current, { ...fields, cues }, {
+    commitEdit(get, set, current, fields, {
       pastCues: [...pastCues.slice(1 - HISTORY_LIMIT), previous],
       futureCues: [],
     })
@@ -256,9 +276,10 @@ export const useStore = create<State>((set, get) => ({
       await get().flush()
       if (get().current?.id !== current.id || get().saveState !== 'saved') return
       const reviewed = await api.reviewPolish(current.id, action, suggestions)
-      if (get().current?.id === current.id) {
+      const open = get().current
+      if (open?.id === current.id) {
         latestRefresh++
-        set({ ...emptyHistory, current: reviewed })
+        set({ ...historyAfterRefresh(open, reviewed, get()), current: reviewed })
       }
     } catch (error) {
       if (get().current?.id === current.id) {
@@ -292,8 +313,8 @@ export const useStore = create<State>((set, get) => ({
       // Unsaved edits are newer than what the server holds.
       if (stale() || revision !== startedRevision || get().saveState !== 'saved') return
       // A successful poll clears the error left by an earlier failed one.
-      const history = JSON.stringify(get().current?.cues) !== JSON.stringify(next.cues) ? emptyHistory : {}
-      set({ ...history, current: next, ...(polling && { error: null }) })
+      const open = get().current
+      if (open) set({ ...historyAfterRefresh(open, next, get()), current: next, ...(polling && { error: null }) })
     } catch (error) {
       if (!stale()) set({ error: message(error) })
     }

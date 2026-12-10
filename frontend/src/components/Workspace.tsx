@@ -99,7 +99,12 @@ export function Workspace({ project }: { project: Project }) {
       )}
 
       <div className="grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)_17rem]">
-        <CueList cues={cues} locked={locked} targetLang={project.targetLang ?? null} />
+        <CueList
+          cues={cues}
+          locked={locked}
+          sourceLang={project.sourceLang ?? null}
+          targetLang={project.targetLang ?? null}
+        />
 
         <main className="relative flex min-h-0 flex-col items-center gap-2 bg-black p-4">
           <Preview key={project.id} project={project} cues={cues} />
