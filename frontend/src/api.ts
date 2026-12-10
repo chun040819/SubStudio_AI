@@ -202,15 +202,16 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, suggestions }),
     })).json(),
-  saveProject: async (id: string, edit: ProjectEdit): Promise<Project> => {
-    // The flags are left out so the server keeps its own: a copy held here may predate them.
-    const cues = edit.cues?.map(({ translationStale: _stale, translationEdited: _edited, ...cue }) =>
-      isNewCue(cue) ? { ...cue, id: null } : cue,
-    )
+  saveProject: async (id: string, edit: ProjectEdit, restoreCueFlags = false): Promise<Project> => {
+    const cues = edit.cues?.map(({ translationStale, translationEdited, ...cue }) => ({
+      ...cue,
+      id: isNewCue(cue) ? null : cue.id,
+      ...(restoreCueFlags && { translationStale, translationEdited }),
+    }))
     const response = await request(`/api/projects/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...edit, cues }),
+      body: JSON.stringify({ ...edit, cues, restoreCueFlags }),
     })
     return response.json()
   },

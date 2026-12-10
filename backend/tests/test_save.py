@@ -76,3 +76,45 @@ def test_editing_text_of_a_translated_cue_marks_translation_stale(client, gatewa
 
     assert stored["cues"][0]["translationStale"] is True
     assert stored["cues"][1]["translationStale"] is False
+
+
+def test_split_and_merge_keep_unique_ids_and_ordered_times(client, gateway, tmp_path):
+    project = generated(client, gateway, tmp_path)
+    first, second = project["cues"]
+    split = [
+        {"start": 0.0, "end": 0.5, "text": "he"},
+        {"start": 0.5, "end": 1.0, "text": "lo"},
+        second,
+    ]
+
+    saved = save(client, project, cues=split)
+    assert saved.status_code == 200, saved.text
+    left, right, kept = saved.json()["cues"]
+    assert len({first["id"], left["id"], right["id"], kept["id"]}) == 4
+    assert kept["id"] == second["id"]
+    assert [(c["start"], c["end"]) for c in (left, right, kept)] == [
+        (0.0, 0.5), (0.5, 1.0), (1.0, 2.0),
+    ]
+
+    merged = {**left, "end": right["end"], "text": "he lo"}
+    assert save(client, project, cues=[merged, kept]).status_code == 200
+    assert save(client, project, cues=[merged, {**kept, "id": merged["id"]}]).status_code == 422
+    stored = client.get(f"/api/projects/{project['id']}").json()
+    assert [(c["id"], c["start"], c["end"], c["text"]) for c in stored["cues"]] == [
+        (left["id"], 0.0, 1.0, "he lo"),
+        (second["id"], 1.0, 2.0, "world"),
+    ]
+
+
+def test_undo_restores_cue_identity_and_translation_flags(client, gateway, tmp_path):
+    project = generated(client, gateway, tmp_path)
+    first, second = project["cues"]
+    translated = {**first, "translation": "你好"}
+    original = save(client, project, cues=[translated, second]).json()["cues"]
+    edited = {**original[0], "text": "hello", "translation": "哈囉"}
+    changed = save(client, project, cues=[edited]).json()["cues"][0]
+    assert changed["translationEdited"] and changed["translationStale"]
+
+    restored = save(client, project, cues=original, restoreCueFlags=True)
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["cues"] == original

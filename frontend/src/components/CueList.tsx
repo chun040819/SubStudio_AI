@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { byStart, isNewCue, NEW_CUE_PREFIX, type Cue, type TargetLanguage } from '@/api'
 import { Button } from '@/components/ui/button'
-import { player } from '@/lib/player'
+import { player, usePlayhead } from '@/lib/player'
 import { useStore } from '@/store'
 
 const DEFAULT_LENGTH = 2
@@ -23,24 +23,31 @@ function overlapping(cues: Cue[]): Set<string> {
   return ids
 }
 
-function usePlayhead(): number {
-  const [time, setTime] = useState(0)
-  useEffect(() => {
-    let frame = 0
-    const tick = () => {
-      setTime(player.video?.currentTime ?? 0)
-      frame = requestAnimationFrame(tick)
-    }
-    tick()
-    return () => cancelAnimationFrame(frame)
-  }, [])
-  return time
+const newCueId = () => `${NEW_CUE_PREFIX}${++tmpCounter}`
+
+function splitText(text: string, ratio: number, cursor?: number): [string, string] {
+  const graphemes = Array.from(new Intl.Segmenter().segment(text), ({ index }) => index)
+  const inside = (index: number) => index > 0 && index < text.length
+  const words = Array.from(new Intl.Segmenter(undefined, { granularity: 'word' }).segment(text), ({ index }) => index)
+  const boundaries = (cursor === undefined ? words : graphemes).filter(inside)
+  const preferred = cursor ?? text.length * ratio
+  const candidates = boundaries.length ? boundaries : graphemes.filter(inside)
+  const cut = candidates.reduce((best, index) =>
+    Math.abs(index - preferred) < Math.abs(best - preferred) ? index : best,
+  candidates[0] ?? (ratio < 0.5 ? 0 : text.length))
+  return [text.slice(0, cut).trimEnd(), text.slice(cut).trimStart()]
 }
+
+const joinText = (left: string, right: string) => [left.trimEnd(), right.trimStart()].filter(Boolean).join(' ')
 
 type ListProps = { cues: Cue[]; locked: boolean; /** Set once the Project has been translated. */ targetLang: TargetLanguage | null }
 
 export function CueList({ cues, locked, targetLang }: ListProps) {
   const edit = useStore((s) => s.edit)
+  const undo = useStore((s) => s.undo)
+  const redo = useStore((s) => s.redo)
+  const canUndo = useStore((s) => s.pastCues.length > 0)
+  const canRedo = useStore((s) => s.futureCues.length > 0)
   const translate = useStore((s) => s.translate)
   const time = usePlayhead()
   const active = cues.find((cue) => time >= cue.start && time < cue.end)?.id
@@ -56,8 +63,39 @@ export function CueList({ cues, locked, targetLang }: ListProps) {
 
   const add = () => {
     const start = round(player.video?.currentTime ?? 0)
-    const cue: Cue = { id: `${NEW_CUE_PREFIX}${++tmpCounter}`, start, end: round(start + DEFAULT_LENGTH), text: '', translation: null }
+    const cue: Cue = { id: newCueId(), start, end: round(start + DEFAULT_LENGTH), text: '', translation: null }
     edit({ cues: sorted([...cues, cue]) })
+  }
+
+  const split = (cue: Cue, cursor?: number) => {
+    const cut = round(player.video?.currentTime ?? 0)
+    if (cut <= cue.start || cut >= cue.end) return
+    const ratio = (cut - cue.start) / (cue.end - cue.start)
+    const text = splitText(cue.text, ratio, cursor)
+    const translations = splitText(cue.translation ?? '', ratio)
+    const [left, right] = text.map((part, index): Cue => ({
+      id: newCueId(),
+      start: index === 0 ? cue.start : cut,
+      end: index === 0 ? cut : cue.end,
+      text: part,
+      translation: translations[index] || null,
+      translationStale: !!translations[index],
+      translationEdited: !!translations[index] && !!cue.translationEdited,
+    }))
+    edit({ cues: sorted(cues.flatMap((other) => other.id === cue.id ? [left, right] : [other])) })
+  }
+
+  const merge = (cue: Cue, next: Cue) => {
+    const translation = joinText(cue.translation ?? '', next.translation ?? '') || null
+    const merged = {
+      ...cue,
+      end: Math.max(cue.end, next.end),
+      text: joinText(cue.text, next.text),
+      translation,
+      translationStale: !!translation,
+      translationEdited: !!cue.translationEdited || !!next.translationEdited,
+    }
+    edit({ cues: cues.filter((other) => other.id !== next.id).map((other) => other.id === cue.id ? merged : other) })
   }
 
   return (
@@ -68,12 +106,16 @@ export function CueList({ cues, locked, targetLang }: ListProps) {
           + Add at playhead
         </Button>
       </div>
+      <div className="flex gap-2 border-b px-4 py-2">
+        <Button size="sm" variant="outline" disabled={locked || !canUndo} onClick={undo}>Undo</Button>
+        <Button size="sm" variant="outline" disabled={locked || !canRedo} onClick={redo}>Redo</Button>
+      </div>
       {locked && <p className="text-muted-foreground border-b p-4">Locked while a Job is running.</p>}
       {cues.length === 0 ? (
         <p className="text-muted-foreground p-4">No Cues yet.</p>
       ) : (
         <ol inert={locked} className={`overflow-y-auto ${locked ? 'opacity-50' : ''}`}>
-          {cues.map((cue) => (
+          {cues.map((cue, index) => (
             <CueRow
               key={cue.id}
               ref={cue.id === active ? activeRow : undefined}
@@ -83,6 +125,8 @@ export function CueList({ cues, locked, targetLang }: ListProps) {
               targetLang={targetLang}
               onRetranslate={targetLang ? () => void translate({ target: targetLang, ids: [cue.id] }) : undefined}
               onChange={(fields) => change(cue.id, fields)}
+              onSplit={round(time) > cue.start && round(time) < cue.end ? (cursor) => split(cue, cursor) : undefined}
+              onMerge={index + 1 < cues.length ? () => merge(cue, cues[index + 1]) : undefined}
               onDelete={() => edit({ cues: cues.filter((other) => other.id !== cue.id) })}
             />
           ))}
@@ -99,13 +143,16 @@ type RowProps = {
   overlaps: boolean
   targetLang: TargetLanguage | null
   onChange: (fields: Partial<Cue>) => void
+  onSplit?: (cursor?: number) => void
+  onMerge?: () => void
   onDelete: () => void
   /** Absent until the Project has a target language. */
   onRetranslate?: () => void
 }
 
-function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onDelete, onRetranslate }: RowProps) {
+function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onMerge, onDelete, onRetranslate }: RowProps) {
   const translation = cue.translation ?? ''
+  const selection = useRef<{ text: string; cursor: number } | null>(null)
   const [timeError, setTimeError] = useState<string | null>(null)
 
   const setTime = (field: 'start' | 'end', value: number) => {
@@ -139,6 +186,12 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onDelete, on
         rows={Math.max(1, cue.text.split('\n').length)}
         onChange={(event) => onChange({ text: event.target.value })}
         onFocus={seek}
+        onSelect={(event) => {
+          const { selectionStart, value } = event.currentTarget
+          selection.current = selectionStart > 0 && selectionStart < value.length
+            ? { text: value, cursor: selectionStart }
+            : null
+        }}
         className="bg-background w-full resize-none rounded border px-2 py-1"
       />
       {(targetLang || cue.translation !== null) && (
@@ -174,6 +227,17 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onDelete, on
           )}
         </div>
       )}
+      <div className="flex flex-wrap gap-1" onClick={(event) => event.stopPropagation()}>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!onSplit}
+          onClick={() => onSplit?.(selection.current?.text === cue.text ? selection.current?.cursor : undefined)}
+        >
+          Split at playhead
+        </Button>
+        <Button size="sm" variant="ghost" disabled={!onMerge} onClick={onMerge}>Merge with next</Button>
+      </div>
       {timeError && <p className="text-destructive text-xs">{timeError}</p>}
       {overlaps && !timeError && <p className="text-xs text-amber-600">Overlaps a neighbouring Cue</p>}
     </li>

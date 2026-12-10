@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { isRunning, type Cue, type Project } from '@/api'
+import { CueTimeline } from '@/components/CueTimeline'
 import { CueList } from '@/components/CueList'
 import { DisplayModeToggle } from '@/components/DisplayModeToggle'
 import { ExportMenu } from '@/components/ExportMenu'
@@ -122,6 +123,7 @@ export function Workspace({ project }: { project: Project }) {
           </dl>
         </aside>
       </div>
+      <CueTimeline cues={cues} duration={durationSec} />
     </div>
   )
 }

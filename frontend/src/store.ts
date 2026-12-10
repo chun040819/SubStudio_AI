@@ -47,6 +47,10 @@ type State = {
   saveState: 'saved' | 'saving' | 'failed'
   /** Change the open Project's name, Cues, Display Mode or Subtitle Style; saved 1 s after the last edit. */
   edit: (fields: ProjectEdit) => void
+  pastCues: Cue[][]
+  futureCues: Cue[][]
+  undo: () => void
+  redo: () => void
   /** Save pending edits now. */
   flush: () => Promise<void>
   /** Fetch the open Project and, while its Job runs, its progress. */
@@ -62,17 +66,40 @@ let saveTimer: number | undefined
 let revision = 0
 let saving: Promise<void> = Promise.resolve()
 
-/** Give Cues added since `sent` was saved the IDs the server minted for them. */
-function adoptNewIds(sent: Cue[], saved: Cue[], current: Cue[]): Cue[] {
-  const known = new Set(sent.map((cue) => cue.id))
-  const newIds = saved.map((cue) => cue.id).filter((id) => !known.has(id))
-  const tmpIds = [...sent].sort(byStart).filter(isNewCue).map((cue) => cue.id)
-  const rename = new Map(tmpIds.map((id, index) => [id, newIds[index]]))
-  return current.map((cue) => (rename.has(cue.id) ? { ...cue, id: rename.get(cue.id)! } : cue))
+const emptyHistory = { pastCues: [], futureCues: [] }
+const HISTORY_LIMIT = 100
+
+/** Match temporary IDs to the IDs minted in the server's stable time order. */
+function cueIdChanges(sent: Cue[], saved: Cue[]): Map<string, string> {
+  const rename = new Map<string, string>()
+  const ordered = [...sent].sort(byStart)
+  ordered.forEach((cue, index) => {
+    if (isNewCue(cue) && saved[index]) rename.set(cue.id, saved[index].id)
+  })
+  return rename
 }
 
 type Get = () => State
 type Set = (partial: Partial<State>) => void
+
+function commitEdit(get: Get, set: Set, current: Project, fields: ProjectEdit, history?: Pick<State, 'pastCues' | 'futureCues'>) {
+  revision++
+  set({ ...history, current: { ...current, ...fields }, saveState: 'saving' })
+  window.clearTimeout(saveTimer)
+  saveTimer = window.setTimeout(() => void get().flush(), 1000)
+}
+
+function moveHistory(get: Get, set: Set, direction: 'undo' | 'redo') {
+  const { current, startingJob, pastCues, futureCues } = get()
+  if (!current || isRunning(current) || startingJob) return
+  const source = direction === 'undo' ? pastCues : futureCues
+  const cues = source.at(-1)
+  if (!cues) return
+  const previous = current.cues ?? []
+  commitEdit(get, set, current, { cues }, direction === 'undo'
+    ? { pastCues: pastCues.slice(0, -1), futureCues: [...futureCues, previous] }
+    : { pastCues: [...pastCues, previous], futureCues: futureCues.slice(0, -1) })
+}
 
 async function submitJob(
   get: Get,
@@ -118,14 +145,33 @@ export const useStore = create<State>((set, get) => ({
   error: null,
   saveState: 'saved',
 
+  ...emptyHistory,
+
   edit: (fields) => {
-    const current = get().current
-    if (!current || isRunning(current) || get().startingJob) return
-    revision++
-    set({ current: { ...current, ...fields }, saveState: 'saving' })
-    window.clearTimeout(saveTimer)
-    saveTimer = window.setTimeout(() => void get().flush(), 1000)
+    const { current, startingJob, pastCues } = get()
+    if (!current || isRunning(current) || startingJob) return
+    if (!fields.cues) {
+      commitEdit(get, set, current, fields)
+      return
+    }
+    const previous = current.cues ?? []
+    const byId = new Map(previous.map((cue) => [cue.id, cue]))
+    const cues = fields.cues.map((cue) => {
+      const before = byId.get(cue.id)
+      if (!before || before === cue) return cue
+      return {
+        ...cue,
+        translationStale: !!cue.translation && (!!cue.translationStale || before.text !== cue.text),
+        translationEdited: !!cue.translation && (!!cue.translationEdited || before.translation !== cue.translation),
+      }
+    })
+    commitEdit(get, set, current, { ...fields, cues }, {
+      pastCues: [...pastCues.slice(1 - HISTORY_LIMIT), previous],
+      futureCues: [],
+    })
   },
+  undo: () => moveHistory(get, set, 'undo'),
+  redo: () => moveHistory(get, set, 'redo'),
   flush: async () => {
     window.clearTimeout(saveTimer)
     saveTimer = undefined
@@ -143,25 +189,22 @@ export const useStore = create<State>((set, get) => ({
           cues: sent.cues,
           displayMode: sent.displayMode,
           style: sent.style,
+        }, true)
+        const { current, pastCues, futureCues } = get()
+        if (current?.id !== sent.id) return
+        const rename = cueIdChanges(sent.cues ?? [], saved.cues ?? [])
+        const rekey = (cues: Cue[]) => cues.map((cue) => {
+          const id = rename.get(cue.id)
+          return id ? { ...cue, id } : cue
         })
-        const current = get().current
-        if (current?.id !== sent.id) return set({ saveState: 'saved' })
+        const history = rename.size ? { pastCues: pastCues.map(rekey), futureCues: futureCues.map(rekey) } : {}
         if (revision === sentRevision) {
-          set({ current: { ...current, ...saved, lastJob: current.lastJob }, saveState: 'saved' })
+          set({ ...history, current: { ...current, ...saved, lastJob: current.lastJob }, saveState: 'saved' })
           return
         }
-        // Edited meanwhile: keep the edits but adopt the IDs handed to new Cues
-        // and the translation flags the server worked out.
-        const flags = new Map((saved.cues ?? []).map((cue) => [cue.id, cue]))
-        const cues =
-          current.cues &&
-          adoptNewIds(sent.cues ?? [], saved.cues ?? [], current.cues).map((cue) => {
-            const known = flags.get(cue.id)
-            return known ? { ...cue, translationStale: known.translationStale, translationEdited: known.translationEdited } : cue
-          })
-        set({ current: { ...current, cues } })
+        if (rename.size && current.cues) set({ ...history, current: { ...current, cues: rekey(current.cues) } })
       } catch (error) {
-        set({ saveState: 'failed', error: message(error) })
+        if (get().current?.id === sent.id) set({ saveState: 'failed', error: message(error) })
       }
     })
     await saving
@@ -193,14 +236,14 @@ export const useStore = create<State>((set, get) => ({
     set({ uploading: true, uploadProgress: null, error: null })
     try {
       const project = await api.createProject(file, (uploadProgress) => set({ uploadProgress }))
-      set({ current: project, projects: [project, ...get().projects] })
+      set({ ...emptyHistory, saveState: 'saved', current: project, projects: [project, ...get().projects] })
     } catch (error) {
       set({ error: message(error) })
     } finally {
       set({ uploading: false, uploadProgress: null })
     }
   },
-  open: (project) => set({ current: project, error: null, saveState: 'saved' }),
+  open: (project) => set({ ...emptyHistory, current: project, error: null, saveState: 'saved' }),
   generate: (language, target) => startJob(get, set, { type: 'generate', params: { language, target } }),
   translate: (params) => startJob(get, set, { type: 'translate', params }),
   polish: () => startJob(get, set, { type: 'polish' }),
@@ -215,7 +258,7 @@ export const useStore = create<State>((set, get) => ({
       const reviewed = await api.reviewPolish(current.id, action, suggestions)
       if (get().current?.id === current.id) {
         latestRefresh++
-        set({ current: reviewed })
+        set({ ...emptyHistory, current: reviewed })
       }
     } catch (error) {
       if (get().current?.id === current.id) {
@@ -238,6 +281,7 @@ export const useStore = create<State>((set, get) => ({
     const current = get().current
     if (!current) return
     const ticket = ++latestRefresh
+    const startedRevision = revision
     const stale = () => ticket !== latestRefresh || get().current?.id !== current.id
     const polling = isRunning(current)
     try {
@@ -246,16 +290,17 @@ export const useStore = create<State>((set, get) => ({
       // The finished Job's Cues live in the Project document.
       const next = job?.status === 'running' ? { ...current, lastJob: job } : await api.readProject(current.id)
       // Unsaved edits are newer than what the server holds.
-      if (stale() || get().saveState !== 'saved') return
+      if (stale() || revision !== startedRevision || get().saveState !== 'saved') return
       // A successful poll clears the error left by an earlier failed one.
-      set(polling ? { current: next, error: null } : { current: next })
+      const history = JSON.stringify(get().current?.cues) !== JSON.stringify(next.cues) ? emptyHistory : {}
+      set({ ...history, current: next, ...(polling && { error: null }) })
     } catch (error) {
       if (!stale()) set({ error: message(error) })
     }
   },
   close: () => {
     void get().flush()
-    set({ current: null })
+    set({ ...emptyHistory, current: null })
     void get().loadProjects()
   },
   remove: async (id) => {

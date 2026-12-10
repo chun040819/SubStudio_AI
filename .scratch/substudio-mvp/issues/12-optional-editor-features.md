@@ -4,10 +4,10 @@
 
 **Blocked by:** #05
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Split at playhead produces two Cues with new IDs, text split at cursor/nearest boundary
-- [ ] Merge with next joins text and spans both times
-- [ ] Undo/redo for Cue edits within the session
-- [ ] Read-only bottom timeline: Cue blocks, playhead, click to seek
-- [ ] Tests: split/merge via save endpoint keep IDs unique and times valid
+- [x] Split at playhead produces two Cues with new IDs, text split at cursor/nearest boundary
+- [x] Merge with next joins text and spans both times
+- [x] Undo/redo for Cue edits within the session
+- [x] Read-only bottom timeline: Cue blocks, playhead, click to seek
+- [x] Tests: split/merge via save endpoint keep IDs unique and times valid

@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, Request, UploadFile
+from fastapi import HTTPException, Depends, FastAPI, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, model_validator
@@ -103,29 +103,39 @@ class CueEdit(BaseModel):
 class ProjectEdit(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     cues: list[CueEdit] | None = None
+    restoreCueFlags: bool = False
     displayMode: subtitles.DisplayMode | None = None
     style: SubtitleStyle | None = None
 
 
-def _merge_cues(project: dict, edits: list[CueEdit]) -> tuple[list[dict], int]:
+def _merge_cues(project: dict, edits: list[CueEdit], restore_flags: bool) -> tuple[list[dict], int]:
     """Edited Cues in time order: new ones get IDs, translation flags carry over,
     a text change on a translated Cue marks its translation stale, and a changed
     Translation is marked as edited by hand."""
     stored = {c["id"]: c for c in project.get("cues") or []}
     next_number = project.get("nextCueNumber", 1)
+    reserved_ids = {edit.id for edit in edits if edit.id is not None}
+    if len(reserved_ids) != sum(edit.id is not None for edit in edits):
+        raise HTTPException(422, "Cue IDs must be unique")
     merged = []
     for edit in sorted(edits, key=lambda c: c.start):
         cue = edit.model_dump()
         if cue["id"] is None:
+            while mint_cue_id(next_number) in stored or mint_cue_id(next_number) in reserved_ids:
+                next_number += 1
             cue["id"] = mint_cue_id(next_number)
             next_number += 1
         before = stored.get(cue["id"], {})
         for flag in ("translationStale", "translationEdited"):
             if cue[flag] is None:
                 cue[flag] = before.get(flag, False)
-        if cue["translation"] and before and before.get("text") != cue["text"]:
+        if cue["translation"] and before and before.get("text") != cue["text"] and (
+            not restore_flags or edit.translationStale is None
+        ):
             cue["translationStale"] = True
-        if before and before.get("translation") != cue["translation"]:
+        if before and before.get("translation") != cue["translation"] and (
+            not restore_flags or edit.translationEdited is None
+        ):
             cue["translationEdited"] = cue["translation"] is not None
         merged.append(cue)
     return merged, next_number
@@ -144,7 +154,7 @@ def save_project(
         if edit.name is not None:
             fields["name"] = edit.name.strip() or project["name"]
         if edit.cues is not None:
-            cues, next_number = _merge_cues(project, edit.cues)
+            cues, next_number = _merge_cues(project, edit.cues, edit.restoreCueFlags)
             fields.update(cues=cues, nextCueNumber=next_number)
         if edit.displayMode is not None:
             fields["displayMode"] = edit.displayMode
