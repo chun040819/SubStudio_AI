@@ -1,10 +1,14 @@
 import json
+from dataclasses import replace
 
 import pytest
 
+from app.config import get_settings
 from app.gateway import GatewayError
+from app.jobs import JobRunner, get_runner
+from app.main import app
 from tests import media_fixtures as media
-from tests.test_generate import finish, generate, segments, start
+from tests.test_generate import finish, generate, retry, segments, start
 from tests.test_projects import upload
 
 # 52 s with pauses at 20-22 and 40-42: Chunks of 21 s, 20 s and 11 s.
@@ -160,6 +164,29 @@ def test_generating_again_after_a_failure_only_requests_unfinished_chunks(client
 
     assert {length for length, _ in gateway.requests} == {21, 20, 11} - done
     assert 11 not in done
+
+
+def test_retry_after_restart_skips_completed_steps_and_cached_chunks(client, gateway, settings, tmp_path):
+    gateway.transcript = segments((1, 3, "Caption."))
+    gateway.failures = {11: [GatewayError("The iAI gateway returned HTTP 503", retryable=True)] * 4}
+    gateway.delay = 0.1
+    project = project_with(client, tmp_path, THREE_CHUNKS)
+    job, _ = generate(client, project, "en")
+    assert (job["status"], job["step"]) == ("failed", "transcribe")
+    assert set(gateway.answered) == {20, 21}
+    gateway.requests.clear()
+
+    # The saved plan must be enough: probing the extracted audio again would fail.
+    restarted = JobRunner()
+    app.dependency_overrides[get_runner] = lambda: restarted
+    app.dependency_overrides[get_settings] = lambda: replace(settings, ffprobe_bin="/nowhere/ffprobe")
+    response = retry(client, job["id"])
+    assert response.status_code == 202
+    assert response.json()["jobId"] == job["id"]
+    assert finish(client, job["id"])["status"] == "done"
+    assert gateway.requests == [(11, "en")]
+    stored = client.get(f"/api/projects/{project['id']}").json()
+    assert [cue["text"] for cue in stored["cues"]] == ["Caption."] * 3
 
 
 def test_generating_again_after_success_transcribes_afresh(client, gateway, tmp_path):

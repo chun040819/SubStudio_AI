@@ -24,6 +24,8 @@ export type Job = {
   progress: number
   message: string
   error: string | null
+  /** Present when the backend saved the settings needed to retry this Job. */
+  params?: object
 }
 
 export type JobType = 'generate' | 'translate' | 'render'
@@ -101,9 +103,64 @@ export type ProjectEdit = { name?: string; cues?: Cue[]; displayMode?: DisplayMo
 type Check = { ok: boolean; message: string }
 export type Health = { ffmpeg: Check; apiKey: Check }
 
+const BACKEND_UNREACHABLE = 'Cannot reach the SubStudio backend. Is it running?'
+const MAX_UPLOAD_BYTES = 2_000_000_000
+const MAX_DURATION_SEC = 2 * 60 * 60
+
+/** Some containers are readable by ffprobe even when the browser cannot read their metadata. */
+function localDuration(file: File): Promise<number> {
+  const video = document.createElement('video')
+  const url = URL.createObjectURL(file)
+  return new Promise((resolve) => {
+    const finish = (duration: number) => {
+      window.clearTimeout(timeout)
+      video.onloadedmetadata = null
+      video.onerror = null
+      video.removeAttribute('src')
+      video.load()
+      URL.revokeObjectURL(url)
+      resolve(duration)
+    }
+    const timeout = window.setTimeout(() => finish(NaN), 3000)
+    video.preload = 'metadata'
+    video.onloadedmetadata = () => finish(video.duration)
+    video.onerror = () => finish(NaN)
+    video.src = url
+  })
+}
+
+async function createProject(file: File, onProgress: (percent: number) => void): Promise<Project> {
+  if (file.size > MAX_UPLOAD_BYTES) throw new Error('This file exceeds the 2 GB upload limit')
+  if (!/\.(mp4|mov|webm)$/i.test(file.name)) throw new Error('Only MP4, MOV or WebM video is supported')
+  const duration = await localDuration(file)
+  if (Number.isFinite(duration) && duration > MAX_DURATION_SEC) {
+    throw new Error('This video exceeds the 2 hour duration limit')
+  }
+
+  const form = new FormData()
+  form.append('file', file)
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(Math.floor((100 * event.loaded) / event.total))
+    }
+    xhr.upload.onload = () => onProgress(100)
+    xhr.open('POST', '/api/projects')
+    xhr.responseType = 'json'
+    xhr.onload = () => {
+      if (xhr.status === 201 && xhr.response?.id) resolve(xhr.response)
+      else reject(new Error(xhr.response?.detail ?? `Upload failed (HTTP ${xhr.status})`))
+    }
+    xhr.onerror = () => reject(new Error(BACKEND_UNREACHABLE))
+    xhr.onabort = () => reject(new Error('The upload was interrupted. Try again.'))
+    onProgress(0)
+    xhr.send(form)
+  })
+}
+
 async function request(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(path, init).catch(() => {
-    throw new Error('Cannot reach the SubStudio backend. Is it running?')
+    throw new Error(BACKEND_UNREACHABLE)
   })
   if (!response.ok) {
     const body = await response.json().catch(() => null)
@@ -116,11 +173,7 @@ export const api = {
   health: async (): Promise<Health> => (await request('/api/health')).json(),
   styles: async (): Promise<StyleCatalog> => (await request('/api/styles')).json(),
   listProjects: async (): Promise<Project[]> => (await request('/api/projects')).json(),
-  createProject: async (file: File): Promise<Project> => {
-    const form = new FormData()
-    form.append('file', file)
-    return (await request('/api/projects', { method: 'POST', body: form })).json()
-  },
+  createProject,
   readProject: async (id: string): Promise<Project> => (await request(`/api/projects/${id}`)).json(),
   startJob: async (
     id: string,
@@ -136,6 +189,8 @@ export const api = {
     })
     return response.json()
   },
+  retryJob: async (jobId: string): Promise<{ jobId: string }> =>
+    (await request(`/api/jobs/${jobId}/retry`, { method: 'POST' })).json(),
   saveProject: async (id: string, edit: ProjectEdit): Promise<Project> => {
     // The flags are left out so the server keeps its own: a copy held here may predate them.
     const cues = edit.cues?.map(({ translationStale: _stale, translationEdited: _edited, ...cue }) =>

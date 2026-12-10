@@ -49,9 +49,11 @@ export function Workspace({ project }: { project: Project }) {
   const close = useStore((s) => s.close)
   const refresh = useStore((s) => s.refresh)
   const error = useStore((s) => s.error)
+  const startingJob = useStore((s) => s.startingJob)
   const { width, height, durationSec, codec, hasAudio } = project.video
   const cues = project.cues ?? NO_CUES
   const running = isRunning(project)
+  const locked = running || startingJob
 
   // The recent list may be out of date when a Project is opened from it.
   useEffect(() => {
@@ -79,7 +81,7 @@ export function Workspace({ project }: { project: Project }) {
         <Button variant="ghost" onClick={close}>
           ← Projects
         </Button>
-        <ProjectName key={project.name} name={project.name} locked={running} />
+        <ProjectName key={project.name} name={project.name} locked={locked} />
         <SaveIndicator />
         <div className="ml-auto flex items-center gap-3">
           <GenerateControl project={project} />
@@ -94,7 +96,7 @@ export function Workspace({ project }: { project: Project }) {
       )}
 
       <div className="grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)_17rem]">
-        <CueList cues={cues} locked={running} targetLang={project.targetLang ?? null} />
+        <CueList cues={cues} locked={locked} targetLang={project.targetLang ?? null} />
 
         <main className="relative flex min-h-0 flex-col items-center gap-2 bg-black p-4">
           <Preview key={project.id} project={project} cues={cues} />
@@ -102,8 +104,8 @@ export function Workspace({ project }: { project: Project }) {
         </main>
 
         <aside className="flex flex-col gap-6 overflow-y-auto border-l p-4">
-          <DisplayModeToggle project={project} locked={running} />
-          <StylePanel project={project} locked={running} />
+          <DisplayModeToggle project={project} locked={locked} />
+          <StylePanel project={project} locked={locked} />
           <dl className="grid grid-cols-2 gap-y-2 text-sm">
             <dt className="text-muted-foreground">Duration</dt>
             <dd>{formatDuration(durationSec)}</dd>

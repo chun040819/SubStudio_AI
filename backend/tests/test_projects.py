@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app import projects
 from app.config import get_settings
 from app.main import app
 
@@ -88,6 +89,30 @@ def test_unusable_files_are_rejected_with_a_reason_and_leave_no_project(client, 
     assert response.status_code == 422
     assert reason in response.json()["detail"]
     assert client.get("/api/projects").json() == []
+
+
+def test_upload_size_limit_is_inclusive(client, tmp_path, monkeypatch):
+    clip = media.no_audio(tmp_path / "clip.mp4")
+    # Exercise the real multipart upload with a small fixture instead of sending 2 GB.
+    monkeypatch.setattr(projects, "MAX_UPLOAD_BYTES", clip.stat().st_size - 1)
+    response = upload(client, clip)
+    assert response.status_code == 422
+    assert "2 GB" in response.json()["detail"]
+    assert client.get("/api/projects").json() == []
+
+    monkeypatch.setattr(projects, "MAX_UPLOAD_BYTES", clip.stat().st_size)
+    assert upload(client, clip).status_code == 201
+
+
+def test_upload_duration_limit_is_inclusive(client, tmp_path):
+    response = upload(client, media.long_video(tmp_path / "too-long.mp4", 121))
+    assert response.status_code == 422
+    assert "2 hour" in response.json()["detail"]
+    assert client.get("/api/projects").json() == []
+
+    response = upload(client, media.long_video(tmp_path / "two-hours.mp4", 120))
+    assert response.status_code == 201
+    assert response.json()["video"]["durationSec"] == 7200
 
 
 def test_a_missing_ffprobe_is_reported_as_a_setup_problem(client, settings, tmp_path):

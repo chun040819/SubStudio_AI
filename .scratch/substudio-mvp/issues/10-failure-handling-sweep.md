@@ -4,11 +4,13 @@
 
 **Blocked by:** #03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Upload > 2 GB or > 2 h refused with stated limits; upload progress shown
-- [ ] No-audio video: Generate disabled with reason; manual Cues still possible
-- [ ] Silent video: Job completes with 0 Cues and "No speech detected"
-- [ ] Wrong API key, network failure, gateway 5xx: Job fails with a human-readable error naming the cause
-- [ ] Retry resumes from failed step (cached Chunks skipped, finished steps not re-run)
-- [ ] Tests (fake gateway + fixtures) for each case above
+- [x] Upload > 2 GB or > 2 h refused with stated limits; upload progress shown
+- [x] No-audio video: Generate disabled with reason; manual Cues still possible
+- [x] Silent video: Job completes with 0 Cues and "No speech detected"
+- [x] Wrong API key, network failure, gateway 5xx: Job fails with a human-readable error naming the cause
+- [x] Retry resumes from failed step (cached Chunks skipped, finished steps not re-run)
+- [x] Tests (fake gateway + fixtures) for each case above
+
+The browser checks size and readable duration before uploading; ffprobe enforces the duration limit for every upload accepted by the server. Retry (`POST /api/jobs/{jobId}/retry`) keeps the same Job ID and original parameters. Verified upload progress, no-audio manual Cue editing, silent completion, and Retry in Chromium against a local backend with a fake gateway.

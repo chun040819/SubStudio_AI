@@ -12,11 +12,16 @@ from app.projects import ProjectStore
 
 log = logging.getLogger(__name__)
 
+
 class JobBusy(Exception):
     pass
 
 
 class JobNotFound(Exception):
+    pass
+
+
+class JobNotRetryable(Exception):
     pass
 
 
@@ -41,29 +46,51 @@ class JobRunner:
         self._lock = threading.Lock()
         self._active: tuple[str, str] | None = None  # (job id, project id)
 
-    def start(self, store: ProjectStore, project_id: str, type: str, steps: list[Step]) -> str:
-        store.read(project_id)
+    def start(
+        self, store: ProjectStore, project_id: str, kind: str, params: dict,
+        build: Callable[[], list[Step]],
+    ) -> str:
         with self._lock:
-            if self._active:
-                raise JobBusy("Another Job is still running; wait for it to finish")
+            self._require_available()
+            steps = build()
             job = {
                 "id": f"j_{secrets.token_hex(6)}",
-                "type": type,
-                "status": "running",
-                "step": steps[0].name,
-                "progress": 0.0,
-                "message": steps[0].message,
-                "error": None,
+                "type": kind,
+                "params": params,
             }
-            # Claimed before it is saved, so no reader sees it as cut off.
-            self._active = (job["id"], project_id)
-            try:
-                store.update(project_id, lastJob=job)
-            except BaseException:
-                self._active = None
-                raise
-        threading.Thread(target=self._run, args=(store, project_id, job, steps), daemon=True).start()
+            self._launch(store, project_id, job, steps)
         return job["id"]
+
+    def retry(
+        self, store: ProjectStore, job_id: str,
+        build: Callable[[dict], list[Step]],
+    ) -> str:
+        with self._lock:
+            self._require_available()
+            project = self._settle(self._project_for_job(store, job_id))
+            job = project["lastJob"]
+            if job["status"] != "failed" or "params" not in job:
+                raise JobNotRetryable("Only a failed Job with saved settings can be retried")
+            steps = build(project)
+            for index, step in enumerate(steps):
+                if step.name == job["step"]:
+                    self._launch(store, project["id"], job, steps[index:])
+                    return job_id
+            raise JobNotRetryable("The failed step is no longer available; start a new Job")
+
+    def _require_available(self) -> None:
+        if self._active:
+            raise JobBusy("Another Job is still running; wait for it to finish")
+
+    def _launch(self, store: ProjectStore, project_id: str, job: dict, steps: list[Step]) -> None:
+        job.update(status="running", step=steps[0].name, progress=0.0, message=steps[0].message, error=None)
+        self._active = (job["id"], project_id)
+        try:
+            store.update(project_id, lastJob=job)
+            threading.Thread(target=self._run, args=(store, project_id, job, steps), daemon=True).start()
+        except BaseException:
+            self._active = None
+            raise
 
     @contextmanager
     def idle(self, project_id: str) -> Iterator[None]:
@@ -75,30 +102,34 @@ class JobRunner:
 
     def settle(self, store: ProjectStore, project: dict) -> dict:
         """Report a Job that was cut off by a backend restart as failed."""
-        job = project.get("lastJob")
-        if not job or job["status"] != "running":
+        if (project.get("lastJob") or {}).get("status") != "running":
             return project
-        # Ownership is taken before reading again: a Job saves its result before
-        # letting go, so a finished one can never look cut off.
-        active = self._active
-        project = store.read(project["id"])
-        job = project["lastJob"]
-        if job["status"] == "running" and (active is None or active[0] != job["id"]):
+        with self._lock:
+            return self._settle(store.read(project["id"]))
+
+    def _settle(self, project: dict) -> dict:
+        job = project.get("lastJob") or {}
+        if job.get("status") == "running" and self._active != (job["id"], project["id"]):
+            action = "retry it" if "params" in job else "start it again"
             job |= {
                 "status": "failed",
-                "error": "The backend stopped while this Job was running; start it again",
+                "error": f"The backend stopped while this Job was running; {action}",
             }
         return project
 
     def find(self, store: ProjectStore, job_id: str) -> dict:
+        job = self.settle(store, self._project_for_job(store, job_id))["lastJob"]
+        if job["id"] != job_id:
+            raise JobNotFound(f"Unknown Job {job_id}")
+        return job
+
+    def _project_for_job(self, store: ProjectStore, job_id: str) -> dict:
         for project in store.list():
             if (project.get("lastJob") or {}).get("id") == job_id:
-                return self.settle(store, project)["lastJob"]
+                return project
         raise JobNotFound(f"Unknown Job {job_id}")
 
     def _run(self, store: ProjectStore, project_id: str, job: dict, steps: list[Step]) -> None:
-        closing = "Done"
-
         def report(progress: float, message: str) -> None:
             job.update(progress=progress, message=message)
             store.update(project_id, lastJob=job)
@@ -107,18 +138,20 @@ class JobRunner:
             for step in steps:
                 job.update(step=step.name, message=step.message)
                 store.update(project_id, lastJob=job)
-                closing = step.run(report) or closing
-            job.update(status="done", progress=1, message=closing)
+                if closing := step.run(report):
+                    job["completionMessage"] = closing
+            job.update(status="done", progress=1, message=job.pop("completionMessage", "Done"))
         except JobError as error:
             job.update(status="failed", error=str(error))
-        except Exception as error:
+        except Exception:
             log.exception("Job %s failed in step %s", job["id"], job["step"])
-            job.update(status="failed", error=f"Unexpected error: {error}")
+            job.update(status="failed", error="An unexpected error occurred; check the backend logs for details")
         finally:
-            try:
-                store.update(project_id, lastJob=job)
-            finally:
-                self._active = None
+            with self._lock:
+                try:
+                    store.update(project_id, lastJob=job)
+                finally:
+                    self._active = None
 
 
 @lru_cache

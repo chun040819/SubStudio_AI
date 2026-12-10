@@ -4,13 +4,13 @@ from urllib.parse import quote
 from fastapi import Depends, FastAPI, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
 from app import ass, generate, media, render, style, subtitles, translate
 from app.cues import mint_cue_id
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
 from app.gateway import AIGateway, get_gateway
-from app.jobs import JobBusy, JobNotFound, JobRunner, get_runner
+from app.jobs import JobBusy, JobNotFound, JobNotRetryable, JobRunner, Step, get_runner
 from app.projects import ProjectNotFound, ProjectStore
 from app.style import SubtitleStyle
 
@@ -32,6 +32,7 @@ app.add_exception_handler(ProjectNotFound, _error(404))
 app.add_exception_handler(JobNotFound, _error(404))
 app.add_exception_handler(render.RenderNotFound, _error(404))
 app.add_exception_handler(JobBusy, _error(409))
+app.add_exception_handler(JobNotRetryable, _error(409))
 
 
 def get_store(settings: Settings = Depends(get_settings)) -> ProjectStore:
@@ -68,7 +69,7 @@ def list_projects(
 
 @app.post("/api/projects", status_code=201)
 def create_project(file: UploadFile, store: ProjectStore = Depends(get_store)) -> dict:
-    return store.create(file.filename or "", file.file)
+    return store.create(file.filename or "", file.file, file.size)
 
 
 @app.get("/api/projects/{project_id}")
@@ -178,6 +179,18 @@ class RenderJob(BaseModel):
 
 
 JobRequest = Annotated[GenerateJob | TranslateJob | RenderJob, Field(discriminator="type")]
+_JOB_REQUEST = TypeAdapter(JobRequest)
+
+
+def _job_steps(
+    project_id: str, request: JobRequest, settings: Settings, store: ProjectStore, gateway: AIGateway,
+    resume_step: str | None = None,
+) -> list[Step]:
+    if isinstance(request, GenerateJob):
+        return generate.steps(settings, store, gateway, project_id, request.params, resume_step)
+    if isinstance(request, TranslateJob):
+        return translate.steps(store, gateway, project_id, request.params)
+    return render.steps(settings, store, project_id, request.params)
 
 
 @app.post("/api/projects/{project_id}/jobs", status_code=202)
@@ -189,13 +202,29 @@ def start_job(
     gateway: AIGateway = Depends(get_gateway),
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
-    if isinstance(request, GenerateJob):
-        steps = generate.steps(settings, store, gateway, project_id, request.params)
-    elif isinstance(request, TranslateJob):
-        steps = translate.steps(store, gateway, project_id, request.params)
-    else:
-        steps = render.steps(settings, store, project_id, request.params)
-    return {"jobId": runner.start(store, project_id, request.type, steps)}
+    return {"jobId": runner.start(
+        store, project_id, request.type, request.params.model_dump(),
+        lambda: _job_steps(project_id, request, settings, store, gateway),
+    )}
+
+
+@app.post("/api/jobs/{job_id}/retry", status_code=202)
+def retry_job(
+    job_id: str,
+    settings: Settings = Depends(get_settings),
+    store: ProjectStore = Depends(get_store),
+    gateway: AIGateway = Depends(get_gateway),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    def build(project: dict) -> list[Step]:
+        job = project["lastJob"]
+        try:
+            request = _JOB_REQUEST.validate_python(job)
+        except ValidationError:
+            raise JobNotRetryable("The saved Job settings are no longer supported; start a new Job") from None
+        return _job_steps(project["id"], request, settings, store, gateway, job["step"])
+
+    return {"jobId": runner.retry(store, job_id, build)}
 
 
 @app.get("/api/jobs/{job_id}")

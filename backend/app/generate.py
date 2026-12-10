@@ -10,8 +10,8 @@ from pydantic import BaseModel
 from app import asr, cues, media, translate
 from app.config import Settings
 from app.gateway import AIGateway, GatewayError
-from app.jobs import JobError, Report, Step
-from app.projects import ProjectStore
+from app.jobs import JobError, JobNotRetryable, Report, Step
+from app.projects import ProjectStore, write_json
 
 
 class GenerateParams(BaseModel):
@@ -26,6 +26,7 @@ def steps(
     gateway: AIGateway,
     project_id: str,
     params: GenerateParams,
+    resume_step: str | None = None,
 ) -> list[Step]:
     project = store.read(project_id)
     video = project["video"]
@@ -34,50 +35,56 @@ def steps(
     folder = store.folder(project_id)
     audio = folder / "audio.mp3"
     cache = folder / "chunks"
+    checkpoint = folder / "generate-state.json"
     chosen = None if params.language == "auto" else params.language
-    # What each step hands to the later ones.
-    length = 0.0
-    silences: list[media.Silence] = []
-    chunks: list[media.Chunk] = []
-    segments: list[dict] = []
-    language: str | None = None
-    shaped: list[dict] = []
-    next_number = 1
+    state: dict = {}
+    if resume_step in ("chunk", "transcribe", "shape", "save"):
+        try:
+            state = json.loads(checkpoint.read_text("utf-8"))
+        except (OSError, ValueError):
+            raise JobNotRetryable("The saved Generate progress could not be read; start a new Job") from None
+
+    def remember(**fields) -> None:
+        state.update(fields)
+        write_json(checkpoint, state)
 
     def extract(_: Report) -> None:
         media.extract_audio(settings.ffmpeg_bin, folder / video["file"], audio)
 
     def detect_silence(_: Report) -> None:
-        nonlocal length
         length = media.duration(settings.ffprobe_bin, audio)
-        silences.extend(media.detect_silences(settings.ffmpeg_bin, audio, length))
+        silences = media.detect_silences(settings.ffmpeg_bin, audio, length)
         (folder / "silences.json").write_text(json.dumps(silences), "utf-8")
+        remember(length=length, silences=silences)
 
     def chunk(_: Report) -> None:
-        chunks.extend(media.plan_chunks(settings.ffmpeg_bin, audio, length, silences))
+        remember(chunks=media.plan_chunks(settings.ffmpeg_bin, audio, state["length"], state["silences"]))
 
     def transcribe(report: Report) -> None:
-        nonlocal language
-
         def progress(done: int, total: int) -> None:
             report(done / total, f"Transcribing speech ({done}/{total})")
 
+        chunks = [(start, end) for start, end in state["chunks"]]
         found, language = asr.transcribe(
-            settings, gateway, audio, cache, chunks, silences, chosen, progress
+            settings, gateway, audio, cache, chunks, state["silences"], chosen, progress
         )
-        segments.extend(found)
+        remember(segments=found, language=language)
 
     def shape(_: Report) -> None:
-        nonlocal next_number
-        # Cue IDs are never reused, so numbering continues across regenerations.
-        # Read here, inside the Job, where no other Job can be numbering.
-        next_number = store.read(project_id).get("nextCueNumber", 1)
-        shaped.extend(cues.shape(cues.snap(segments, silences, length), language, next_number, silences))
+        silences = state["silences"]
+        snapped = cues.snap(state["segments"], silences, state["length"])
+        remember(shaped=cues.shape(snapped, state["language"], 1, silences))
 
     def save(_: Report) -> str | None:
+        # Allocate IDs on save, including when the Project was edited before a retry.
+        next_number = store.read(project_id).get("nextCueNumber", 1)
+        shaped = [
+            {**cue, "id": cues.mint_cue_id(number)}
+            for number, cue in enumerate(state["shaped"], start=next_number)
+        ]
         store.update(
             project_id,
-            sourceLang=language,
+            sourceLang=state["language"],
             cues=shaped,
             nextCueNumber=next_number + len(shaped),
         )

@@ -66,6 +66,15 @@ def no_audio(path: Path, size: tuple[int, int] = LANDSCAPE) -> Path:
     return path
 
 
+def long_video(path: Path, minutes: int) -> Path:
+    """A tiny file with one frame per minute and a real container duration."""
+    _ffmpeg(
+        "-f", "lavfi", "-i", f"color=size=32x32:rate=1/60:duration={minutes * 60}",
+        "-pix_fmt", "yuv420p", os.fspath(path),
+    )
+    return path
+
+
 def rotated(path: Path) -> Path:
     """Phone-style portrait clip: stored landscape with a 90 degree display matrix."""
     flat = no_audio(path.with_name(f"flat-{path.name}"))

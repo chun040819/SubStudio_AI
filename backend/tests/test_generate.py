@@ -1,9 +1,11 @@
 import time
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from openai import OpenAI
 
-from app.gateway import GatewayError
+from app.gateway import GatewayError, IAIGateway, get_gateway
 from app.jobs import JobRunner, get_runner
 from app.main import app
 from tests import media_fixtures as media
@@ -24,6 +26,10 @@ def start(client: TestClient, project: dict, language: str = "auto"):
         f"/api/projects/{project['id']}/jobs",
         json={"type": "generate", "params": {"language": language}},
     )
+
+
+def retry(client: TestClient, job_id: str):
+    return client.post(f"/api/jobs/{job_id}/retry")
 
 
 def finish(client: TestClient, job_id: str) -> dict:
@@ -118,6 +124,7 @@ def test_a_running_job_reports_its_step_and_blocks_other_jobs_and_deletion(clien
     assert (job["status"], job["message"]) == ("running", "Transcribing speech")
     assert job["progress"] == 0
     assert start(client, project).status_code == 409
+    assert retry(client, job_id).status_code == 409
     assert client.delete(f"/api/projects/{project['id']}").status_code == 409
 
     gateway.release.set()
@@ -128,23 +135,48 @@ def test_a_job_cut_off_by_a_restart_is_reported_as_failed(client, gateway, tmp_p
     project = new_project(client, tmp_path)
     gateway.release.clear()
     job_id = start(client, project).json()["jobId"]
+    original_runner = app.dependency_overrides[get_runner]
     restarted = JobRunner()
     app.dependency_overrides[get_runner] = lambda: restarted
+    try:
+        job = client.get(f"/api/jobs/{job_id}").json()
+        assert job["status"] == "failed"
+        assert "retry it" in job["error"]
+    finally:
+        gateway.release.set()
+        app.dependency_overrides[get_runner] = original_runner
+        finish(client, job_id)
 
-    job = client.get(f"/api/jobs/{job_id}").json()
 
-    assert job["status"] == "failed"
-    assert "start it again" in job["error"]
-    gateway.release.set()
+@pytest.mark.parametrize(
+    "http_status, reason, attempts",
+    [(401, "rejected the API key", 1), (None, "check the network", 4), (503, "HTTP 503", 4)],
+    ids=["wrong-key", "network-failure", "gateway-5xx"],
+)
+def test_a_gateway_failure_fails_the_job_with_its_reason(
+    client, settings, tmp_path, monkeypatch, http_status, reason, attempts,
+):
+    requests = []
 
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request.url.path)
+        if http_status is None:
+            raise httpx2.ConnectError("test network failure", request=request)
+        return httpx2.Response(http_status, json={"error": {"message": "test gateway failure"}})
 
-def test_a_gateway_failure_fails_the_job_with_its_reason(client, gateway, tmp_path):
-    gateway.error = GatewayError("The iAI gateway rejected the API key")
-
-    job, project = generate(client, new_project(client, tmp_path))
+    with OpenAI(
+        api_key=settings.api_key,
+        base_url=settings.api_base_url,
+        max_retries=0,
+        http_client=httpx2.Client(transport=httpx2.MockTransport(respond)),
+    ) as sdk:
+        monkeypatch.setattr(IAIGateway, "_client", lambda *_args, **_kwargs: sdk)
+        app.dependency_overrides[get_gateway] = lambda: IAIGateway(settings)
+        job, project = generate(client, new_project(client, tmp_path))
 
     assert (job["status"], job["step"]) == ("failed", "transcribe")
-    assert job["error"] == "The iAI gateway rejected the API key"
+    assert reason in job["error"]
+    assert requests == ["/v1/audio/transcriptions"] * attempts
     assert "cues" not in project
 
 
@@ -161,8 +193,33 @@ def test_generate_is_refused_without_an_audio_track(client, tmp_path):
 
     assert response.status_code == 422
     assert "no audio track" in response.json()["detail"]
+    manual = {"start": 0, "end": 1, "text": "Manual Cue"}
+    saved = client.put(f"/api/projects/{project['id']}", json={"cues": [manual]})
+    assert saved.status_code == 200
+    assert saved.json()["cues"][0]["text"] == manual["text"]
 
 
 def test_unknown_jobs_and_projects_are_not_found(client):
     assert client.get("/api/jobs/j_nothing").status_code == 404
+    assert retry(client, "j_nothing").status_code == 404
     assert start(client, {"id": "p_20260101_deadbeef"}).status_code == 404
+
+
+def test_retry_preserves_saved_cues_when_only_translation_failed(client, gateway, tmp_path):
+    project = new_project(client, tmp_path)
+    gateway.transcript = segments((1, 3, "Hello."))
+    gateway.llm_script = [GatewayError("The iAI gateway returned HTTP 503")]
+    path = f"/api/projects/{project['id']}"
+    response = client.post(f"{path}/jobs", json={"type": "generate", "params": {"target": "ja"}})
+    job_id = response.json()["jobId"]
+    job = finish(client, job_id)
+    assert (job["status"], job["step"]) == ("failed", "translate")
+    cue = client.get(path).json()["cues"][0]
+
+    response = retry(client, job_id)
+    assert response.status_code == 202
+    assert response.json()["jobId"] == job_id
+    assert finish(client, job_id)["status"] == "done"
+    assert client.get(path).json()["cues"] == [{**cue, "translation": "ja:Hello."}]
+    assert len(gateway.requests) == 1
+    assert retry(client, job_id).status_code == 409

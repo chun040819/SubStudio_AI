@@ -23,6 +23,8 @@ type State = {
   /** The Project open in the workspace; null shows the home screen. */
   current: Project | null
   uploading: boolean
+  uploadProgress: number | null
+  startingJob: boolean
   error: string | null
   checkHealth: () => Promise<void>
   loadStyles: () => Promise<void>
@@ -36,6 +38,7 @@ type State = {
   translate: (params: TranslateParams) => Promise<void>
   /** Burn the subtitles of the current Display Mode into an MP4. */
   render: () => Promise<void>
+  retry: () => Promise<void>
   /** 'saving' covers both the 1 s debounce and the request in flight. */
   saveState: 'saved' | 'saving' | 'failed'
   /** Change the open Project's name, Cues, Display Mode or Subtitle Style; saved 1 s after the last edit. */
@@ -67,25 +70,37 @@ function adoptNewIds(sent: Cue[], saved: Cue[], current: Cue[]): Cue[] {
 type Get = () => State
 type Set = (partial: Partial<State>) => void
 
-async function startJob(get: Get, set: Set, job: Parameters<typeof api.startJob>[1]): Promise<void> {
+async function submitJob(
+  get: Get,
+  set: Set,
+  type: JobType,
+  submit: (id: string) => Promise<{ jobId: string }>,
+): Promise<void> {
   const id = get().current?.id
-  if (!id) return
-  // The Job reads the saved Project, so pending edits go first.
-  await get().flush()
-  set({ error: null })
+  if (!id || get().startingJob) return
+  set({ startingJob: true, error: null })
   try {
-    const { jobId } = await api.startJob(id, job)
+    // The Job reads the saved Project, so pending edits go first.
+    if (get().saveState === 'failed') set({ saveState: 'saving' })
+    await get().flush()
+    if (get().current?.id !== id || get().saveState !== 'saved') return
+    const { jobId } = await submit(id)
     const current = get().current
     if (current?.id === id) {
       // Locks the workspace and starts polling even if the next request fails.
-      const type: JobType = job.type
       const lastJob = { id: jobId, type, status: 'running', step: '', progress: 0, message: 'Starting', error: null } as const
       set({ current: { ...current, lastJob } })
     }
   } catch (error) {
-    set({ error: message(error) })
+    if (get().current?.id === id) set({ error: message(error) })
+  } finally {
+    set({ startingJob: false })
   }
-  await get().refresh()
+  if (get().current?.id === id) await get().refresh()
+}
+
+function startJob(get: Get, set: Set, job: Parameters<typeof api.startJob>[1]): Promise<void> {
+  return submitJob(get, set, job.type, (id) => api.startJob(id, job))
 }
 
 export const useStore = create<State>((set, get) => ({
@@ -94,12 +109,14 @@ export const useStore = create<State>((set, get) => ({
   projects: [],
   current: null,
   uploading: false,
+  uploadProgress: null,
+  startingJob: false,
   error: null,
   saveState: 'saved',
 
   edit: (fields) => {
     const current = get().current
-    if (!current || isRunning(current)) return
+    if (!current || isRunning(current) || get().startingJob) return
     revision++
     set({ current: { ...current, ...fields }, saveState: 'saving' })
     window.clearTimeout(saveTimer)
@@ -169,14 +186,14 @@ export const useStore = create<State>((set, get) => ({
   },
   upload: async (file) => {
     if (get().uploading) return
-    set({ uploading: true, error: null })
+    set({ uploading: true, uploadProgress: null, error: null })
     try {
-      const project = await api.createProject(file)
+      const project = await api.createProject(file, (uploadProgress) => set({ uploadProgress }))
       set({ current: project, projects: [project, ...get().projects] })
     } catch (error) {
       set({ error: message(error) })
     } finally {
-      set({ uploading: false })
+      set({ uploading: false, uploadProgress: null })
     }
   },
   open: (project) => set({ current: project, error: null, saveState: 'saved' }),
@@ -184,6 +201,12 @@ export const useStore = create<State>((set, get) => ({
   translate: (params) => startJob(get, set, { type: 'translate', params }),
   render: () =>
     startJob(get, set, { type: 'render', params: { displayMode: get().current?.displayMode ?? 'original' } }),
+  retry: async () => {
+    const job = get().current?.lastJob
+    if (job?.status === 'failed' && job.params) {
+      await submitJob(get, set, job.type, () => api.retryJob(job.id))
+    }
+  },
   refresh: async () => {
     const current = get().current
     if (!current) return

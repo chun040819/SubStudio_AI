@@ -6,7 +6,7 @@ import { formatDuration } from '@/lib/format'
 import { useStore } from '@/store'
 
 export function Home() {
-  const { projects, uploading, error, loadProjects, upload } = useStore()
+  const { projects, uploading, uploadProgress, error, loadProjects, upload } = useStore()
   const [dragging, setDragging] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
@@ -40,8 +40,9 @@ export function Home() {
           dragging ? 'border-primary bg-muted' : 'border-border'
         }`}
       >
-        <p className="font-medium">{uploading ? 'Uploading…' : 'Drop a video here'}</p>
+        <p className="font-medium">{uploading ? 'Adding video…' : 'Drop a video here'}</p>
         <p className="text-muted-foreground text-sm">or click to choose an MP4, MOV or WebM file</p>
+        <p className="text-muted-foreground text-sm">Up to 2 GB and 2 hours</p>
       </button>
       <input
         ref={input}
@@ -53,6 +54,21 @@ export function Home() {
           event.target.value = ''
         }}
       />
+
+      {uploading && (
+        <div className="space-y-1 text-sm">
+          <p role="status">
+            {uploadProgress === null
+              ? 'Reading video metadata…'
+              : uploadProgress === 100
+                ? 'Upload complete. Checking video…'
+                : `Uploading video — ${uploadProgress}%`}
+          </p>
+          {uploadProgress !== null && (
+            <progress aria-label="Video upload" className="h-2 w-full" value={uploadProgress} max={100} />
+          )}
+        </div>
+      )}
 
       {error && (
         <p role="alert" className="text-destructive text-sm">
