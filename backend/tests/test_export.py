@@ -1,6 +1,5 @@
 import json
 
-from app.subtitles import render
 from tests.test_generate import generate, new_project, segments
 from tests.test_translate import translate
 
@@ -57,10 +56,18 @@ def test_unknown_format_or_mode_is_rejected(client, tmp_path):
     assert export(client, project, "srt", mode="both").status_code == 422
 
 
-def test_export_orders_cues_by_start_even_when_given_unsorted():
-    cues = [{"start": 3.5, "end": 5.25, "text": "Second"}, {"start": 0.0, "end": 1.2, "text": "First"}]
+def test_export_orders_cues_by_start_even_when_stored_unsorted(client, tmp_path, settings):
+    project = new_project(client, tmp_path)
+    # Written straight to disk: the save endpoint itself always sorts.
+    path = settings.data_dir / "projects" / project["id"] / "project.json"
+    document = json.loads(path.read_text("utf-8"))
+    document["cues"] = [
+        {"id": "c_0002", "start": 3.5, "end": 5.25, "text": "Second", "translation": None},
+        {"id": "c_0001", "start": 0.0, "end": 1.2, "text": "First", "translation": None},
+    ]
+    path.write_text(json.dumps(document), "utf-8")
 
-    assert render(cues, "srt") == (
+    assert export(client, project, "srt").text == (
         "1\n00:00:00,000 --> 00:00:01,200\nFirst\n\n"
         "2\n00:00:03,500 --> 00:00:05,250\nSecond\n"
     )
@@ -117,9 +124,16 @@ def test_bilingual_srt_has_two_lines_per_cue_original_first(client, gateway, tmp
     )
 
 
-def test_bilingual_vtt_follows_the_style_order():
-    cues = [{"start": 0.0, "end": 1.2, "text": "第一", "translation": "First"}]
+def test_bilingual_vtt_follows_the_style_order(client, gateway, tmp_path):
+    project = translated(client, gateway, tmp_path)
+    style = {**project["style"], "order": "translationFirst"}
+    client.put(f"/api/projects/{project['id']}", json={"style": style})
 
-    assert render(cues, "vtt", "bilingual", "translationFirst") == (
-        "WEBVTT\n\n00:00:00.000 --> 00:00:01.200\nFirst\n第一\n"
+    response = export(client, project, "vtt", mode="bilingual")
+
+    assert response.text == (
+        "WEBVTT\n\n"
+        "00:00:00.000 --> 00:00:01.200\nFirst\n第一\n\n"
+        "00:00:03.500 --> 00:00:05.250\nSecond\n第二\n\n"
+        "00:00:06.000 --> 00:00:07.000\n第三\n"
     )

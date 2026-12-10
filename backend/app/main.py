@@ -6,12 +6,13 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
-from app import generate, media, subtitles, translate
+from app import generate, media, style, subtitles, translate
 from app.cues import mint_cue_id
 from app.config import REPO_ROOT, Settings, get_settings
 from app.gateway import AIGateway, get_gateway
 from app.jobs import JobBusy, JobNotFound, JobRunner, get_runner
 from app.projects import ProjectNotFound, ProjectStore
+from app.style import SubtitleStyle
 
 app = FastAPI(title="SubStudio AI")
 # The browser preview and (later) libass load the very same font files.
@@ -52,6 +53,12 @@ def health(
         ffmpeg = {"ok": False, "message": str(error)}
     key = gateway.check_key()
     return {"ffmpeg": ffmpeg, "apiKey": {"ok": key.ok, "message": key.message}}
+
+
+@app.get("/api/styles")
+def styles() -> dict:
+    """The Presets, which one new Projects start from, and the layout every style shares."""
+    return {"presets": style.PRESETS, "default": style.DEFAULT_PRESET, "layout": style.LAYOUT}
 
 
 @app.get("/api/projects")
@@ -97,6 +104,7 @@ class ProjectEdit(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     cues: list[CueEdit] | None = None
     displayMode: subtitles.DisplayMode | None = None
+    style: SubtitleStyle | None = None
 
 
 def _merge_cues(project: dict, edits: list[CueEdit]) -> tuple[list[dict], int]:
@@ -140,6 +148,8 @@ def save_project(
             fields.update(cues=cues, nextCueNumber=next_number)
         if edit.displayMode is not None:
             fields["displayMode"] = edit.displayMode
+        if edit.style is not None:
+            fields["style"] = style.stored(edit.style)
         store.update(project_id, **fields)
     return store.read(project_id)
 
@@ -209,7 +219,7 @@ def export_subtitles(
     # Percent-encoded so non-ASCII Project names survive the latin-1 header.
     name = quote(subtitles.filename(project, kind, mode))
     return Response(
-        subtitles.render(project.get("cues") or [], kind, mode, subtitles.order_of(project)),
+        subtitles.render(project.get("cues") or [], kind, mode, project["style"]["order"]),
         media_type=subtitles.MEDIA_TYPES[kind],
         headers={"Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{name}"},
     )

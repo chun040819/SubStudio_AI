@@ -10,18 +10,22 @@ import {
   type Project,
   type ProjectEdit,
   type SourceLanguage,
+  type StyleCatalog,
   type TargetLanguage,
   type TranslateParams,
 } from '@/api'
 
 type State = {
   health: Health | null
+  /** Presets and shared layout; null until loaded. */
+  styles: StyleCatalog | null
   projects: Project[]
   /** The Project open in the workspace; null shows the home screen. */
   current: Project | null
   uploading: boolean
   error: string | null
   checkHealth: () => Promise<void>
+  loadStyles: () => Promise<void>
   loadProjects: () => Promise<void>
   upload: (file: File) => Promise<void>
   open: (project: Project) => void
@@ -32,7 +36,7 @@ type State = {
   translate: (params: TranslateParams) => Promise<void>
   /** 'saving' covers both the 1 s debounce and the request in flight. */
   saveState: 'saved' | 'saving' | 'failed'
-  /** Change the open Project's name, Cues or Display Mode; saved 1 s after the last edit. */
+  /** Change the open Project's name, Cues, Display Mode or Subtitle Style; saved 1 s after the last edit. */
   edit: (fields: ProjectEdit) => void
   /** Save pending edits now. */
   flush: () => Promise<void>
@@ -84,6 +88,7 @@ async function startJob(get: Get, set: Set, job: Parameters<typeof api.startJob>
 
 export const useStore = create<State>((set, get) => ({
   health: null,
+  styles: null,
   projects: [],
   current: null,
   uploading: false,
@@ -110,7 +115,12 @@ export const useStore = create<State>((set, get) => ({
       const sent = open?.id === closing.id ? open : closing
       const sentRevision = revision
       try {
-        const saved = await api.saveProject(sent.id, { name: sent.name, cues: sent.cues, displayMode: sent.displayMode })
+        const saved = await api.saveProject(sent.id, {
+          name: sent.name,
+          cues: sent.cues,
+          displayMode: sent.displayMode,
+          style: sent.style,
+        })
         const current = get().current
         if (current?.id !== sent.id) return set({ saveState: 'saved' })
         if (revision === sentRevision) {
@@ -137,6 +147,13 @@ export const useStore = create<State>((set, get) => ({
   checkHealth: async () => {
     try {
       set({ health: await api.health() })
+    } catch (error) {
+      set({ error: message(error) })
+    }
+  },
+  loadStyles: async () => {
+    try {
+      set({ styles: await api.styles() })
     } catch (error) {
       set({ error: message(error) })
     }

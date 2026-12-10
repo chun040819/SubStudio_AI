@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO
 
-from app import media
+from app import media, style
 from app.config import Settings
 
 _ID = re.compile(r"p_\d{8}_[0-9a-f]{8}")
@@ -24,6 +24,13 @@ def _write(path: Path, project: dict) -> None:
     partial = path.with_suffix(".tmp")
     partial.write_text(json.dumps(project, ensure_ascii=False, indent=2), "utf-8")
     partial.replace(path)
+
+
+def _load(path: Path) -> dict:
+    project = json.loads(path.read_text("utf-8"))
+    # Projects saved before Subtitle Styles existed take the default one.
+    project.setdefault("style", style.default())
+    return project
 
 
 class ProjectStore:
@@ -57,6 +64,7 @@ class ProjectStore:
                     "hasAudio": info.has_audio,
                     "codec": info.codec,
                 },
+                "style": style.default(),
             }
             # Written last: a folder without project.json is not a Project.
             _write(folder / "project.json", project)
@@ -67,11 +75,11 @@ class ProjectStore:
 
     def list(self) -> list[dict]:
         """All Projects, most recently updated first."""
-        projects = [json.loads(p.read_text("utf-8")) for p in self._root.glob("*/project.json")]
+        projects = [_load(p) for p in self._root.glob("*/project.json")]
         return sorted(projects, key=lambda p: p["updatedAt"], reverse=True)
 
     def read(self, project_id: str) -> dict:
-        return json.loads((self.folder(project_id) / "project.json").read_text("utf-8"))
+        return _load(self.folder(project_id) / "project.json")
 
     def update(self, project_id: str, **fields) -> None:
         """Replace top-level fields of the Project document."""

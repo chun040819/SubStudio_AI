@@ -2,11 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { api, type Cue, type Project } from '@/api'
 import { rows } from '@/lib/display'
 import { player } from '@/lib/player'
-
-// Default Subtitle Style; sizes are % of video height so they match the later ASS export.
-const SIZE_PCT = { original: 5, translation: 3.8 }
-const COLOR = { original: '#FFFFFF', translation: '#FFE066' }
-const MARGIN_PCT = 6
+import { overlayCss } from '@/lib/style'
+import { useStore } from '@/store'
 
 /** The video at its own aspect ratio, with the active Cue drawn over the picture. */
 export function Preview({ project, cues }: { project: Project; cues: Cue[] }) {
@@ -16,6 +13,8 @@ export function Preview({ project, cues }: { project: Project; cues: Cue[] }) {
   const [box, setBox] = useState({ width: 0, height: 0 })
   const [active, setActive] = useState<Cue | null>(null)
   const [unplayable, setUnplayable] = useState(false)
+  const layout = useStore((s) => s.styles?.layout)
+  const css = layout && overlayCss(project.style, layout, box)
 
   useEffect(() => {
     const element = area.current
@@ -72,22 +71,19 @@ export function Preview({ project, cues }: { project: Project; cues: Cue[] }) {
             playsInline
             onError={() => setUnplayable(true)}
           />
-          {active && (
+          {active && css && (
             <div
-              className="pointer-events-none absolute inset-x-0 flex flex-col items-center px-[4%] text-center whitespace-pre-wrap"
-              style={{
-                bottom: (box.height * MARGIN_PCT) / 100,
-                fontFamily: "'Noto Sans TC', sans-serif",
-                lineHeight: 1.3,
-                WebkitTextStroke: `${box.height / 180}px black`,
-                paintOrder: 'stroke fill',
-              }}
+              className="pointer-events-none absolute inset-x-0 flex flex-col whitespace-pre-wrap"
+              style={css.container}
             >
-              {rows(active, project.displayMode ?? 'original', project.style?.order).map((row) => (
-                <p key={row.kind} style={{ fontSize: (box.height * SIZE_PCT[row.kind]) / 100, color: COLOR[row.kind] }}>
-                  {row.text}
-                </p>
-              ))}
+              {rows(active, project.displayMode ?? 'original', project.style.order).map((row) => {
+                const { line, text } = css.row(row.kind)
+                return (
+                  <p key={row.kind} style={line}>
+                    <span style={text}>{row.text}</span>
+                  </p>
+                )
+              })}
             </div>
           )}
         </div>

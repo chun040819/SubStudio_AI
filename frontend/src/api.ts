@@ -38,6 +38,29 @@ export const TARGET_LANGUAGES: [TargetLanguage, string][] = [
 export type DisplayMode = 'original' | 'translation' | 'bilingual'
 export type RowOrder = 'originalFirst' | 'translationFirst'
 
+export type PresetName = 'shortform' | 'lecture' | 'cinema'
+export type FontName = 'Noto Sans TC' | 'Noto Serif TC'
+export type Decoration = { type: 'outline'; width: number; color: string } | { type: 'box'; color: string; opacity: number }
+/** Sizes, margins and Outline width are % of video height. */
+export type SubtitleStyle = {
+  preset: PresetName | 'custom'
+  font: FontName
+  bold: boolean
+  position: 'top' | 'middle' | 'bottom'
+  marginPct: number
+  align: 'left' | 'center' | 'right'
+  order: RowOrder
+  decoration: Decoration
+  original: { sizePct: number; color: string }
+  translation: { sizePct: number; color: string }
+}
+/** Served by the backend, which owns the Presets and the default style. */
+export type StyleCatalog = {
+  presets: Record<PresetName, SubtitleStyle>
+  default: PresetName
+  layout: { sideMarginPct: number; boxPaddingPct: number }
+}
+
 export type TranslateParams = {
   target: TargetLanguage
   /** Only these Cues; left out, every Cue. */
@@ -65,12 +88,11 @@ export type Project = {
   targetLang?: TargetLanguage | null
   cues?: Cue[]
   displayMode?: DisplayMode
-  /** Set by the Subtitle Style; bilingual rows show original first until then. */
-  style?: { order?: RowOrder }
+  style: SubtitleStyle
   lastJob?: Job
 }
 
-export type ProjectEdit = { name?: string; cues?: Cue[]; displayMode?: DisplayMode }
+export type ProjectEdit = { name?: string; cues?: Cue[]; displayMode?: DisplayMode; style?: SubtitleStyle }
 
 type Check = { ok: boolean; message: string }
 export type Health = { ffmpeg: Check; apiKey: Check }
@@ -88,6 +110,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
 
 export const api = {
   health: async (): Promise<Health> => (await request('/api/health')).json(),
+  styles: async (): Promise<StyleCatalog> => (await request('/api/styles')).json(),
   listProjects: async (): Promise<Project[]> => (await request('/api/projects')).json(),
   createProject: async (file: File): Promise<Project> => {
     const form = new FormData()

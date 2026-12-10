@@ -6,6 +6,7 @@ import { ExportMenu } from '@/components/ExportMenu'
 import { GenerateControl } from '@/components/GenerateControl'
 import { JobStatus } from '@/components/JobStatus'
 import { Preview } from '@/components/Preview'
+import { StylePanel } from '@/components/StylePanel'
 import { TranslateControl } from '@/components/TranslateControl'
 import { Button } from '@/components/ui/button'
 import { formatDuration } from '@/lib/format'
@@ -92,7 +93,7 @@ export function Workspace({ project }: { project: Project }) {
         </p>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)_16rem]">
+      <div className="grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)_17rem]">
         <CueList cues={cues} locked={running} targetLang={project.targetLang ?? null} />
 
         <main className="relative flex min-h-0 flex-col items-center gap-2 bg-black p-4">
@@ -102,6 +103,7 @@ export function Workspace({ project }: { project: Project }) {
 
         <aside className="flex flex-col gap-6 overflow-y-auto border-l p-4">
           <DisplayModeToggle project={project} locked={running} />
+          <StylePanel project={project} locked={running} />
           <dl className="grid grid-cols-2 gap-y-2 text-sm">
             <dt className="text-muted-foreground">Duration</dt>
             <dd>{formatDuration(durationSec)}</dd>

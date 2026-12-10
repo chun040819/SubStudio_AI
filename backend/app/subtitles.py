@@ -36,11 +36,6 @@ def _lines(cue: dict, mode: DisplayMode, order: Order) -> list[str]:
     return [line for line in pair if line]
 
 
-def order_of(project: dict) -> Order:
-    """Bilingual row order from the Subtitle Style; original first until one is chosen."""
-    return (project.get("style") or {}).get("order", "originalFirst")
-
-
 def render(cues: list[dict], kind: Format, mode: DisplayMode = "original", order: Order = "originalFirst") -> str:
     """A subtitle file for a Display Mode, numbered in time order whatever order Cues arrive in."""
     style = _STYLES[kind]

@@ -99,7 +99,7 @@ SubStudio_AI/
     "position": "bottom", "marginPct": 6,
     "align": "center",
     "order": "originalFirst" | "translationFirst",
-    "decoration": { "type": "outline", "width": 2, "color": "#000000" }
+    "decoration": { "type": "outline", "width": 0.3, "color": "#000000" }
                // or { "type": "box", "color": "#000000", "opacity": 0.6 }
     , "original":    { "sizePct": 5.0, "color": "#FFFFFF" },
     "translation": { "sizePct": 3.8, "color": "#FFE066" }
@@ -111,13 +111,16 @@ SubStudio_AI/
 
 Folder: `source.<ext>`, `audio.mp3`, `silences.json`, `chunks/` (raw ASR responses, for resume), `exports/`, `tmp/`.
 
-Size unit rule: `sizePct` = font size as % of video height. ASS uses `PlayResX/Y = video width/height`, so `Fontsize = sizePct/100 × height`; CSS uses `sizePct/100 × rendered video height` px. Margins likewise.
+Size unit rule: `sizePct` = font size as % of video height. ASS uses `PlayResX/Y = video width/height`, so `Fontsize = sizePct/100 × height`; CSS uses `sizePct/100 × rendered video height` px. Margins and Outline `width` likewise. Ranges: `sizePct` 1–20, `marginPct` 0–40, Outline `width` 0–2, Box `opacity` 0–1, colors `#RRGGBB`.
+
+Presets, the default style (Lecture) and the fixed layout (side margin 4 % of width, Box padding 0.4 % of height) live in `backend/app/style.py`, served at `GET /api/styles`; the preview and the ASS export both read them from there. A saved style still named after a Preset that no longer matches it is stored as `custom`.
 
 ## 5. API
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | ffmpeg/libass + API key check |
+| GET | `/api/styles` | Presets, default Preset, shared layout constants |
 | GET | `/api/projects` | recent list |
 | POST | `/api/projects` | multipart upload → ffprobe → create |
 | GET / PUT / DELETE | `/api/projects/{id}` | read / auto-save (name, cues, style, displayMode; omitted fields and omitted Cue translation flags are kept) / delete |

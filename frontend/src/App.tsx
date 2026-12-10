@@ -7,10 +7,12 @@ import { useStore } from '@/store'
 export default function App() {
   const current = useStore((s) => s.current)
   const checkHealth = useStore((s) => s.checkHealth)
+  const loadStyles = useStore((s) => s.loadStyles)
 
   useEffect(() => {
     void checkHealth()
-  }, [checkHealth])
+    void loadStyles()
+  }, [checkHealth, loadStyles])
 
   // A file dropped outside the drop zone must not navigate away from the app.
   useEffect(() => {
