@@ -1,12 +1,8 @@
 import type { ReactNode } from 'react'
-import type { Decoration, PresetName, Project, SubtitleStyle } from '@/api'
+import type { Decoration, PresetName, Project, StyleCatalog, SubtitleStyle } from '@/api'
 import { useStore } from '@/store'
 
-const PRESETS: [PresetName, string][] = [
-  ['shortform', 'Short-form'],
-  ['lecture', 'Lecture'],
-  ['cinema', 'Cinema'],
-]
+const PRESET_LABELS: Record<PresetName, string> = { shortform: 'Short-form', lecture: 'Lecture', cinema: 'Cinema' }
 
 function Choice<T extends string>({
   label,
@@ -29,7 +25,8 @@ function Choice<T extends string>({
             type="button"
             role="radio"
             aria-checked={value === option}
-            onClick={() => onChange(option)}
+            // Re-picking the current option is not an edit, so the Preset stays.
+            onClick={() => option !== value && onChange(option)}
             className={`flex-1 rounded px-1.5 py-1 text-xs ${value === option ? 'bg-primary text-primary-foreground' : 'hover:bg-accent'}`}
           >
             {text}
@@ -104,13 +101,16 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-const DEFAULT_OUTLINE: Decoration = { type: 'outline', width: 0.3, color: '#000000' }
-const DEFAULT_BOX: Decoration = { type: 'box', color: '#000000', opacity: 0.6 }
+/** Starting values for a newly picked decoration: those of the first Preset that uses it. */
+function decorationFrom(presets: StyleCatalog['presets'], type: Decoration['type']): Decoration | undefined {
+  return Object.values(presets).find((preset) => preset.decoration.type === type)?.decoration
+}
 
 /** Right-panel Subtitle Style controls; every change shows in the preview at once. */
 export function StylePanel({ project, locked }: { project: Project; locked: boolean }) {
   const edit = useStore((s) => s.edit)
   const presets = useStore((s) => s.styles?.presets)
+  const presetNames = (presets ? Object.keys(presets) : Object.keys(PRESET_LABELS)) as PresetName[]
   const style = project.style
   // Any hand edit leaves the Preset behind.
   const change = (patch: Partial<SubtitleStyle>) => edit({ style: { ...style, ...patch, preset: 'custom' } })
@@ -122,7 +122,7 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
 
       <div className="flex flex-col gap-1">
         <div role="radiogroup" aria-label="Preset" className="grid grid-cols-3 gap-1">
-          {PRESETS.map(([name, label]) => (
+          {presetNames.map((name) => (
             <button
               key={name}
               type="button"
@@ -132,7 +132,7 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
               onClick={() => presets && edit({ style: structuredClone(presets[name]) })}
               className={`rounded-md border px-1 py-1.5 text-xs ${style.preset === name ? 'bg-primary text-primary-foreground' : 'hover:bg-accent'}`}
             >
-              {label}
+              {PRESET_LABELS[name] ?? name}
             </button>
           ))}
         </div>
@@ -204,7 +204,10 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
             ['outline', 'Outline'],
             ['box', 'Box'],
           ]}
-          onChange={(type) => type !== decoration.type && change({ decoration: type === 'outline' ? DEFAULT_OUTLINE : DEFAULT_BOX })}
+          onChange={(type) => {
+            const next = presets && decorationFrom(presets, type)
+            if (next) change({ decoration: { ...next } })
+          }}
         />
         {decoration.type === 'outline' ? (
           <>

@@ -41,6 +41,8 @@ export type RowOrder = 'originalFirst' | 'translationFirst'
 export type PresetName = 'shortform' | 'lecture' | 'cinema'
 export type FontName = 'Noto Sans TC' | 'Noto Serif TC'
 export type Decoration = { type: 'outline'; width: number; color: string } | { type: 'box'; color: string; opacity: number }
+/** Size (% of video height) and color of the original or Translation row. */
+export type RowStyle = { sizePct: number; color: string }
 /** Sizes, margins and Outline width are % of video height. */
 export type SubtitleStyle = {
   preset: PresetName | 'custom'
@@ -51,8 +53,8 @@ export type SubtitleStyle = {
   align: 'left' | 'center' | 'right'
   order: RowOrder
   decoration: Decoration
-  original: { sizePct: number; color: string }
-  translation: { sizePct: number; color: string }
+  original: RowStyle
+  translation: RowStyle
 }
 /** Served by the backend, which owns the Presets and the default style. */
 export type StyleCatalog = {

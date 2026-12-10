@@ -31,7 +31,7 @@ class Box(_Strict):
     opacity: float = Field(ge=0, le=1)
 
 
-class Row(_Strict):
+class RowStyle(_Strict):
     sizePct: float = Field(ge=1, le=20)
     color: Color
 
@@ -47,8 +47,8 @@ class SubtitleStyle(_Strict):
     order: Literal["originalFirst", "translationFirst"]
     # Mutually exclusive: ASS BorderStyle=3 reuses OutlineColour as the box color.
     decoration: Annotated[Outline | Box, Field(discriminator="type")]
-    original: Row
-    translation: Row
+    original: RowStyle
+    translation: RowStyle
 
 
 PRESETS: dict[str, dict] = {
@@ -104,7 +104,7 @@ def default() -> dict:
     return copy.deepcopy(PRESETS[DEFAULT_PRESET])
 
 
-def stored(style: SubtitleStyle) -> dict:
+def normalized(style: SubtitleStyle) -> dict:
     """The style as saved: named after a Preset only while it still matches that Preset."""
     data = style.model_dump()
     if data["preset"] != "custom" and data != PRESETS[data["preset"]]:

@@ -10,18 +10,18 @@ export function Preview({ project, cues }: { project: Project; cues: Cue[] }) {
   const { width, height, codec } = project.video
   const area = useRef<HTMLDivElement>(null)
   const video = useRef<HTMLVideoElement>(null)
-  const [box, setBox] = useState({ width: 0, height: 0 })
+  const [videoSize, setVideoSize] = useState({ width: 0, height: 0 })
   const [active, setActive] = useState<Cue | null>(null)
   const [unplayable, setUnplayable] = useState(false)
   const layout = useStore((s) => s.styles?.layout)
-  const css = layout && overlayCss(project.style, layout, box)
+  const css = layout && overlayCss(project.style, layout, videoSize)
 
   useEffect(() => {
     const element = area.current
     if (!element) return
     const observer = new ResizeObserver(([entry]) => {
       const scale = Math.min(entry.contentRect.width / width, entry.contentRect.height / height)
-      setBox({ width: width * scale, height: height * scale })
+      setVideoSize({ width: width * scale, height: height * scale })
     })
     observer.observe(element)
     return () => observer.disconnect()
@@ -59,7 +59,7 @@ export function Preview({ project, cues }: { project: Project; cues: Cue[] }) {
   return (
     <>
       <div ref={area} className="relative min-h-0 w-full flex-1">
-        <div className="absolute inset-0 m-auto" style={box}>
+        <div className="absolute inset-0 m-auto" style={videoSize}>
           {/* Native fullscreen would show the video without the overlay. */}
           <video
             ref={video}

@@ -149,7 +149,7 @@ def save_project(
         if edit.displayMode is not None:
             fields["displayMode"] = edit.displayMode
         if edit.style is not None:
-            fields["style"] = style.stored(edit.style)
+            fields["style"] = style.normalized(edit.style)
         store.update(project_id, **fields)
     return store.read(project_id)
 
