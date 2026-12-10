@@ -26,4 +26,4 @@ Replaying the baseline ASR segments with snap distances of 0.75, 1.0, and 1.5 se
 
 ## D and automated checks
 
-Issue #10 recorded browser checks for no-audio editing, a silent Job, and Retry with a fake gateway. The current Docker suite uses real FFmpeg media and a fake AI gateway to cover corrupt uploads, silent and no-audio inputs, clear gateway errors, checkpoint reuse, and render output. See [issue #10](../.scratch/substudio-mvp/issues/10-failure-handling-sweep.md).
+Issue #10 recorded browser checks for no-audio editing, a silent Job, and Retry with a fake gateway. Manual HTTP checks on the submission build returned 422 for a corrupt upload and a no-audio Generate request. A silent upload finished with zero Cues and “No speech detected.” A bad key and an unreachable gateway each failed at transcription with distinct messages, and the health endpoint remained responsive. The current Docker suite uses real FFmpeg media and a fake AI gateway to cover corrupt uploads, silent and no-audio inputs, clear gateway errors, checkpoint reuse, and render output. See [issue #10](../.scratch/substudio-mvp/issues/10-failure-handling-sweep.md).

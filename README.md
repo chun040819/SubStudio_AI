@@ -4,21 +4,21 @@ SubStudio AI is a local subtitle studio for video creators, teachers, and studen
 
 ## Demo video
 
-[Watch or download the 1-minute English demo](docs/demo.mp4). SubStudio generated and burned in the English narration captions. The demo opens with the original Mandarin interview audio and uses a synthetic macOS voice for the English narration.
+[Watch the 64-second English demo](https://chun040819.github.io/SubStudio_AI/). SubStudio generated and burned in the English narration captions. The demo opens with the original Mandarin interview audio and uses a synthetic macOS voice for the English narration.
 
 ## Screenshots
 
 **Generate.** Choose the speech language and an optional translation.
 
-![The Generate Cues dialog with Chinese and English selected](docs/screenshots/generate.png)
+![The Generate Cues dialog with Chinese and English selected](images/generate.png)
 
 **Edit.** Review the timed Cues alongside the video, then style both caption rows.
 
-![Bilingual Cue editor, portrait preview, and subtitle style controls](docs/screenshots/bilingual-editor.png)
+![Bilingual Cue editor, portrait preview, and subtitle style controls](images/bilingual-editor.png)
 
 **Compare.** A custom Box style with English on top, shown in the browser preview on the left and the rendered MP4 on the right.
 
-![Custom bilingual style in the preview and rendered MP4 at the same timestamp](docs/screenshots/preview-vs-export.png)
+![Custom bilingual style in the preview and rendered MP4 at the same timestamp](images/preview-vs-export.png)
 
 ## 1. The problem and who it is for
 
@@ -33,18 +33,7 @@ Captioning a lecture or short video by hand means transcribing, aligning text to
 
 ## 3. How it works
 
-```mermaid
-flowchart LR
-    User["Video creator"] -->|"Upload and edit"| Browser["React editor<br/>Video player and CSS caption preview"]
-    Browser <-->|"Local HTTP and Job progress"| API["FastAPI<br/>Projects, Jobs and exports"]
-    API <-->|"Video, Cues and styles"| Disk[("Local Project files")]
-    API -->|"Extract audio and detect pauses"| Media["FFmpeg / ffprobe"]
-    Media -->|"Short audio Chunks"| Pipeline["ASR, Cue shaping and translation"]
-    Pipeline <-->|"Audio to Asr, Cue text to Furen-std"| Gateway["School iAI gateway"]
-    Pipeline -->|"Timed Cues and translations"| API
-    API -->|"ASS and bundled fonts"| Render["FFmpeg + libass"]
-    Render -->|"Captioned MP4"| API
-```
+![System architecture from browser and local Project storage through the iAI gateway to captioned export](images/architecture.png)
 
 FastAPI stores each Project on disk and runs one background Job at a time. FFmpeg extracts the audio and detects pauses, and the backend sends short Chunks to the school gateway. It offsets the returned segments, shapes them into readable Cues, and requests translations by Cue ID. The browser and the ASS exporter share style settings and bundled font files.
 
@@ -64,7 +53,7 @@ The hardest part was aligning long recordings using an ASR service that returns 
 - **Portrait workflow.** A 45-second Mandarin interview excerpt produced 15 Chinese Cues and 15 English translations. Upload, generation, two Cue edits, and the bilingual render took about 76 seconds. Export kept the 540 × 960 frame. The initial comparison found Chinese line clipping. The corrected render wraps the full text, with different line breaks possible at larger sizes.
 - **Long video.** A 30-minute keynote produced 829 Cues and an SRT in about 25 seconds of Job time. Four of five timing samples met their thresholds. [See the timings and parameter comparison](docs/ACCEPTANCE.md).
 - **Style preview.** Position, size, color, decoration, and bilingual row order changed immediately. The custom style comparison above shows matching placement, row order, color, and wrapping, with small differences in Box spacing.
-- **Failure handling and tests.** The Docker backend suite passed all 140 tests, including failure handling, retry, and real ffmpeg renders. Pyright and the TypeScript build passed. Frontend lint reported one existing Fast Refresh warning.
+- **Failure handling and tests.** The Docker backend suite passed all 140 tests, including failure handling, retry, and real ffmpeg renders. Pyright and the TypeScript build passed. Frontend lint reported one existing Fast Refresh warning. Manual checks also exercised corrupt, silent, and no-audio uploads, invalid gateway credentials, and an unreachable gateway.
 
 ### Known limitations
 
