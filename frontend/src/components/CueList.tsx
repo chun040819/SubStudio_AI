@@ -63,8 +63,8 @@ export function CueList({ cues, locked, sourceLang, targetLang }: ListProps) {
   const edit = useStore((s) => s.edit)
   const undo = useStore((s) => s.undo)
   const redo = useStore((s) => s.redo)
-  const canUndo = useStore((s) => s.pastCues.length > 0)
-  const canRedo = useStore((s) => s.futureCues.length > 0)
+  const canUndo = useStore((s) => !!s.current?.canUndo || s.saveState === 'saving')
+  const canRedo = useStore((s) => !!s.current?.canRedo && s.saveState === 'saved')
   const translate = useStore((s) => s.translate)
   const time = usePlayhead()
   const active = cues.find((cue) => time >= cue.start && time < cue.end)?.id
@@ -80,13 +80,14 @@ export function CueList({ cues, locked, sourceLang, targetLang }: ListProps) {
     const next = { ...cue, ...fields }
     next.translationStale = !!next.translation && (!!cue.translationStale || cue.text !== next.text)
     next.translationEdited = !!next.translation && (!!cue.translationEdited || cue.translation !== next.translation)
-    edit({ cues: sorted(cues.map((other) => other.id === cue.id ? next : other)) })
+    edit({ cues: sorted(cues.map((other) => other.id === cue.id ? next : other)) },
+      fields.start !== undefined || fields.end !== undefined)
   }
 
   const add = () => {
     const start = round(player.video?.currentTime ?? 0)
     const cue: Cue = { id: newCueId(), start, end: round(start + DEFAULT_LENGTH), text: '', translation: null }
-    edit({ cues: sorted([...cues, cue]) })
+    edit({ cues: sorted([...cues, cue]) }, true)
   }
 
   const split = (cue: Cue, cursor?: number) => {
@@ -117,7 +118,7 @@ export function CueList({ cues, locked, sourceLang, targetLang }: ListProps) {
       translationStale: !!translation,
       translationEdited: !!cue.translationEdited || !!next.translationEdited,
     }
-    edit({ cues: cues.filter((other) => other.id !== next.id).map((other) => other.id === cue.id ? merged : other) })
+    edit({ cues: cues.filter((other) => other.id !== next.id).map((other) => other.id === cue.id ? merged : other) }, true)
   }
 
   return (
@@ -149,7 +150,7 @@ export function CueList({ cues, locked, sourceLang, targetLang }: ListProps) {
               onChange={(fields) => change(cue, fields)}
               onSplit={round(time) > cue.start && round(time) < cue.end ? (cursor) => split(cue, cursor) : undefined}
               onMerge={index + 1 < cues.length ? () => merge(cue, cues[index + 1]) : undefined}
-              onDelete={() => edit({ cues: cues.filter((other) => other.id !== cue.id) })}
+              onDelete={() => edit({ cues: cues.filter((other) => other.id !== cue.id) }, true)}
             />
           ))}
         </ol>

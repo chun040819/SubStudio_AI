@@ -27,7 +27,7 @@ def transcribe(
     silences: list[media.Silence],
     language: str | None,
     on_progress: Callable[[int, int], None],
-) -> tuple[list[dict], str | None]:
+) -> tuple[list[dict], str | None, list[dict]]:
     """Segments on the whole audio's clock, and the language they are in.
 
     With `language` None, the first Chunk that yields speech decides it for the rest.
@@ -88,7 +88,8 @@ def transcribe(
                 done(futures[future], response)
     if errors:
         raise errors[0]
-    return _merge(responses), locked
+    originals = [{"chunk": chunk, "response": response} for chunk, response in sorted(responses.items())]
+    return _merge(responses), locked, originals
 
 
 def _request(

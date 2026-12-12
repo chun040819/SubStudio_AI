@@ -1,13 +1,14 @@
 """The Generate Job: extract audio, find silences, split, transcribe, shape, save Cues."""
 
 import json
+import secrets
 import shutil
 from collections.abc import Callable
 from typing import Literal
 
 from pydantic import BaseModel
 
-from app import asr, cues, media, translate
+from app import asr, cues, media, projectdb, translate
 from app.config import Settings
 from app.gateway import AIGateway, GatewayError
 from app.jobs import JobError, JobNotRetryable, Report, Step, StepResult
@@ -67,10 +68,13 @@ def steps(
             report(done / total, f"Transcribing speech ({done}/{total})")
 
         chunks = [(start, end) for start, end in state["chunks"]]
-        found, language = asr.transcribe(
+        found, language, originals = asr.transcribe(
             settings, gateway, audio, cache, chunks, state["silences"], chosen, progress
         )
-        remember(segments=found, language=language)
+        provenance = {} if project.get("originalAsrFile") else {
+            "originalChunks": originals, "asrModel": settings.asr_model,
+        }
+        remember(segments=found, language=language, **provenance)
 
     def shape(_: Report) -> None:
         silences = state["silences"]
@@ -79,17 +83,24 @@ def steps(
 
     def save(_: Report) -> StepResult:
         # Allocate IDs on save, including when the Project was edited before a retry.
-        next_number = store.read(project_id).get("nextCueNumber", 1)
+        project = store.read(project_id)
+        next_number = project.get("nextCueNumber", 1)
         shaped = [
             {**cue, "id": cues.mint_cue_id(number)}
             for number, cue in enumerate(state["shaped"], start=next_number)
         ]
+        fields = {"sourceLang": state["language"], "cues": shaped, "nextCueNumber": next_number + len(shaped)}
+        if project.get("revisionId") and not project.get("originalAsrFile") and "originalChunks" in state:
+            # Publish immutable bytes before SQLite references them. A failed commit leaves an unreferenced file.
+            original = project_path(folder, f"original-asr-{secrets.token_hex(6)}.json")
+            write_json(original, {
+                "model": state["asrModel"], "language": state["language"],
+                "segments": state["segments"], "chunks": state["originalChunks"],
+            })
+            fields["originalAsrAsset"] = (original.name, projectdb.digest(original), original.stat().st_size)
         # The cache is for resuming a failed run; generating again starts afresh.
         shutil.rmtree(cache, ignore_errors=True)
-        return StepResult(
-            {"sourceLang": state["language"], "cues": shaped, "nextCueNumber": next_number + len(shaped)},
-            None if shaped else "No speech detected",
-        )
+        return StepResult(fields, None if shaped else "No speech detected")
 
     translating = (
         translate.steps(store, gateway, project_id, translate.TranslateParams(target=params.target))

@@ -1,9 +1,8 @@
 """One SQLite database per Project: `project.db` beside its media.
 
 Callers see the same Project document the JSON store used to hold. Revisions,
-operations and the history cursor exist from the first write; later tickets add
-more relations. Until revision commits land, edits rewrite the head revision in
-place inside one transaction.
+operations and the history cursor are stored together. Edits and history moves
+append immutable revisions inside a single transaction.
 """
 
 import hashlib
@@ -20,6 +19,7 @@ from app import style as styles
 
 SCHEMA_VERSION = 1
 SOURCE_ASSET = "a_source"
+ORIGINAL_ASR_ASSET = "a_original_asr"
 
 _SCHEMA = """
 create table project (
@@ -58,10 +58,19 @@ create table translation (
 
 # Top-level document fields with their own home; everything else rides in project.settings.
 _MODELED = {"id", "name", "createdAt", "updatedAt", "video", "style", "displayMode", "cues"}
+_REVISION_FIELDS = {"name", "style", "displayMode", "sourceLang", "targetLang", "polishSuggestions"}
 _CUE_KEYS = {"id", "start", "end", "text", "translation", "translationStale", "translationEdited"}
 
 
 class ProjectUnreadable(Exception):
+    pass
+
+
+class RevisionConflict(Exception):
+    pass
+
+
+class HistoryUnavailable(Exception):
     pass
 
 
@@ -94,8 +103,7 @@ def _open(path: Path, write: bool = False) -> Iterator[sqlite3.Connection]:
                 raise ProjectUnreadable("This Project was saved by a newer version of SubStudio AI")
             if version != SCHEMA_VERSION:
                 raise ProjectUnreadable("This Project's database has no recognised schema")
-            if write:
-                db.execute("begin immediate")
+            db.execute("begin immediate" if write else "begin")
             try:
                 yield db
             except BaseException:
@@ -180,8 +188,6 @@ def create(path: Path, document: dict, *, kind: str, original_asr: str | None = 
 
 
 def _write_cues(db: sqlite3.Connection, revision: str, document: dict, cues: list[dict]) -> None:
-    db.execute("delete from translation where revisionId = ?", (revision,))
-    db.execute("delete from cue where revisionId = ?", (revision,))
     target = document.get("targetLang")
     for ordinal, raw in enumerate(cues):
         cue = _cue_document(raw)
@@ -200,67 +206,186 @@ def _write_cues(db: sqlite3.Connection, revision: str, document: dict, cues: lis
 
 def read(path: Path) -> dict:
     with _open(path) as db:
-        row = db.execute(
-            "select id, name, headRevision, createdAt, updatedAt, settings, sourceAssetId from project"
-        ).fetchone()
-        if row is None:
-            raise ProjectUnreadable("This Project's database holds no Project")
-        project_id, name, head, created, updated, settings, asset_id = row
-        path_, media = db.execute("select relativePath, media from asset where id = ?", (asset_id,)).fetchone()
-        snapshot = json.loads(db.execute("select snapshot from revision where id = ?", (head,)).fetchone()[0])
-        cues = []
-        for cue_id, start, end, text, extra, translation in db.execute(
-            "select c.cueId, c.startUs, c.endUs, c.text, c.extra, "
-            "json_array(t.text, t.stale, t.edited) from cue c "
-            "left join translation t on t.revisionId = c.revisionId and t.cueId = c.cueId "
-            "where c.revisionId = ? order by c.ordinal",
-            (head,),
-        ):
-            shown, stale, edited = json.loads(translation)
-            cues.append({
-                **json.loads(extra), "id": cue_id, "start": start / 1_000_000, "end": end / 1_000_000,
-                "text": text, "translation": shown,
-                "translationStale": bool(stale), "translationEdited": bool(edited),
-            })
+        return _document(db)
+
+
+def _document(db: sqlite3.Connection) -> dict:
+    row = db.execute(
+        "select id, name, headRevision, createdAt, updatedAt, settings, sourceAssetId from project"
+    ).fetchone()
+    if row is None:
+        raise ProjectUnreadable("This Project's database holds no Project")
+    project_id, name, head, created, updated, settings, asset_id = row
+    path, media = db.execute("select relativePath, media from asset where id = ?", (asset_id,)).fetchone()
+    snapshot = _snapshot(db, head)
+    undo, redo = _history(db, project_id)
     document: dict[str, Any] = {
         **json.loads(settings),
         "id": project_id, "name": name, "createdAt": created, "updatedAt": updated,
-        "video": {"file": path_, **json.loads(media)},
+        "video": {"file": path, **json.loads(media)},
         "style": snapshot["style"],
+        **{key: snapshot[key] for key in _REVISION_FIELDS if key in snapshot},
     }
-    if "displayMode" in snapshot:
-        document["displayMode"] = snapshot["displayMode"]
+    original = db.execute("select relativePath from asset where id = ?", (ORIGINAL_ASR_ASSET,)).fetchone()
+    if original:
+        document["originalAsrFile"] = original[0]
     # A Project that never had Cues omits the field, as the JSON store did.
     if snapshot.get("hasCues"):
-        document["cues"] = cues
-    return {**document, "schemaVersion": SCHEMA_VERSION, "revisionId": head}
+        document["cues"] = _read_cues(db, head)
+    return {**document, "schemaVersion": SCHEMA_VERSION, "revisionId": head,
+            "canUndo": bool(undo), "canRedo": bool(redo)}
 
 
-def write_fields(path: Path, fields: dict) -> None:
-    """Replace top-level fields of the Project document in one transaction."""
+def _read_cues(db: sqlite3.Connection, revision: str) -> list[dict]:
+    cues = []
+    for cue_id, start, end, text, extra, translation in db.execute(
+        "select c.cueId, c.startUs, c.endUs, c.text, c.extra, "
+        "json_array(t.text, t.stale, t.edited) from cue c "
+        "left join translation t on t.revisionId = c.revisionId and t.cueId = c.cueId "
+        "where c.revisionId = ? order by c.ordinal",
+        (revision,),
+    ):
+        shown, stale, edited = json.loads(translation)
+        cues.append({
+            **json.loads(extra), "id": cue_id, "start": start / 1_000_000, "end": end / 1_000_000,
+            "text": text, "translation": shown,
+            "translationStale": bool(stale), "translationEdited": bool(edited),
+        })
+    return cues
+
+
+def _snapshot(db: sqlite3.Connection, revision: str) -> dict:
+    row = db.execute("select snapshot from revision where id = ?", (revision,)).fetchone()
+    try:
+        snapshot = json.loads(row[0]) if row else None
+        if (isinstance(snapshot, dict) and snapshot.get("version", 1) == 1
+                and isinstance(snapshot.get("style"), dict)
+                and isinstance(snapshot.get("hasCues", False), bool)):
+            return snapshot
+    except ValueError:
+        pass
+    raise ProjectUnreadable("The Project has an unreadable revision snapshot")
+
+
+def _history(db: sqlite3.Connection, project_id: str) -> tuple[list[str], list[str]]:
+    row = db.execute(
+        "select undoIds, redoIds from history_cursor where projectId = ?", (project_id,)
+    ).fetchone()
+    try:
+        if row:
+            undo, redo = map(json.loads, row)
+            if all(isinstance(ids, list) and all(isinstance(item, str) for item in ids) for ids in (undo, redo)):
+                return undo, redo
+    except ValueError:
+        pass
+    raise ProjectUnreadable("The Project has an unreadable Edit History")
+
+
+def _set_history(db: sqlite3.Connection, project_id: str, undo: list[str], redo: list[str]) -> None:
+    db.execute(
+        "update history_cursor set undoIds = ?, redoIds = ? where projectId = ?",
+        (json.dumps(undo), json.dumps(redo), project_id),
+    )
+
+
+def _require_head(head: str, expected: str | None) -> None:
+    if expected is not None and expected != head:
+        raise RevisionConflict("The Project changed. Reopen it before trying again")
+
+
+def _append_revision(
+    db: sqlite3.Connection, head: str, snapshot: dict, *,
+    actor: str, kind: str, group: str | None = None, compensates: str | None = None,
+) -> tuple[str, str]:
+    revision, operation = _new_id("rev"), _new_id("op")
+    now = _now()
+    db.execute(
+        "insert into revision select ?, id, sequence + 1, ?, ?, ? from revision where id = ?",
+        (revision, operation, json.dumps({**snapshot, "version": 1}), now, head),
+    )
+    db.execute(
+        "insert into operation values (?, ?, ?, ?, ?, ?, null, '[]', 'committed', ?, ?)",
+        (operation, group or operation, actor, kind, head, revision, compensates, now),
+    )
+    db.execute("update project set headRevision = ?, updatedAt = ?", (revision, now))
+    return revision, operation
+
+
+def _copy_cues(db: sqlite3.Connection, source: str, target: str) -> None:
+    db.execute(
+        "insert into cue select ?, cueId, ordinal, runId, parentCueIds, startUs, endUs, "
+        "originalText, text, textVersion, importance, semanticType, manualFlags, extra "
+        "from cue where revisionId = ?", (target, source),
+    )
+    db.execute(
+        "insert into translation select ?, cueId, target, text, stale, edited, sourceTextHash "
+        "from translation where revisionId = ?", (target, source),
+    )
+
+
+def write_fields(
+    path: Path, fields: dict, *, expected: str | None = None, actor: str = "system", kind: str = "edit",
+) -> None:
+    """Commit one grouped edit or update only non-revision metadata."""
     with _open(path, write=True) as db:
-        project_id, head, settings = db.execute("select id, headRevision, settings from project").fetchone()
-        settings = json.loads(settings)
-        snapshot = json.loads(db.execute("select snapshot from revision where id = ?", (head,)).fetchone()[0])
-        name = None
-        for key, value in fields.items():
-            if key == "name":
-                name = value
-            elif key == "style":
-                snapshot["style"] = value
-            elif key == "displayMode":
-                snapshot["displayMode"] = value
-            elif key == "cues":
-                snapshot["hasCues"] = fields["cues"] is not None
-            elif key not in _MODELED:
-                settings[key] = value
-        if fields.get("cues") is not None:
-            _write_cues(db, head, {"targetLang": settings.get("targetLang")}, fields["cues"])
-        db.execute("update revision set snapshot = ? where id = ?", (json.dumps(snapshot), head))
-        db.execute(
-            "update project set name = coalesce(?, name), settings = ?, updatedAt = ?",
-            (name, json.dumps(settings), _now()),
+        project_id, head, raw = db.execute("select id, headRevision, settings from project").fetchone()
+        _require_head(head, expected)
+        settings = json.loads(raw)
+        versioned = {key: value for key, value in fields.items() if key in _REVISION_FIELDS or key == "cues"}
+        if versioned:
+            current = _document(db)
+            if "cues" in versioned and versioned["cues"] is not None:
+                versioned["cues"] = [_cue_document(cue) for cue in versioned["cues"]]
+            changes = {key: value for key, value in versioned.items() if current.get(key) != value}
+            if changes:
+                snapshot = _snapshot(db, head)
+                snapshot.update({key: value for key, value in changes.items() if key != "cues"})
+                if "cues" in changes:
+                    snapshot["hasCues"] = changes["cues"] is not None
+                revision, operation = _append_revision(db, head, snapshot, actor=actor, kind=kind)
+                if "cues" in changes:
+                    _write_cues(db, revision, {**current, **changes}, changes["cues"] or [])
+                else:
+                    _copy_cues(db, head, revision)
+                    if "targetLang" in changes:
+                        db.execute("update translation set target = ? where revisionId = ?",
+                                   (changes["targetLang"], revision))
+                undo, _ = _history(db, project_id)
+                _set_history(db, project_id, [*undo, operation], [])
+        if asset := fields.get("originalAsrAsset"):
+            db.execute(
+                "insert or ignore into asset values (?, 'original-asr', ?, ?, ?, '{}', 'ready', ?)",
+                (ORIGINAL_ASR_ASSET, *asset, _now()),
+            )
+        metadata = {key: value for key, value in fields.items()
+                    if key != "originalAsrAsset" and key not in _MODELED
+                    and key not in _REVISION_FIELDS and settings.get(key) != value}
+        if metadata:
+            db.execute(
+                "update project set settings = ?, updatedAt = ?",
+                (json.dumps({**settings, **metadata}), _now()),
+            )
+
+
+def move_history(path: Path, direction: str, expected: str) -> None:
+    with _open(path, write=True) as db:
+        project_id, head = db.execute("select id, headRevision from project").fetchone()
+        _require_head(head, expected)
+        undo, redo = _history(db, project_id)
+        source, destination = (undo, redo) if direction == "undo" else (redo, undo)
+        if not source:
+            raise HistoryUnavailable(f"No edits to {direction}")
+        operation = source.pop()
+        before, after, group = db.execute(
+            "select beforeRevision, afterRevision, groupId from operation where id = ?", (operation,)
+        ).fetchone()
+        target = before if direction == "undo" else after
+        revision, _ = _append_revision(
+            db, head, _snapshot(db, target), actor="user", kind=direction, group=group, compensates=operation,
         )
+        _copy_cues(db, target, revision)
+        destination.append(operation)
+        _set_history(db, project_id, undo, redo)
 
 
 def check(path: Path) -> None:

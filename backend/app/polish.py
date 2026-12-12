@@ -35,7 +35,7 @@ class ReviewConflict(Exception):
     pass
 
 
-def review(store: ProjectStore, project_id: str, decision: Review) -> dict:
+def review(store: ProjectStore, project_id: str, decision: Review, expected: str) -> dict:
     project = store.read(project_id)
     cues = project.get("cues") or []
     by_id = {cue["id"]: cue for cue in cues}
@@ -51,7 +51,8 @@ def review(store: ProjectStore, project_id: str, decision: Review) -> dict:
             if cue.get("translation"):
                 cue["translationStale"] = True
         del remaining[cue_id]
-    store.update(project_id, cues=cues, polishSuggestions=remaining)
+    store.update(project_id, expected=expected, actor="user", kind="polish",
+                 cues=cues, polishSuggestions=remaining)
     return store.read(project_id)
 
 

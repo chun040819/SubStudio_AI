@@ -102,6 +102,9 @@ export type Project = {
   lastJob?: Job
   /** 0 while the Project is still a legacy JSON one; 1 once it lives in SQLite. */
   schemaVersion?: number
+  revisionId?: string
+  canUndo?: boolean
+  canRedo?: boolean
   /** Set on a list entry whose Project cannot be read; it carries only an ID and name. */
   unreadable?: string
 }
@@ -174,25 +177,31 @@ export const api = {
   },
   retryJob: async (jobId: string): Promise<{ jobId: string }> =>
     (await request(`/api/jobs/${jobId}/retry`, { method: 'POST' })).json(),
-  reviewPolish: async (id: string, action: PolishAction, suggestions: PolishSuggestions): Promise<Project> =>
+  reviewPolish: async (id: string, action: PolishAction, suggestions: PolishSuggestions, revisionId: string): Promise<Project> =>
     (await request(`/api/projects/${id}/polish/review`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'If-Match': `"${revisionId}"` },
       body: JSON.stringify({ action, suggestions }),
     })).json(),
-  saveProject: async (id: string, edit: ProjectEdit, restoreCueFlags = false): Promise<Project> => {
+  saveProject: async (id: string, edit: ProjectEdit, revisionId: string): Promise<Project> => {
     const cues = edit.cues?.map(({ translationStale, translationEdited, ...cue }) => ({
       ...cue,
       id: isNewCue(cue) ? null : cue.id,
-      ...(restoreCueFlags && { translationStale, translationEdited }),
+      translationStale,
+      translationEdited,
     }))
     const response = await request(`/api/projects/${id}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...edit, cues, restoreCueFlags }),
+      headers: { 'Content-Type': 'application/json', 'If-Match': `"${revisionId}"` },
+      body: JSON.stringify({ ...edit, cues, restoreCueFlags: true }),
     })
     return response.json()
   },
+  moveHistory: async (id: string, direction: 'undo' | 'redo', revisionId: string): Promise<Project> =>
+    (await request(`/api/projects/${id}/history/${direction}`, {
+      method: 'POST',
+      headers: { 'If-Match': `"${revisionId}"` },
+    })).json(),
   readJob: async (jobId: string): Promise<Job> => (await request(`/api/jobs/${jobId}`)).json(),
   deleteProject: async (id: string): Promise<void> => {
     await request(`/api/projects/${id}`, { method: 'DELETE' })

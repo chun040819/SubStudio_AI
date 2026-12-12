@@ -1,8 +1,9 @@
+from tests.project_api import update_project
 from tests.test_generate import generate, new_project, segments
 
 
 def save(client, project, **body):
-    return client.put(f"/api/projects/{project['id']}", json=body)
+    return update_project(client, f"/api/projects/{project['id']}", json=body)
 
 
 def generated(client, gateway, tmp_path) -> dict:
@@ -112,9 +113,11 @@ def test_undo_restores_cue_identity_and_translation_flags(client, gateway, tmp_p
     translated = {**first, "translation": "你好"}
     original = save(client, project, cues=[translated, second]).json()["cues"]
     edited = {**original[0], "text": "hello", "translation": "哈囉"}
-    changed = save(client, project, cues=[edited]).json()["cues"][0]
+    saved = save(client, project, cues=[edited])
+    changed = saved.json()["cues"][0]
     assert changed["translationEdited"] and changed["translationStale"]
 
-    restored = save(client, project, cues=original, restoreCueFlags=True)
+    restored = client.post(f"/api/projects/{project['id']}/history/undo",
+                           headers={"If-Match": saved.headers["ETag"]})
     assert restored.status_code == 200, restored.text
     assert restored.json()["cues"] == original

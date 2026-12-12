@@ -1,11 +1,12 @@
 import json
 
+from tests.project_api import update_project
 from tests.legacy import legacy_project
 from tests.test_generate import new_project
 
 
 def save_style(client, project, style):
-    return client.put(f"/api/projects/{project['id']}", json={"style": style})
+    return update_project(client, f"/api/projects/{project['id']}", json={"style": style})
 
 
 def presets(client) -> dict:

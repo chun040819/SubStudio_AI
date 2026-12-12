@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from app import migration
+from tests.project_api import update_project
 from tests import media_fixtures as media
 from tests.legacy import legacy_project
 from tests.test_projects import upload
@@ -34,7 +35,7 @@ def test_each_new_project_has_its_own_database_and_none_is_global(client, settin
 
 def test_a_copied_project_folder_reopens_in_a_clean_data_root(client, settings, tmp_path):
     project = upload(client, media.silent(tmp_path / "a.mp4")).json()
-    client.put(f"/api/projects/{project['id']}", json={"name": "Renamed"})
+    update_project(client, f"/api/projects/{project['id']}", json={"name": "Renamed"})
     # Stopped app: move the whole folder out and into a clean data root.
     backup = tmp_path / "moved" / project["id"]
     shutil.copytree(folder(settings, project["id"]), backup)
@@ -156,7 +157,7 @@ def test_saving_a_migrated_project_writes_only_the_database(client, settings, tm
     client.post(f"/api/projects/{one['id']}/open")
     original = (folder(settings, one["id"]) / "project.json").read_bytes()
 
-    saved = client.put(f"/api/projects/{one['id']}", json={"name": "Edited"})
+    saved = update_project(client, f"/api/projects/{one['id']}", json={"name": "Edited"})
 
     assert saved.json()["name"] == "Edited"
     assert (folder(settings, one["id"]) / "project.json").read_bytes() == original

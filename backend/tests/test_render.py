@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 
 from app.media import has_subtitles_filter
+from tests.legacy import legacy_project
+from tests.project_api import update_project
 from tests import media_fixtures as media
 from tests.test_ass import CUES, ass, project_with
 from tests.test_generate import finish, upload
@@ -37,7 +39,7 @@ def probe_bytes(tmp_path: Path, content: bytes) -> dict:
 def test_render_burns_subtitles_into_an_mp4_at_the_source_resolution(client, tmp_path, size):
     source = media.speech(tmp_path / "talk.mp4", size)
     project = upload(client, source).json()
-    client.put(f"/api/projects/{project['id']}", json={"cues": CUES, "displayMode": "bilingual"})
+    update_project(client, f"/api/projects/{project['id']}", json={"cues": CUES, "displayMode": "bilingual"})
 
     job = render(client, project)
 
@@ -56,15 +58,18 @@ def test_render_burns_subtitles_into_an_mp4_at_the_source_resolution(client, tmp
 
 
 @needs_libass
-def test_render_without_audio_still_makes_a_video(client, tmp_path):
-    project = project_with(client, tmp_path, CUES)
+def test_render_without_audio_still_makes_a_video(client, settings, tmp_path):
+    project = legacy_project(settings, tmp_path, cues=False)
+    url = f"/api/projects/{project['id']}"
+    assert client.post(f"{url}/open").status_code == 200
+    assert update_project(client, url, json={"cues": CUES}).status_code == 200
 
     job = render(client, project, displayMode="translation")
 
     assert job["status"] == "done", job["error"]
     response = client.get(f"/api/projects/{project['id']}/render")
     assert response.status_code == 200
-    assert 'filename="talk.mp4"' in response.headers["content-disposition"]
+    assert 'filename="Legacy%201.mp4"' in response.headers["content-disposition"]
     assert [s["codec_type"] for s in probe_bytes(tmp_path, response.content)["streams"]] == ["video"]
 
 
@@ -81,7 +86,7 @@ def test_burn_in_uses_exactly_the_downloadable_ass(client, tmp_path, settings):
 @needs_libass
 def test_render_follows_the_saved_display_mode_when_none_is_given(client, tmp_path, settings):
     project = project_with(client, tmp_path, CUES)
-    client.put(f"/api/projects/{project['id']}", json={"displayMode": "translation"})
+    update_project(client, f"/api/projects/{project['id']}", json={"displayMode": "translation"})
 
     render(client, project)
 

@@ -24,6 +24,8 @@ class ProjectNotFound(Exception):
 
 
 ProjectUnreadable = projectdb.ProjectUnreadable
+RevisionConflict = projectdb.RevisionConflict
+HistoryUnavailable = projectdb.HistoryUnavailable
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -116,17 +118,29 @@ class ProjectStore:
         migration.migrate(folder)
         return self._read(folder)
 
-    def update(self, project_id: str, **fields) -> None:
+    def update(self, project_id: str, *, expected: str | None = None,
+               actor: str = "system", kind: str = "edit", **fields) -> None:
         """Replace top-level fields of the Project document."""
         folder = self.folder(project_id)
         with migration.lock_for(folder):
             database = project_path(folder, migration.DATABASE)
             if database.exists():
-                projectdb.write_fields(database, fields)
+                projectdb.write_fields(database, fields, expected=expected, actor=actor, kind=kind)
                 return
+            if expected is not None:
+                raise RevisionConflict("The Project changed. Reopen it before trying again")
             project = {**self._read(folder), **fields}
             project["updatedAt"] = datetime.now(timezone.utc).isoformat()
             write_json(folder / migration.LEGACY, project)
+
+    def move_history(self, project_id: str, direction: str, expected: str) -> dict:
+        folder = self.folder(project_id)
+        with migration.lock_for(folder):
+            database = project_path(folder, migration.DATABASE)
+            if not database.is_file():
+                raise HistoryUnavailable("Open the Project before using Edit History")
+            projectdb.move_history(database, direction, expected)
+            return self._read(folder)
 
     @staticmethod
     def _is_project(folder: Path) -> bool:

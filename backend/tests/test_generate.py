@@ -8,6 +8,7 @@ from openai import OpenAI
 from app.gateway import GatewayError, IAIGateway, get_gateway
 from app.jobs import JobRunner, get_runner
 from app.main import app
+from tests.project_api import update_project
 from tests import media_fixtures as media
 from tests.legacy import legacy_project
 from tests.test_projects import upload
@@ -194,8 +195,9 @@ def test_generate_is_refused_without_an_audio_track(client, settings, tmp_path):
 
     assert response.status_code == 422
     assert "no audio track" in response.json()["detail"]
+    assert client.post(f"/api/projects/{project['id']}/open").status_code == 200
     manual = {"start": 0, "end": 1, "text": "Manual Cue"}
-    saved = client.put(f"/api/projects/{project['id']}", json={"cues": [manual]})
+    saved = update_project(client, f"/api/projects/{project['id']}", json={"cues": [manual]})
     assert saved.status_code == 200
     assert saved.json()["cues"][0]["text"] == manual["text"]
 

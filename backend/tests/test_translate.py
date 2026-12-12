@@ -1,6 +1,7 @@
 import json
 
 from app.gateway import GatewayError
+from tests.project_api import update_project
 from tests.test_generate import finish, new_project, segments
 
 
@@ -17,7 +18,7 @@ def translate(client, project, target="en", **params):
 def with_cues(client, tmp_path, count=3) -> dict:
     project = new_project(client, tmp_path)
     cues = [{"start": i * 2.0, "end": i * 2.0 + 1.5, "text": f"line {i}"} for i in range(count)]
-    response = client.put(f"/api/projects/{project['id']}", json={"cues": cues})
+    response = update_project(client, f"/api/projects/{project['id']}", json={"cues": cues})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -107,7 +108,7 @@ def test_a_cue_the_llm_never_answers_fails_the_job_but_keeps_the_rest(client, ga
 
 
 def save(client, project, **body) -> dict:
-    response = client.put(f"/api/projects/{project['id']}", json=body)
+    response = update_project(client, f"/api/projects/{project['id']}", json=body)
     assert response.status_code == 200, response.text
     return response.json()
 

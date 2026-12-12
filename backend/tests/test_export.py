@@ -1,6 +1,7 @@
 import json
 
 from app.projects import ProjectStore
+from tests.project_api import update_project
 from tests.test_generate import generate, new_project, segments
 from tests.test_translate import translate
 
@@ -79,21 +80,21 @@ def translated(client, gateway, tmp_path) -> dict:
         {"start": 0.0, "end": 1.2, "text": "第一"},
         {"start": 6.0, "end": 7.0, "text": "第三"},
     ]
-    client.put(f"/api/projects/{project['id']}", json={"cues": cues})
+    update_project(client, f"/api/projects/{project['id']}", json={"cues": cues})
     gateway.llm_script = [json.dumps({"items": [
         {"id": "c_0001", "text": "First"}, {"id": "c_0002", "text": "Second"}, {"id": "c_0003", "text": "Third"},
     ]})]
     _, project = translate(client, project)
     cues = project["cues"]
     cues[2] = {**cues[2], "translation": None}
-    return client.put(f"/api/projects/{project['id']}", json={"cues": cues, "displayMode": "bilingual"}).json()
+    return update_project(client, f"/api/projects/{project['id']}", json={"cues": cues, "displayMode": "bilingual"}).json()
 
 
 def test_display_mode_is_saved_with_the_project(client, gateway, tmp_path):
     project = translated(client, gateway, tmp_path)
 
     assert project["displayMode"] == "bilingual"
-    bad = client.put(f"/api/projects/{project['id']}", json={"displayMode": "subtitles"})
+    bad = update_project(client, f"/api/projects/{project['id']}", json={"displayMode": "subtitles"})
     assert bad.status_code == 422
 
 
@@ -125,7 +126,7 @@ def test_bilingual_srt_has_two_lines_per_cue_original_first(client, gateway, tmp
 def test_bilingual_vtt_follows_the_style_order(client, gateway, tmp_path):
     project = translated(client, gateway, tmp_path)
     style = {**project["style"], "order": "translationFirst"}
-    client.put(f"/api/projects/{project['id']}", json={"style": style})
+    update_project(client, f"/api/projects/{project['id']}", json={"style": style})
 
     response = export(client, project, "vtt", mode="bilingual")
 

@@ -103,6 +103,7 @@ const taiwanese = {
   'The upload was interrupted. Try again.': '上傳中斷，請再試一次。',
   'The video could not be read; the file may be corrupt or incomplete': '無法讀取影片，檔案可能已損毀或不完整',
   'This video has no audio track. Choose a video with audio': '這部影片沒有音軌。請選擇含音軌的影片。',
+  'The Project changed. Reopen it before trying again': '專案已變更。請重新開啟專案後再試。',
   'The file has no video stream': '檔案沒有視訊串流',
   'This video has no audio track, so there is no speech to transcribe': '這部影片沒有音軌，無法轉錄',
   'Upload failed': '上傳失敗',
