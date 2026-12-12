@@ -10,11 +10,12 @@ type CutInput = Record<keyof CutInterval, string>
 const FIELD = 'w-full rounded-md border bg-background px-2 py-1.5'
 
 export function DraftPanel({
-  project, drafts, locked, preview, setPreview,
+  project, drafts, locked, lockedDraftId, preview, setPreview,
 }: {
   project: Project
   drafts: ReturnType<typeof useDrafts>
   locked: boolean
+  lockedDraftId?: string
   preview: DraftPreview | null
   setPreview: (preview: DraftPreview | null) => void
 }) {
@@ -25,6 +26,7 @@ export function DraftPanel({
   const refresh = useStore((s) => s.refresh)
   const saveState = useStore((s) => s.saveState)
   const disabled = locked || busy || !state
+  const activeLocked = active?.id === lockedDraftId && lockedDraftId !== undefined
   const add = async (source?: Draft) => {
     const name = newName.trim()
     if (!name) return
@@ -59,9 +61,10 @@ export function DraftPanel({
           {t('Reload drafts')}
         </GlassButton>
       )}
+      {activeLocked && <p role="status">{t('This draft has a running Job')}</p>}
       {active && revisionId && (
-        <DraftReview key={`review:${active.id}`} draft={active} preview={preview} cues={project.cues}
-          disabled={disabled || saveState !== 'saved'} stale={active.baseRevisionId !== revisionId}
+        <DraftReview key={`review:${active.id}:${JSON.stringify(active.cutIntervals)}`} draft={active} preview={preview} cues={project.cues}
+          disabled={disabled || activeLocked || saveState !== 'saved'} stale={active.baseRevisionId !== revisionId}
           revalidate={() => void run(() => api.revalidateDraft(id, active, revisionId))}
           review={(selection) => void run(async () => {
             setPreview(await api.previewDraft(id, active, selection))
@@ -89,7 +92,7 @@ export function DraftPanel({
       </form>
       {active && (
         <DraftEditor key={`${active.id}:${active.version}`} draft={active} stale={active.baseRevisionId !== revisionId}
-          disabled={disabled} duration={project.video.durationSec}
+          disabled={disabled || activeLocked} duration={project.video.durationSec}
           save={(edit) => void run(() => api.editDraft(id, active.id, edit))}
           discard={() => void run(() => api.discardDraft(id, active.id))} />
       )}
@@ -109,37 +112,49 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
   commit: () => void
 }) {
   const { t } = useI18n()
-  const [excluded, setExcluded] = useState<string[]>([])
+  const [excluded, setExcluded] = useState(() => draft.cutIntervals
+    .map((_, index) => `cut-${index}`).filter((id) => draft.selectedCutIds && !draft.selectedCutIds.includes(id)))
+  const [includeTranslations, setIncludeTranslations] = useState(true)
   if (stale) {
     return <GlassButton size="sm" disabled={disabled} onClick={revalidate}>{t('Revalidate draft')}</GlassButton>
   }
-  if (!draft.cutIntervals.length) return null
+  if (!draft.cutIntervals.length && !draft.translationProposal) return null
   const candidates = draft.cutIntervals.map((cut, index) => ({
     cut, id: `cut-${index}`, range: `${cut.start}:${cut.end}`,
   }))
-  const selected = candidates.filter(({ range }) => !excluded.includes(range)).map(({ id }) => id)
+  const selected = candidates.filter(({ id }) => !excluded.includes(id)).map(({ id }) => id)
+  if (draft.translationProposal && includeTranslations) selected.push('translations')
   const intervals = (cuts: CutInterval[]) => cuts.map(({ start, end }) => `${start}–${end} s`).join(', ')
   const affected = new Set(preview?.affectedIds)
 
   return (
     <div className="grid gap-2 border-t pt-3">
       <fieldset className="grid gap-1" disabled={disabled}>
-        <legend className="font-medium">{t('Review saved cuts')}</legend>
-        {candidates.map(({ cut, range }) => {
-          const checked = !excluded.includes(range)
+        <legend className="font-medium">{t('Review draft changes')}</legend>
+        {candidates.map(({ cut, id, range }) => {
+          const checked = !excluded.includes(id)
           return (
             <label key={range} className="flex items-center gap-2">
               <input type="checkbox" checked={checked} onChange={() => {
-                setExcluded(checked ? [...excluded, range] : excluded.filter((value) => value !== range))
+                setExcluded(checked ? [...excluded, id] : excluded.filter((value) => value !== id))
                 clear()
               }} />
               {intervals([cut])}
             </label>
           )
         })}
+        {draft.translationProposal && (
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={includeTranslations} onChange={(event) => {
+              setIncludeTranslations(event.target.checked)
+              clear()
+            }} />
+            {t('Include draft translations')}
+          </label>
+        )}
       </fieldset>
       <GlassButton size="sm" disabled={disabled || !selected.length} onClick={() => review(selected)}>
-        {t('Preview selected cuts')}
+        {t('Preview selected changes')}
       </GlassButton>
       {preview && (
         <div className="grid gap-2 border-t pt-2" aria-live="polite">
@@ -159,6 +174,16 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
               <ul className="mt-1 max-h-40 overflow-y-auto break-words">
                 {cues?.filter((cue) => affected.has(cue.id)).map((cue) => (
                   <li key={cue.id}>{intervals([cue])} · {cue.text}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {preview.translationProposal && (
+            <details open>
+              <summary>{t('Draft translations ({language})', { language: preview.translationProposal.targetLang })}</summary>
+              <ul className="mt-1 max-h-40 overflow-y-auto break-words">
+                {preview.translationProposal.cues.filter((cue) => cue.translation).map((cue) => (
+                  <li key={cue.id}>{cue.text} · {cue.translation}</li>
                 ))}
               </ul>
             </details>

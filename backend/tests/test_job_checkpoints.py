@@ -90,8 +90,8 @@ def test_cancel_suppresses_late_translation_and_keeps_the_global_slot_until_drai
     assert all(cue["translation"] is None for cue in client.get(project).json()["cues"])
 
 
-@pytest.mark.parametrize("action", ["resume", "discard"])
-def test_reopen_after_backend_exits_mid_batch(client, gateway, settings, tmp_path, action):
+@pytest.mark.parametrize("action,draft_job", [("resume", False), ("discard", False), ("resume", True)])
+def test_reopen_after_backend_exits_mid_batch(client, gateway, settings, tmp_path, action, draft_job):
     before = with_cues(client, tmp_path, count=90)
     project = f"/api/projects/{before['id']}"
     drafts = f"{project}/drafts"
@@ -100,7 +100,6 @@ def test_reopen_after_backend_exits_mid_batch(client, gateway, settings, tmp_pat
     cuts = [{"start": index / 10, "end": (index + 0.5) / 10} for index in range(30)]
     saved = client.patch(plan, json={"version": 1, "cutIntervals": cuts})
     assert saved.status_code == 200
-    saved_drafts = saved.json()
     selection = {
         "expectedDraftVersion": 2,
         "baseRevision": before["revisionId"],
@@ -110,6 +109,8 @@ def test_reopen_after_backend_exits_mid_batch(client, gateway, settings, tmp_pat
     preview = client.post(f"{plan}/preview", json=selection, headers=headers)
     assert preview.status_code == 200
     assert len(preview.json()["cutIntervals"]) == 25
+    saved_drafts = client.get(drafts).json()
+    assert saved_drafts["drafts"][0]["selectedCutIds"] == selection["selectedChangeIds"]
 
     # Exit a separate backend process during the second provider call, without
     # letting its worker run any failure handler or shutdown callback.
@@ -135,12 +136,17 @@ settings = Settings("test-key", "http://gateway.invalid/v1", "Asr", "Furen-std",
 app.dependency_overrides[get_settings] = lambda: settings
 app.dependency_overrides[get_gateway] = InterruptedGateway
 with TestClient(app) as client:
-    response = client.post(f"{sys.argv[2]}/jobs", json={"type": "translate", "params": {"target": "en"}})
+    request = {"type": "translate", "params": {"target": "en"}}
+    if sys.argv[3]:
+        request["draftId"] = sys.argv[3]
+    response = client.post(f"{sys.argv[2]}/jobs", json=request)
     assert response.status_code == 202, response.text
     time.sleep(10)
 """
-    stopped = subprocess.run([sys.executable, "-c", worker, str(settings.data_dir), project],
-                             capture_output=True, text=True, timeout=15)
+    stopped = subprocess.run(
+        [sys.executable, "-c", worker, str(settings.data_dir), project, draft["id"] if draft_job else ""],
+        capture_output=True, text=True, timeout=15,
+    )
     assert stopped.returncode == 42, stopped.stderr
 
     reopened = client.post(f"{project}/open").json()
@@ -154,7 +160,21 @@ with TestClient(app) as client:
     assert client.post(f"{plan}/preview", json=selection, headers=headers).json() == preview.json()
     assert client.post(f"{job}/retry").status_code == 409
 
-    if action == "resume":
+    if draft_job:
+        last = before["cues"][-1]
+        changed = [*before["cues"][:-1], {**last, "text": "Text after interruption"}]
+        assert update_project(client, project, json={"cues": changed}).status_code == 200
+        assert client.post(f"{job}/resume").status_code == 202
+        assert wait_for_job(client, job, "done")["requiresRevalidation"]
+        assert [len(request["items"]) for request in gateway.llm_requests] == [40, 10]
+        assert gateway.llm_requests[-1]["items"][-1]["text"] == last["text"]
+        current = client.get(project).json()
+        assert current["cues"][-1]["text"] == "Text after interruption"
+        assert current["cues"][-1]["translation"] is None
+        recovered = client.get(drafts).json()["drafts"][0]
+        assert recovered["selectedCutIds"] == selection["selectedChangeIds"]
+        assert recovered["translationProposal"]["cues"][-1]["translation"] == f"en:{last['text']}"
+    elif action == "resume":
         assert client.post(f"{job}/resume").status_code == 202
         wait_for_job(client, job, "done")
         assert [len(request["items"]) for request in gateway.llm_requests] == [40, 10]

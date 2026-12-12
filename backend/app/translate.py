@@ -136,7 +136,7 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: Tran
         return params.overwriteEdited or not edited
 
     def run(report: Report) -> StepResult:
-        project = {**store.read(project_id), **report.fields}
+        project = {**report.project(), **report.fields}
         ordered = sorted(project.get("cues") or [], key=lambda c: c["start"])
         chosen = [c["id"] for c in ordered if wanted(c)]
         # Translations kept in another language no longer match the target.

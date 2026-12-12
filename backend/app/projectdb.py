@@ -236,6 +236,11 @@ def _document(db: sqlite3.Connection) -> dict:
             "canUndo": bool(undo), "canRedo": bool(redo)}
 
 
+def read_revision(path: Path, revision: str) -> dict:
+    with _open(path) as db:
+        return {**_snapshot(db, revision), "cues": _read_cues(db, revision)}
+
+
 def _read_cues(db: sqlite3.Connection, revision: str) -> list[dict]:
     cues = []
     for cue_id, start, end, text, extra, translation in db.execute(
@@ -418,6 +423,13 @@ create table if not exists draft_edit_plan (
 )
 """
 
+_DRAFT_REVIEW_SCHEMA = """
+create table if not exists draft_review (
+    draftId text primary key references draft_edit_plan(id) on delete cascade,
+    selectedCuts text, translationProposal text
+)
+"""
+
 _DRAFT_APPROVAL_SCHEMA = """
 create table if not exists draft_approval (
     id text primary key, projectId text not null, draftId text not null,
@@ -483,6 +495,7 @@ class Drafts:
         with _open(self.path, write=True) as db:
             # Schema v1 Projects predate drafts. Install the additive table on first use.
             db.execute(_DRAFT_SCHEMA)
+            db.execute(_DRAFT_REVIEW_SCHEMA)
             yield db
 
     @staticmethod
@@ -503,12 +516,73 @@ class Drafts:
                 "from draft_edit_plan order by rowid"
             )
         ]
+        if db.execute("select 1 from sqlite_schema where name = 'draft_review'").fetchone():
+            reviews = {row[0]: row[1:] for row in db.execute(
+                "select draftId, selectedCuts, translationProposal from draft_review"
+            )}
+            for draft in drafts:
+                selected, proposal = reviews.get(draft["id"], (None, None))
+                if selected is not None:
+                    draft["selectedCutIds"] = json.loads(selected)
+                if proposal is not None:
+                    draft["translationProposal"] = json.loads(proposal)
         return {"activeDraftId": active, "drafts": drafts}
 
     @staticmethod
     def _require_draft(db: sqlite3.Connection, draft_id: str) -> None:
         if db.execute("select 1 from draft_edit_plan where id = ?", (draft_id,)).fetchone() is None:
             raise DraftNotFound("Draft not found")
+
+    @staticmethod
+    def _running_draft(db: sqlite3.Connection) -> str | None:
+        job = json.loads(db.execute("select settings from project").fetchone()[0]).get("lastJob") or {}
+        return job.get("draftId") if job.get("status") in ("running", "pausing") else None
+
+    @classmethod
+    def _require_unlocked(cls, db: sqlite3.Connection, draft_id: str) -> None:
+        if cls._running_draft(db) == draft_id:
+            raise DraftConflict("This draft has a running Job")
+
+    def begin_job(self, job: dict, *, restarting: bool) -> None:
+        with self._write() as db:
+            draft_id = job["draftId"]
+            self._require_draft(db, draft_id)
+            base, version, name = db.execute(
+                "select baseRevisionId, version, name from draft_edit_plan where id = ?", (draft_id,),
+            ).fetchone()
+            head, active, raw = db.execute("select headRevision, activeDraftId, settings from project").fetchone()
+            if restarting:
+                if (base, version) != (job["baseRevisionId"], job["_draftVersion"]):
+                    raise DraftConflict("The saved Job's draft changed. Discard it and start a new Job.")
+            else:
+                if base != head or draft_id != active:
+                    raise DraftConflict("Select and revalidate the draft before starting a Job")
+                job.update(baseRevisionId=base, _draftVersion=version, draftName=name)
+            db.execute("update project set settings = ?, updatedAt = ?", (
+                json.dumps({**json.loads(raw), "lastJob": job}), _now(),
+            ))
+
+    def finish_job(self, job: dict, next_job: dict, proposal: dict | None) -> None:
+        with self._write() as db:
+            draft_id = job["draftId"]
+            self._review_draft(db, draft_id, job["_draftVersion"])
+            head, raw = db.execute("select headRevision, settings from project").fetchone()
+            if proposal:
+                db.execute(
+                    "insert into draft_review (draftId, translationProposal) values (?, ?) "
+                    "on conflict(draftId) do update set translationProposal = excluded.translationProposal",
+                    (draft_id, json.dumps(proposal)),
+                )
+                db.execute("update draft_edit_plan set version = version + 1 where id = ?", (draft_id,))
+            next_job["requiresRevalidation"] = head != job["baseRevisionId"]
+            db.execute("update project set settings = ?, updatedAt = ?", (
+                json.dumps({**json.loads(raw), "lastJob": next_job}), _now(),
+            ))
+
+    @staticmethod
+    def _translation_proposal(db: sqlite3.Connection, draft_id: str) -> dict | None:
+        row = db.execute("select translationProposal from draft_review where draftId = ?", (draft_id,)).fetchone()
+        return json.loads(row[0]) if row and row[0] else None
 
     def read(self) -> dict:
         with _open(self.path) as db:
@@ -537,6 +611,11 @@ class Drafts:
                     "from draft_edit_plan where id = ?",
                     (draft_id, name, source),
                 )
+                db.execute(
+                    "insert into draft_review (draftId, selectedCuts, translationProposal) "
+                    "select ?, selectedCuts, translationProposal from draft_review where draftId = ?",
+                    (draft_id, source),
+                )
             db.execute("update project set activeDraftId = ?", (draft_id,))
             return self._state(db)
 
@@ -551,6 +630,7 @@ class Drafts:
         with self._write() as db:
             self._require_draft(db, draft_id)
             active, = db.execute("select activeDraftId from project").fetchone()
+            self._require_unlocked(db, draft_id)
             if active != draft_id:
                 raise DraftConflict("Select this draft before editing it")
             name, current_version, retained, cuts = db.execute(
@@ -563,7 +643,10 @@ class Drafts:
                 media, = db.execute(
                     "select asset.media from project join asset on asset.id = project.sourceAssetId"
                 ).fetchone()
-                cuts = json.dumps(_draft_cuts(changes["cutIntervals"], json.loads(media)["durationSec"]))
+                next_cuts = json.dumps(_draft_cuts(changes["cutIntervals"], json.loads(media)["durationSec"]))
+                if next_cuts != cuts:
+                    db.execute("update draft_review set selectedCuts = null where draftId = ?", (draft_id,))
+                cuts = next_cuts
             db.execute(
                 "update draft_edit_plan set name = ?, version = version + 1, retainedPauseSec = ?, "
                 "cutIntervals = ? where id = ?",
@@ -574,6 +657,7 @@ class Drafts:
     def discard(self, draft_id: str) -> dict:
         with self._write() as db:
             self._require_draft(db, draft_id)
+            self._require_unlocked(db, draft_id)
             db.execute("update project set activeDraftId = null where activeDraftId = ?", (draft_id,))
             db.execute("delete from draft_edit_plan where id = ?", (draft_id,))
             return self._state(db)
@@ -598,11 +682,17 @@ class Drafts:
                 return replay
             project = _document(db)
             _require_head(project["revisionId"], expected)
+            self._require_unlocked(db, draft_id)
             base, cuts = self._review_draft(db, draft_id, version)
             # The currently supported proposals depend only on immutable source time.
             # Preview recalculates their impact against the new head's cuts and Cues.
             _draft_cuts(cuts, project["video"]["durationSec"])
             if base != expected:
+                if self._translation_proposal(db, draft_id) and (
+                    _read_cues(db, base) != project.get("cues", [])
+                    or _snapshot(db, base).get("targetLang") != project.get("targetLang")
+                ):
+                    db.execute("update draft_review set translationProposal = null where draftId = ?", (draft_id,))
                 db.execute(
                     "update draft_edit_plan set baseRevisionId = ?, version = version + 1 where id = ?",
                     (expected, draft_id),
@@ -618,10 +708,12 @@ class Drafts:
             if (replay := _replay_draft_request(db, route, request_key, request_hash)) is not None:
                 return replay
             project = _document(db)
+            self._require_unlocked(db, draft_id)
             draft_base, cuts = self._review_draft(db, draft_id, version)
             if base != project["revisionId"] or base != draft_base:
                 raise DraftConflict("Revalidate the draft against the current Project before previewing")
-            preview = _cut_preview(project, cuts, selection)
+            proposal = self._translation_proposal(db, draft_id)
+            preview = _draft_preview(project, cuts, selection, proposal)
             identity = _approval_binding(draft_id, version, base)
             digest = _preview_digest(project["id"], identity, preview)
             approval = _new_id("approval")
@@ -630,6 +722,11 @@ class Drafts:
                 "insert into draft_approval (id, projectId, draftId, draftVersion, baseRevision, digest, selection) "
                 "values (?, ?, ?, ?, ?, ?, ?)",
                 (approval, project["id"], draft_id, version, base, digest, json.dumps(selection)),
+            )
+            db.execute(
+                "insert into draft_review (draftId, selectedCuts) values (?, ?) "
+                "on conflict(draftId) do update set selectedCuts = excluded.selectedCuts",
+                (draft_id, json.dumps([key for key in selection if key.startswith("cut-")])),
             )
             result = {**preview, "identity": {**identity, "digest": digest, "approvalId": approval}}
             _save_draft_result(db, route, request_key, request_hash, result)
@@ -657,20 +754,29 @@ class Drafts:
             ).fetchone():
                 raise DraftConflict("Idempotency key was already used for another preview")
             _require_head(head, base)
+            self._require_unlocked(db, draft_id)
             draft_base, cuts = self._review_draft(db, draft_id, version)
             project = _document(db)
-            preview = _cut_preview(project, cuts, json.loads(selection))
+            proposal = self._translation_proposal(db, draft_id)
+            preview = _draft_preview(project, cuts, json.loads(selection), proposal)
             binding = _approval_binding(draft_id, version, base)
             if draft_base != base or _preview_digest(project_id, binding, preview) != digest:
                 raise DraftConflict("Request a fresh preview before committing")
 
             snapshot = {**_snapshot(db, head), "cutIntervals": preview["cutIntervals"]}
+            translated = proposal if "translations" in json.loads(selection) else None
+            if translated:
+                snapshot["targetLang"] = translated["targetLang"]
             steps = [change for change in preview["changes"] if change["selected"]]
             revision, operation = _append_revision(db, head, snapshot, actor="user", kind="draft-commit", steps=steps)
-            _copy_cues(db, head, revision)
+            if translated:
+                _write_cues(db, revision, {**project, "targetLang": translated["targetLang"]}, translated["cues"])
+            else:
+                _copy_cues(db, head, revision)
             undo, _ = _history(db, project_id)
             _set_history(db, project_id, [*undo, operation], [])
-            db.execute("update project set activeDraftId = null where activeDraftId = ?", (draft_id,))
+            if self._running_draft(db) is None:
+                db.execute("update project set activeDraftId = null where activeDraftId = ?", (draft_id,))
             result = {"revisionId": revision, "operationId": operation, "affectedIds": preview["affectedIds"]}
             db.execute(
                 "update draft_approval set consumedAt = ?, requestKey = ?, response = ? where id = ?",
@@ -679,15 +785,16 @@ class Drafts:
             return result
 
 
-def _cut_preview(project: dict, cuts: list[dict], selection: list[str]) -> dict:
+def _draft_preview(project: dict, cuts: list[dict], selection: list[str], proposal: dict | None) -> dict:
     candidates = {f"cut-{index}": cut for index, cut in enumerate(cuts)}
     selected = set(selection)
-    if not selected or len(selected) != len(selection) or not selected <= candidates.keys():
-        raise InvalidDraft("Select one or more valid cut changes")
+    allowed = {*candidates, "translations"} if proposal else set(candidates)
+    if not selected or len(selected) != len(selection) or not selected <= allowed:
+        raise InvalidDraft("Select one or more valid draft changes")
     duration = project["video"]["durationSec"]
     before = project.get("cutIntervals", [])
     after = _draft_cuts([*before, *(cut for key, cut in candidates.items() if key in selected)], duration)
-    if before == after:
+    if before == after and "translations" not in selected:
         raise InvalidDraft("The selected cuts are already in the Project")
     changes = []
     affected: set[str] = set()
@@ -705,12 +812,21 @@ def _cut_preview(project: dict, cuts: list[dict], selection: list[str]) -> dict:
             "selected": key in selected, "warnings": ["SOURCE_TIMED_CUES"] if targets else [],
         })
 
+    if proposal:
+        changes.append({
+            "changeId": "translations", "stepId": "translations", "type": "translate",
+            "targetIds": [cue["id"] for cue in proposal["cues"]],
+            "before": project.get("targetLang"), "after": proposal["targetLang"],
+            "selected": "translations" in selected, "warnings": [],
+        })
+
     def remaining(intervals: list[dict]) -> int:
         return _us(duration) - sum(_us(cut["end"]) - _us(cut["start"]) for cut in intervals)
 
     return {
         "changes": changes, "affectedIds": sorted(affected), "eligible": True,
         "warnings": ["SOURCE_TIMED_CUES"] if affected else [],
+        **({"translationProposal": proposal} if "translations" in selected else {}),
         "beforeCutIntervals": before, "cutIntervals": after,
         "duration": {"beforeUs": remaining(before), "afterUs": remaining(after), "timeBase": "preview"},
     }

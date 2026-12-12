@@ -435,7 +435,7 @@ def delete_project(
     store: ProjectStore = Depends(get_store),
     runner: JobRunner = Depends(get_runner),
 ) -> None:
-    with runner.idle(project_id):
+    with runner.idle(project_id, allow_draft_job=False):
         store.delete(project_id)
 
 
@@ -453,7 +453,11 @@ def review_polish(
         return _with_etag(response, polish.review(store, project_id, decision, expected))
 
 
-class GenerateJob(BaseModel):
+class ProjectJob(BaseModel):
+    draftId: None = None
+
+
+class GenerateJob(ProjectJob):
     type: Literal["generate"]
     params: generate.GenerateParams = generate.GenerateParams()
 
@@ -461,9 +465,10 @@ class GenerateJob(BaseModel):
 class TranslateJob(BaseModel):
     type: Literal["translate"]
     params: translate.TranslateParams
+    draftId: str | None = None
 
 
-class RenderJob(BaseModel):
+class RenderJob(ProjectJob):
     type: Literal["render"]
     params: render.RenderParams = render.RenderParams()
 
@@ -472,7 +477,7 @@ class PolishParams(BaseModel):
     pass
 
 
-class PolishJob(BaseModel):
+class PolishJob(ProjectJob):
     type: Literal["polish"]
     params: PolishParams = PolishParams()
 
@@ -527,6 +532,7 @@ def start_job(
         store, project_id, request.type, request.params.model_dump(),
         _job_dependency(request, settings),
         lambda scope: _job_steps(project_id, request, settings, store, gateway, scope=scope),
+        draft_id=request.draftId if isinstance(request, TranslateJob) else None,
     )}
 
 
@@ -556,6 +562,11 @@ def control_job(
 
     response.status_code = 202
     return {"jobId": runner.restart(store, job_id, action, build)}
+
+
+@app.get("/api/jobs/active")
+def read_active_job(runner: JobRunner = Depends(get_runner)) -> dict | None:
+    return runner.active()
 
 
 @app.get("/api/jobs/{job_id}")

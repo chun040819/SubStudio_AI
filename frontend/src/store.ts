@@ -3,7 +3,7 @@ import {
   api,
   byStart,
   isNewCue,
-  isRunning,
+  isProjectLocked,
   type Cue,
   type Health,
   type JobType,
@@ -38,7 +38,7 @@ type State = {
   remove: (id: string) => Promise<void>
   /** Generate Cues, and translate them too when given a target. */
   generate: (language: SourceLanguage, target: TargetLanguage | null) => Promise<void>
-  translate: (params: TranslateParams) => Promise<void>
+  translate: (params: TranslateParams, draftId?: string) => Promise<void>
   polish: () => Promise<void>
   reviewPolish: (action: PolishAction, suggestions: PolishSuggestions) => Promise<void>
   /** Burn the subtitles of the current Display Mode into an MP4. */
@@ -105,7 +105,7 @@ async function saveSeparateEdit(get: Get, set: Set, previous: Project, fields: P
 
 async function moveHistory(get: Get, set: Set, direction: 'undo' | 'redo') {
   const { current, startingJob } = get()
-  if (!current || isRunning(current) || startingJob) return
+  if (!current || isProjectLocked(current) || startingJob) return
   set({ startingJob: true, error: null })
   try {
     await get().flush()
@@ -129,6 +129,7 @@ async function submitJob(
   set: Set,
   type: JobType,
   submit: (id: string) => Promise<{ jobId: string }>,
+  draftId?: string,
 ): Promise<void> {
   const id = get().current?.id
   if (!id || get().startingJob) return
@@ -142,7 +143,7 @@ async function submitJob(
     const current = get().current
     if (current?.id === id) {
       // Locks the workspace and starts polling even if the next request fails.
-      const lastJob = { id: jobId, type, status: 'running', step: '', progress: 0, message: 'Starting', error: null } as const
+      const lastJob = { id: jobId, type, draftId, status: 'running', step: '', progress: 0, message: 'Starting', error: null } as const
       set({ current: { ...current, lastJob } })
     }
   } catch (error) {
@@ -154,7 +155,7 @@ async function submitJob(
 }
 
 function startJob(get: Get, set: Set, job: Parameters<typeof api.startJob>[1]): Promise<void> {
-  return submitJob(get, set, job.type, (id) => api.startJob(id, job))
+  return submitJob(get, set, job.type, (id) => api.startJob(id, job), job.type === 'translate' ? job.draftId : undefined)
 }
 
 export const useStore = create<State>((set, get) => ({
@@ -170,7 +171,7 @@ export const useStore = create<State>((set, get) => ({
 
   edit: (fields, separate = false) => {
     const { current, startingJob } = get()
-    if (!current || isRunning(current) || startingJob) return
+    if (!current || isProjectLocked(current) || startingJob) return
     if (separate) void saveSeparateEdit(get, set, current, fields)
     else queueEdit(get, set, current, fields)
   },
@@ -266,11 +267,11 @@ export const useStore = create<State>((set, get) => ({
     }
   },
   generate: (language, target) => startJob(get, set, { type: 'generate', params: { language, target } }),
-  translate: (params) => startJob(get, set, { type: 'translate', params }),
+  translate: (params, draftId) => startJob(get, set, { type: 'translate', params, draftId }),
   polish: () => startJob(get, set, { type: 'polish' }),
   reviewPolish: async (action, suggestions) => {
     const current = get().current
-    if (!current || isRunning(current) || get().startingJob) return
+    if (!current || isProjectLocked(current) || get().startingJob) return
     set({ startingJob: true, error: null })
     try {
       if (get().saveState === 'failed') set({ saveState: 'saving' })
@@ -299,7 +300,7 @@ export const useStore = create<State>((set, get) => ({
     const job = current?.lastJob
     if (!job || get().startingJob) return
     if (action === 'retry' || action === 'resume') {
-      await submitJob(get, set, job.type, () => api.continueJob(job.id, action))
+      await submitJob(get, set, job.type, () => api.continueJob(job.id, action), job.draftId)
       return
     }
     set({ startingJob: true, error: null })
@@ -318,7 +319,7 @@ export const useStore = create<State>((set, get) => ({
     const ticket = ++latestRefresh
     const startedRevision = revision
     const stale = () => ticket !== latestRefresh || get().current?.id !== current.id
-    const polling = isRunning(current)
+    const polling = isProjectLocked(current)
     try {
       // A Job that cannot be read (e.g. replaced from another tab) falls back to the Project.
       const job = polling ? await api.readJob(current.lastJob!.id).catch(() => null) : null

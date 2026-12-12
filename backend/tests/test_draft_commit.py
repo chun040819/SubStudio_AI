@@ -51,7 +51,7 @@ def test_selected_cut_commit_rolls_back_and_replays_after_restart(client, settin
         """)
         assert commit(client, plan, approval).status_code >= 400
         assert client.get(url).json() == before
-        assert client.get(f"{url}/drafts").json()["drafts"] == [draft]
+        assert client.get(f"{url}/drafts").json()["drafts"] == [{**draft, "selectedCutIds": ["cut-0", "cut-2"]}]
         db.execute("drop trigger fail_history")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
