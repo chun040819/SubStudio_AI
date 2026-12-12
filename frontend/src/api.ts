@@ -111,6 +111,21 @@ export type Project = {
 
 export type ProjectEdit = { name?: string; cues?: Cue[]; displayMode?: DisplayMode; style?: SubtitleStyle }
 
+export type CutInterval = { start: number; end: number }
+
+export type Draft = {
+  id: string
+  name: string
+  version: number
+  baseRevisionId: string
+  retainedPauseSec: number
+  cutIntervals: CutInterval[]
+  evidence: { id: string; kind: string; file: string }[]
+}
+
+export type DraftState = { activeDraftId: string | null; drafts: Draft[] }
+export type DraftEdit = Pick<Draft, 'name' | 'version' | 'retainedPauseSec' | 'cutIntervals'>
+
 type Check = { ok: boolean; message: string }
 export type Health = { ffmpeg: Check; apiKey: Check }
 
@@ -151,11 +166,25 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   return response
 }
 
+async function draftRequest(id: string, path = '', method = 'GET', body?: object): Promise<DraftState> {
+  return (await request(`/api/projects/${id}/drafts${path}`, {
+    method,
+    ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  })).json()
+}
+
 export const api = {
   health: async (): Promise<Health> => (await request('/api/health')).json(),
   styles: async (): Promise<StyleCatalog> => (await request('/api/styles')).json(),
   listProjects: async (): Promise<Project[]> => (await request('/api/projects')).json(),
   createProject,
+  readDrafts: (id: string) => draftRequest(id),
+  createDraft: (id: string, name: string) => draftRequest(id, '', 'POST', { name }),
+  duplicateDraft: (id: string, draftId: string, name: string) =>
+    draftRequest(id, `/${draftId}/duplicate`, 'POST', { name }),
+  selectDraft: (id: string, draftId: string | null) => draftRequest(id, '/active', 'PUT', { draftId }),
+  editDraft: (id: string, draftId: string, edit: DraftEdit) => draftRequest(id, `/${draftId}`, 'PATCH', edit),
+  discardDraft: (id: string, draftId: string) => draftRequest(id, `/${draftId}`, 'DELETE'),
   /** Imports a legacy Project into SQLite on first open, then returns it. */
   openProject: async (id: string): Promise<Project> =>
     (await request(`/api/projects/${id}/open`, { method: 'POST' })).json(),

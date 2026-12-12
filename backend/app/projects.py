@@ -133,6 +133,12 @@ class ProjectStore:
             project["updatedAt"] = datetime.now(timezone.utc).isoformat()
             write_json(folder / migration.LEGACY, project)
 
+    def drafts(self, project_id: str) -> projectdb.Drafts:
+        database = project_path(self.folder(project_id), migration.DATABASE)
+        if not database.is_file():
+            raise projectdb.DraftConflict("Open the Project before managing drafts")
+        return projectdb.Drafts(database)
+
     def move_history(self, project_id: str, direction: str, expected: str) -> dict:
         folder = self.folder(project_id)
         with migration.lock_for(folder):

@@ -10,10 +10,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, StringConstraints, ValidationError, model_validator
 
 from app import ass, generate, media, polish, providers, render, style, subtitles, translate
 from app.cues import mint_cue_id
+from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
 from app.gateway import AIGateway, get_gateway
 from app.jobs import JobBusy, JobNotFound, JobNotRetryable, JobRunner, Step, get_runner
@@ -39,6 +40,9 @@ app.add_exception_handler(ProjectNotFound, _error(404))
 app.add_exception_handler(ProjectUnreadable, _error(422))
 app.add_exception_handler(RevisionConflict, _error(412))
 app.add_exception_handler(HistoryUnavailable, _error(409))
+app.add_exception_handler(DraftNotFound, _error(404))
+app.add_exception_handler(DraftConflict, _error(409))
+app.add_exception_handler(InvalidDraft, _error(422))
 app.add_exception_handler(MigrationError, _error(500))
 app.add_exception_handler(JobNotFound, _error(404))
 app.add_exception_handler(render.RenderNotFound, _error(404))
@@ -190,6 +194,68 @@ def open_project(
     with runner.idle(project_id):
         project = store.open(project_id)
     return _with_etag(response, runner.settle(store, project))
+
+
+DraftName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+Seconds = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
+class NewDraft(BaseModel):
+    name: DraftName
+
+
+class DraftSelection(BaseModel):
+    draftId: str | None
+
+
+class DraftCut(BaseModel):
+    start: Seconds
+    end: Seconds
+
+
+class DraftEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = Field(ge=1)
+    name: DraftName | None = None
+    retainedPauseSec: Seconds | None = None
+    cutIntervals: list[DraftCut] | None = None
+
+
+@app.get("/api/projects/{project_id}/drafts")
+def read_drafts(project_id: str, store: ProjectStore = Depends(get_store)) -> dict:
+    return store.drafts(project_id).read()
+
+
+@app.post("/api/projects/{project_id}/drafts", status_code=201)
+def create_draft(project_id: str, draft: NewDraft, store: ProjectStore = Depends(get_store)) -> dict:
+    return store.drafts(project_id).create(draft.name)
+
+
+@app.put("/api/projects/{project_id}/drafts/active")
+def select_draft(project_id: str, selection: DraftSelection, store: ProjectStore = Depends(get_store)) -> dict:
+    return store.drafts(project_id).select(selection.draftId)
+
+
+@app.post("/api/projects/{project_id}/drafts/{draft_id}/duplicate", status_code=201)
+def duplicate_draft(
+    project_id: str, draft_id: str, draft: NewDraft, store: ProjectStore = Depends(get_store),
+) -> dict:
+    return store.drafts(project_id).create(draft.name, source=draft_id)
+
+
+@app.patch("/api/projects/{project_id}/drafts/{draft_id}")
+def edit_draft(
+    project_id: str, draft_id: str, edit: DraftEdit, store: ProjectStore = Depends(get_store),
+) -> dict:
+    return store.drafts(project_id).update(
+        draft_id, edit.version, edit.model_dump(exclude={"version"}, exclude_none=True),
+    )
+
+
+@app.delete("/api/projects/{project_id}/drafts/{draft_id}")
+def discard_draft(project_id: str, draft_id: str, store: ProjectStore = Depends(get_store)) -> dict:
+    return store.drafts(project_id).discard(draft_id)
 
 
 class CueEdit(BaseModel):

@@ -395,3 +395,145 @@ def check(path: Path) -> None:
             raise ProjectUnreadable("The database failed its integrity check")
         if db.execute("pragma foreign_key_check").fetchall():
             raise ProjectUnreadable("The database has dangling references")
+
+
+class DraftNotFound(Exception):
+    pass
+
+
+class DraftConflict(Exception):
+    pass
+
+
+class InvalidDraft(Exception):
+    pass
+
+
+_DRAFT_SCHEMA = """
+create table if not exists draft_edit_plan (
+    id text primary key, baseRevisionId text not null references revision(id),
+    name text not null, version integer not null,
+    retainedPauseSec real not null, cutIntervals text not null, evidenceIds text not null
+)
+"""
+
+
+class Drafts:
+    """Alternative plans live beside the immutable history and share Project assets."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    @contextmanager
+    def _write(self) -> Iterator[sqlite3.Connection]:
+        with _open(self.path, write=True) as db:
+            # Schema v1 Projects predate drafts. Install the additive table on first use.
+            db.execute(_DRAFT_SCHEMA)
+            yield db
+
+    @staticmethod
+    def _state(db: sqlite3.Connection) -> dict:
+        active, = db.execute("select activeDraftId from project").fetchone()
+        assets = {
+            asset_id: {"id": asset_id, "kind": kind, "file": path}
+            for asset_id, kind, path in db.execute("select id, kind, relativePath from asset")
+        }
+        drafts = [
+            {
+                "id": draft_id, "baseRevisionId": base, "name": name, "version": version,
+                "retainedPauseSec": retained, "cutIntervals": json.loads(cuts),
+                "evidence": [assets[asset_id] for asset_id in json.loads(evidence)],
+            }
+            for draft_id, base, name, version, retained, cuts, evidence in db.execute(
+                "select * from draft_edit_plan order by rowid"
+            )
+        ]
+        return {"activeDraftId": active, "drafts": drafts}
+
+    @staticmethod
+    def _require_draft(db: sqlite3.Connection, draft_id: str) -> None:
+        if db.execute("select 1 from draft_edit_plan where id = ?", (draft_id,)).fetchone() is None:
+            raise DraftNotFound("Draft not found")
+
+    def read(self) -> dict:
+        with _open(self.path) as db:
+            if db.execute("select 1 from sqlite_schema where name = 'draft_edit_plan'").fetchone() is None:
+                return {"activeDraftId": None, "drafts": []}
+            return self._state(db)
+
+    def create(self, name: str, source: str | None = None) -> dict:
+        with self._write() as db:
+            draft_id = _new_id("draft")
+            if source is None:
+                head, = db.execute("select headRevision from project").fetchone()
+                evidence = [row[0] for row in db.execute(
+                    "select id from asset where state = 'ready' order by id"
+                )]
+                db.execute(
+                    "insert into draft_edit_plan values (?, ?, ?, 1, 0.5, '[]', ?)",
+                    (draft_id, head, name, json.dumps(evidence)),
+                )
+            else:
+                self._require_draft(db, source)
+                db.execute(
+                    "insert into draft_edit_plan "
+                    "select ?, baseRevisionId, ?, 1, retainedPauseSec, cutIntervals, evidenceIds "
+                    "from draft_edit_plan where id = ?",
+                    (draft_id, name, source),
+                )
+            db.execute("update project set activeDraftId = ?", (draft_id,))
+            return self._state(db)
+
+    def select(self, draft_id: str | None) -> dict:
+        with self._write() as db:
+            if draft_id is not None:
+                self._require_draft(db, draft_id)
+            db.execute("update project set activeDraftId = ?", (draft_id,))
+            return self._state(db)
+
+    def update(self, draft_id: str, version: int, changes: dict) -> dict:
+        with self._write() as db:
+            self._require_draft(db, draft_id)
+            active, = db.execute("select activeDraftId from project").fetchone()
+            if active != draft_id:
+                raise DraftConflict("Select this draft before editing it")
+            name, current_version, retained, cuts = db.execute(
+                "select name, version, retainedPauseSec, cutIntervals from draft_edit_plan where id = ?",
+                (draft_id,),
+            ).fetchone()
+            if version != current_version:
+                raise DraftConflict("The draft changed. Reload it before editing")
+            if "cutIntervals" in changes:
+                cuts = json.dumps(_draft_cuts(changes["cutIntervals"], _document(db)["video"]["durationSec"]))
+            db.execute(
+                "update draft_edit_plan set name = ?, version = version + 1, retainedPauseSec = ?, "
+                "cutIntervals = ? where id = ?",
+                (changes.get("name", name), changes.get("retainedPauseSec", retained), cuts, draft_id),
+            )
+            return self._state(db)
+
+    def discard(self, draft_id: str) -> dict:
+        with self._write() as db:
+            self._require_draft(db, draft_id)
+            db.execute("update project set activeDraftId = null where activeDraftId = ?", (draft_id,))
+            db.execute("delete from draft_edit_plan where id = ?", (draft_id,))
+            return self._state(db)
+
+
+def _draft_cuts(cuts: list[dict], duration: float) -> list[dict]:
+    merged: list[tuple[int, int]] = []
+    duration_us = _us(duration)
+    for cut in sorted(cuts, key=lambda item: item["start"]):
+        if cut["end"] > duration or cut["start"] > duration:
+            raise InvalidDraft("Cut intervals must lie within the source video")
+        start, end = _us(cut["start"]), _us(cut["end"])
+        if start >= end:
+            raise InvalidDraft("Cut start must be before cut end")
+        if merged and start <= merged[-1][1]:
+            previous_start, previous_end = merged[-1]
+            merged[-1] = (previous_start, max(previous_end, end))
+        else:
+            merged.append((start, end))
+    if merged == [(0, duration_us)]:
+        raise InvalidDraft("Cuts must keep part of the source video")
+    return [{"start": start / 1_000_000, "end": end / 1_000_000} for start, end in merged]
