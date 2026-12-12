@@ -1,5 +1,7 @@
 # SubStudio AI — Implementation Plan
 
+> Follow the [P1 implementation sequence](p1/PLAN.md) and [release tests](p1/TESTS.md) for the expansion. The original MVP milestones follow.
+
 Due 2027-01-03. Each milestone ends with an end-to-end demoable state. Specs: [PRD](./PRD.md), [Architecture](./ARCHITECTURE.md).
 
 ## M0 — Setup (½ h)

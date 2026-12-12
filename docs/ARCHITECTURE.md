@@ -1,5 +1,7 @@
 # SubStudio AI — Architecture
 
+> The sections below describe the MVP. See [P1 architecture](p1/ARCHITECTURE.md), [data model](p1/DATA.md), [HTTP contract](p1/API.md) and [Agent tools](p1/TOOLS.md) for the target design.
+
 See ADRs in [`adr/`](./adr/) for the non-obvious choices.
 
 ## 1. Overview

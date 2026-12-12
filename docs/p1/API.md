@@ -1,0 +1,80 @@
+# P1 HTTP contract
+
+Base /api. P means /api/projects/{projectId}. Use camelCase JSON. Keep existing health, styles, Project CRUD, video range streaming, polish review and Job routes. Extend FastAPI models and frontend/src/api.ts together. Existing Cue start/end and durationSec remain seconds. New times explicitly use integer microseconds and timeBase source or preview. Ranges are half-open. Unknown write fields are rejected.
+
+## Shared shapes
+
+- Project reads add revisionId, activeDraftId, schemaVersion and capabilities. Return ETag for the revision. Scope all IDs to the route Project. A draft read includes id, name, version, baseRevision, status, steps, changes and staleReasons.
+- Scope is exactly one of all, cueIds, textRange or interval. TextRange follows [DATA](DATA.md). Interval includes startUs, endUs and timeBase. Flush pending edits before capturing scope.
+- Require If-Match with current revision on committed Project edits, including legacy PUT and polish review. Draft patches use expectedDraftVersion. A stale draft can still receive its own Job outputs. Commit requires both current head and reviewed draft version. Send Idempotency-Key on mutation and Job start. Replay identical requests without duplicate work, reject key reuse with a changed body.
+- Reads return 200, creates 201, async work 202 with jobId and deletes 204. Lists return items and nextCursor. Errors include code, message, retryable, requestId and optional field, currentRevision, affectedIds. Keep legacy detail text for existing callers.
+
+## Routes relative to P unless absolute
+
+| Method and route | Request | Result |
+|---|---|---|
+| GET /api/health and GET /api/styles | Existing | Add capability status and semantic presets respectively |
+| GET /diagnostics | Optional sanitized export flag | Component states, schema, storage totals, recent failures |
+| GET /usage and GET /consents | Optional provider filter | Usage totals or grants |
+| PUT /consents | providerId, dataType, allowed | Updated decision. UI only |
+| POST /jobs | type, params, baseRevision, optional draftId and expectedDraftVersion | Job accepted. Extend existing generate, translate, polish, render with analyzeVisual, correct, align, semantics, detectCuts, proxy and agent |
+| GET /api/jobs/{jobId} | Existing polling | id, type, status, step, progress, message, error, checkpoint, resultRefs and owner |
+| POST /api/jobs/{jobId}/{action} | pause, resume, cancel or retry | 202, existing retry semantics extended for resumable work |
+| GET /runs and GET /runs/{id}/diff | For diff supply revisionId | Runs or matched groups with text, timing and boundary changes |
+| POST /drafts | name, baseRevision, optional copyFrom | Independent draft |
+| GET /drafts and GET /drafts/{id} | Optional cursor | List or detail |
+| PATCH /drafts/{id} | expectedDraftVersion and name, active flag, selected change IDs or typed steps | Updated draft. Selecting another draft leaves a running Job attached to its owner |
+| DELETE /drafts/{id} | Expected draft version | Discard unlocked draft only |
+| POST /drafts/{id}/preview | expectedDraftVersion, baseRevision | Preview object below or stale reasons |
+| POST /drafts/{id}/revalidate | expectedDraftVersion, currentRevision | Updated dependencies or 202 for recomputation |
+| POST /drafts/{id}/commit | Preview identity and UI approval | revisionId, operationId, affectedIds |
+| GET /history and GET /revisions/{id} | Optional cursor | Grouped history or immutable snapshot |
+| POST /history/{action} | undo or redo, operationId, optional stepIds | New revision for whole action, preview draft for partial compensation |
+| GET /evidence/{id} | Project-scoped asset lookup | Frame time, observed text, region, confidence, source preview |
+| GET /candidates | grade, type, interval, status filters | Candidates with original, proposed, evidence and reason |
+| POST /candidates/review | draftId, expectedDraftVersion, decisions with candidateId, accept/reject/edit and optional replacement | Updated review draft |
+| GET /glossary and PUT /glossary | Read or replace validated entries, CSV or JSON | Entries or field errors |
+| GET /conversations and POST /conversations | Optional title on create | List or new conversation |
+| GET /conversations/{id}/messages and POST /conversations/{id}/messages | On send include text, revisionId, optional draftId, scope and playheadUs | Messages or Agent Job |
+| DELETE /conversations/{id} | UI confirmation | Remove conversation, retain operations |
+| POST /exports/preview | revisionId, format, displayMode, filename, settings | Bound export summary, warnings and digest |
+| POST /exports | Confirmed export preview identity | 202 with jobId and exportId |
+| GET /exports/{id} | Completed export ID | Authorized download or pending conflict |
+| POST /storage/cleanup | dryRun and eligible categories | Eligible or removed counts and bytes |
+
+First open migrates legacy Projects. Existing render and export handlers must enforce the same export policy for Agent requests. Never expose a direct bypass to the model.
+
+## Job and review payloads
+
+Use existing language and render schemas plus scope and typed parameters in [TOOLS](TOOLS.md). Job progress remains a fraction from 0 to 1. States are running, pausing, paused, interrupted, cancelled, failed and done. Only done with valid resultRefs indicates published results. Use jobId to poll. Keep the owning Project identity on every Job lookup including after restart.
+
+| Type | Params | Successful resultRefs |
+|---|---|---|
+| generate | Existing language and optional target, correct and semantics toggles | runId and revisionId on first save or comparison reference on repeat |
+| translate / polish | Existing inputs, optional scope | Translation revision or staged proposal, polish suggestions respectively |
+| analyzeVisual / correct | scope, samplingIntervalUs, supplementalWindowUs, glossaryVersion | evidenceIds or candidateIds |
+| align / semantics | scope, row, optional includeBoundaries for semantics | alignmentId or annotationIds and proposed boundary changes |
+| detectCuts | analyze_audio args with scope | candidate IDs and source intervals |
+| proxy / render | draft digest or approved export identity, settings, optional preview interval for proxy | proxy asset reference or exportId |
+| agent | conversationId, messageId, captured scope and playheadUs | messageId, step results, optional draftId or committed operationId |
+
+Review steps carry stepId, kind, dependsOn, validated args, status and resultRefs. A preview change carries changeId, stepId, targetIds, type, before, after, selected, warnings and optional evidenceIds. Reject missing references and stale row hashes. Return normalized affected intervals in both time bases. Use the draft step endpoint for manual timeline and semantic edits too. The server derives risk and approval needs from the actual change set.
+
+## Confirmation example
+
+Preview returns the following identity plus changes, before/after durations, normalized cuts, impacted Cues, warnings and eligibility. The UI sends only this identity in the commit body after explicit confirmation, with If-Match and Idempotency-Key headers.
+
+```json
+{"draftId":"d7","draftVersion":3,"baseRevision":"r11","digest":"sha256:example","approvalId":"a2"}
+```
+
+The server binds a single-use approval to Project, purpose, exact normalized changes and version. The Agent cannot issue or consume it. Export uses exportPreviewId, revisionId, settings digest and approvalId. Reject altered, stale or replayed approvals except exact idempotent transport replay.
+
+| HTTP | Codes |
+|---|---|
+| 403 / 404 | CONSENT_REQUIRED, FORBIDDEN / resource absent or outside Project |
+| 409 / 412 / 428 | JOB_BUSY, DRAFT_LOCKED, STALE_PLAN, KEY_CONFLICT / REVISION_CHANGED / PRECONDITION_REQUIRED |
+| 413 / 415 / 422 | MEDIA_LIMIT / MEDIA_TYPE / INVALID_RANGE, INVALID_SCHEMA, REVIEW_REQUIRED |
+| 429 / 502 / 503 / 504 / 507 | PROVIDER_LIMIT / INVALID_RESPONSE / UNAVAILABLE / TIMEOUT / STORAGE_FULL |
+
+For accepted asynchronous requests report the error code on the Job resource. HTTP 200 on polling indicates a successful read only.

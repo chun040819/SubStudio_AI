@@ -1,5 +1,7 @@
 # SubStudio AI — Product Requirements
 
+> [P1 product requirements and scope](p1/README.md) extend the MVP below with single-source editing, multimodal correction and semantic captions. See the [confirmed functional specification](../.scratch/p1-expansion/spec.md) for acceptance criteria.
+
 Deep-learning course term project. Due **2027-01-03 23:59**. Terms follow [`GLOSSARY.md`](../GLOSSARY.md); decision history in [`decisions-log.md`](./decisions-log.md).
 
 ## 1. Product
