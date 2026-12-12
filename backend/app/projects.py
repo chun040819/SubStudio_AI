@@ -9,14 +9,14 @@ from pathlib import Path
 from typing import BinaryIO
 
 from app import media, migration, projectdb, style
-from app.config import Settings
+from app.config import DEFAULT_MAX_UPLOAD_BYTES, Settings
+from app.project_paths import project_path, source_path
 
 _ID = re.compile(r"p_\d{8}_[0-9a-f]{8}")
 _MEDIA_TYPES = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm"}
-MAX_UPLOAD_BYTES = 2_000_000_000
-MAX_DURATION_SEC = 2 * 60 * 60
-UPLOAD_TOO_LARGE = "This file exceeds the 2 GB upload limit"
-DURATION_TOO_LONG = "This video exceeds the 2 hour duration limit"
+def upload_limit_message(limit: int) -> str:
+    label = "2 GB" if limit == DEFAULT_MAX_UPLOAD_BYTES else f"{limit:,} bytes"
+    return f"This file exceeds the {label} upload limit"
 
 
 class ProjectNotFound(Exception):
@@ -28,7 +28,7 @@ ProjectUnreadable = projectdb.ProjectUnreadable
 
 def write_json(path: Path, data: dict) -> None:
     # Swapped into place so a reader never sees a half-written document.
-    partial = path.with_suffix(".tmp")
+    partial = project_path(path.parent, path.with_suffix(".tmp").name)
     partial.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
     partial.replace(path)
 
@@ -47,27 +47,26 @@ class ProjectStore:
         self._root = settings.data_dir / "projects"
 
     def create(self, filename: str, content: BinaryIO, size: int | None = None) -> dict:
-        if size is not None and size > MAX_UPLOAD_BYTES:
-            raise media.MediaError(UPLOAD_TOO_LARGE)
+        limit = self._settings.max_upload_bytes
+        if size is not None and size > limit:
+            raise media.MediaError(upload_limit_message(limit))
         suffix = Path(filename).suffix.lower()
         if suffix not in _MEDIA_TYPES:
             raise media.MediaError(media.UNSUPPORTED)
         now = datetime.now(timezone.utc)
         project_id = f"p_{now:%Y%m%d}_{secrets.token_hex(4)}"
-        folder = self._root / project_id
+        folder = project_path(self._root, project_id)
         folder.mkdir(parents=True)
         try:
             source = folder / f"source{suffix}"
             with source.open("wb") as target:
-                remaining = MAX_UPLOAD_BYTES
+                remaining = limit
                 while block := content.read(min(1024 * 1024, remaining + 1)):
                     remaining -= len(block)
                     if remaining < 0:
-                        raise media.MediaError(UPLOAD_TOO_LARGE)
+                        raise media.MediaError(upload_limit_message(limit))
                     target.write(block)
-            info = media.probe(self._settings.ffprobe_bin, source)
-            if info.duration_sec > MAX_DURATION_SEC:
-                raise media.MediaError(DURATION_TOO_LONG)
+            info = media.probe(self._settings.ffprobe_bin, source, self._settings.max_duration_sec)
             project = {
                 "id": project_id,
                 "name": Path(filename).stem,
@@ -97,8 +96,10 @@ class ProjectStore:
         """All Projects, most recently updated first. One that cannot be read is
         listed by ID with an `unreadable` reason instead of hiding the others."""
         projects = []
+        if self._root.is_symlink():
+            return projects
         for folder in self._root.glob("p_*"):
-            if not _ID.fullmatch(folder.name) or not self._is_project(folder):
+            if not _ID.fullmatch(folder.name) or folder.is_symlink() or not self._is_project(folder):
                 continue
             try:
                 projects.append(self._read(folder))
@@ -119,8 +120,9 @@ class ProjectStore:
         """Replace top-level fields of the Project document."""
         folder = self.folder(project_id)
         with migration.lock_for(folder):
-            if (folder / migration.DATABASE).exists():
-                projectdb.write_fields(folder / migration.DATABASE, fields)
+            database = project_path(folder, migration.DATABASE)
+            if database.exists():
+                projectdb.write_fields(database, fields)
                 return
             project = {**self._read(folder), **fields}
             project["updatedAt"] = datetime.now(timezone.utc).isoformat()
@@ -128,25 +130,33 @@ class ProjectStore:
 
     @staticmethod
     def _is_project(folder: Path) -> bool:
-        return (folder / migration.DATABASE).is_file() or (folder / migration.LEGACY).is_file()
+        return any(
+            not path.is_symlink() and path.is_file()
+            for path in (folder / migration.DATABASE, folder / migration.LEGACY)
+        )
 
     @staticmethod
     def _read(folder: Path) -> dict:
+        database = project_path(folder, migration.DATABASE)
         # A database wins over legacy JSON, and a damaged one is never papered over with it.
-        if (folder / migration.DATABASE).exists():
-            return projectdb.read(folder / migration.DATABASE)
-        return _load(folder / migration.LEGACY)
+        if database.exists():
+            return projectdb.read(database)
+        return _load(project_path(folder, migration.LEGACY))
 
     def video(self, project_id: str) -> tuple[Path, str]:
         """Path and media type of the source video."""
-        path = self.folder(project_id) / self.read(project_id)["video"]["file"]
-        return path, _MEDIA_TYPES[path.suffix]
+        folder = self.folder(project_id)
+        path = source_path(folder, self._read(folder)["video"]["file"])
+        if path.suffix.lower() not in _MEDIA_TYPES:
+            raise media.MediaError(media.UNSUPPORTED)
+        return path, _MEDIA_TYPES[path.suffix.lower()]
 
     def delete(self, project_id: str) -> None:
         shutil.rmtree(self.folder(project_id))
 
     def folder(self, project_id: str) -> Path:
         folder = self._root / project_id
-        if not _ID.fullmatch(project_id) or not self._is_project(folder):
+        if (not _ID.fullmatch(project_id) or self._root.is_symlink()
+                or folder.is_symlink() or not self._is_project(folder)):
             raise ProjectNotFound(project_id)
         return folder

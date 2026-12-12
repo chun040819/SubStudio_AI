@@ -112,38 +112,9 @@ type Check = { ok: boolean; message: string }
 export type Health = { ffmpeg: Check; apiKey: Check }
 
 const BACKEND_UNREACHABLE = 'Cannot reach the SubStudio backend. Is it running?'
-const MAX_UPLOAD_BYTES = 2_000_000_000
-const MAX_DURATION_SEC = 2 * 60 * 60
-
-/** Some containers are readable by ffprobe even when the browser cannot read their metadata. */
-function localDuration(file: File): Promise<number> {
-  const video = document.createElement('video')
-  const url = URL.createObjectURL(file)
-  return new Promise((resolve) => {
-    const finish = (duration: number) => {
-      window.clearTimeout(timeout)
-      video.onloadedmetadata = null
-      video.onerror = null
-      video.removeAttribute('src')
-      video.load()
-      URL.revokeObjectURL(url)
-      resolve(duration)
-    }
-    const timeout = window.setTimeout(() => finish(NaN), 3000)
-    video.preload = 'metadata'
-    video.onloadedmetadata = () => finish(video.duration)
-    video.onerror = () => finish(NaN)
-    video.src = url
-  })
-}
 
 async function createProject(file: File, onProgress: (percent: number) => void): Promise<Project> {
-  if (file.size > MAX_UPLOAD_BYTES) throw new Error('This file exceeds the 2 GB upload limit')
   if (!/\.(mp4|mov|webm)$/i.test(file.name)) throw new Error('Only MP4, MOV or WebM video is supported')
-  const duration = await localDuration(file)
-  if (Number.isFinite(duration) && duration > MAX_DURATION_SEC) {
-    throw new Error('This video exceeds the 2 hour duration limit')
-  }
 
   const form = new FormData()
   form.append('file', file)

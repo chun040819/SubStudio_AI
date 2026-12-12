@@ -7,6 +7,7 @@ const knownDetails = new Map<string, Message>([
   ['This video exceeds the 2 hour duration limit', 'This video exceeds the 2 hour duration limit'],
   ['The upload was interrupted. Try again.', 'The upload was interrupted. Try again.'],
   ['The video could not be read; the file may be corrupt or incomplete', 'The video could not be read; the file may be corrupt or incomplete'],
+  ['This video has no audio track. Choose a video with audio', 'This video has no audio track. Choose a video with audio'],
   ['The file has no video stream', 'The file has no video stream'],
   ['This video has no audio track, so there is no speech to transcribe', 'This video has no audio track, so there is no speech to transcribe'],
   ['The iAI gateway rejected the API key', 'The service rejected the API key. Check the iAI configuration.'],

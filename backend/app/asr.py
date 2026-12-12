@@ -11,6 +11,7 @@ from pathlib import Path
 from app import cues, media
 from app.config import Settings
 from app.gateway import AIGateway, GatewayError
+from app.project_paths import project_path
 
 _CONCURRENT = 4
 _RETRIES = 3
@@ -41,12 +42,12 @@ def transcribe(
     def one(chunk: media.Chunk, requested: str | None) -> dict | None:
         name = f"{round(chunk[0] * 1000)}-{round(chunk[1] * 1000)}-{requested or 'auto'}"
         # Another model's answers must not be mixed into this run.
-        saved = cache / f"{name}-{re.sub(r'[^A-Za-z0-9]', '_', settings.asr_model)}.json"
+        saved = project_path(cache, f"{name}-{re.sub(r'[^A-Za-z0-9]', '_', settings.asr_model)}.json")
         if saved.is_file():
             return json.loads(saved.read_text("utf-8"))
         if failed.is_set():
             return None
-        piece = cache / f"{name}.mp3"
+        piece = project_path(cache, f"{name}.mp3")
         try:
             media.cut_audio(settings.ffmpeg_bin, audio, *chunk, piece)
             response = _request(gateway, piece, requested, settings.retry_delay_sec, failed)
@@ -55,7 +56,7 @@ def transcribe(
             raise
         finally:
             piece.unlink(missing_ok=True)
-        partial = saved.with_suffix(".tmp")
+        partial = project_path(cache, saved.with_suffix(".tmp").name)
         partial.write_text(json.dumps(response, ensure_ascii=False), "utf-8")
         partial.replace(saved)
         return response

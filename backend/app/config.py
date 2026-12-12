@@ -8,6 +8,8 @@ from dotenv import dotenv_values
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Served to the browser and handed to libass, so preview and burn-in share fonts.
 FONTS_DIR = REPO_ROOT / "backend" / "fonts"
+DEFAULT_MAX_UPLOAD_BYTES = 2_000_000_000
+DEFAULT_MAX_DURATION_SEC = 7_200
 FFMPEG_FULL = Path("/opt/homebrew/opt/ffmpeg-full/bin")
 
 
@@ -25,6 +27,8 @@ class Settings:
     vision_model: str = "Nkust"
     semantic_model: str = "Nkust"
     planning_model: str = "Nkust"
+    max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES
+    max_duration_sec: int = DEFAULT_MAX_DURATION_SEC
 
 
 def _default_bin(name: str) -> str:
@@ -39,8 +43,19 @@ def load_settings() -> Settings:
     def value(name: str, default: str) -> str:
         return env.get(name) or default
 
+    def positive_int(name: str, default: int) -> int:
+        try:
+            number = int(value(name, str(default)))
+        except ValueError:
+            number = 0
+        if number <= 0:
+            raise ValueError(f"{name} must be a positive integer")
+        return number
+
     data_dir = Path(value("DATA_DIR", "./data"))
     return Settings(
+        max_upload_bytes=positive_int("MAX_UPLOAD_BYTES", DEFAULT_MAX_UPLOAD_BYTES),
+        max_duration_sec=positive_int("MAX_DURATION_SEC", DEFAULT_MAX_DURATION_SEC),
         api_key=value("API_KEY", ""),
         api_base_url=value("API_BASE_URL", "https://www.iai.nkust.edu.tw/aihub/v1"),
         asr_model=value("ASR_MODEL", "Asr"),

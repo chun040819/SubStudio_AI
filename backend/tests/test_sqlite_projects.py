@@ -21,8 +21,8 @@ def revisions(settings, project_id: str) -> int:
 
 
 def test_each_new_project_has_its_own_database_and_none_is_global(client, settings, tmp_path):
-    first = upload(client, media.no_audio(tmp_path / "a.mp4")).json()
-    second = upload(client, media.no_audio(tmp_path / "b.mp4")).json()
+    first = upload(client, media.silent(tmp_path / "a.mp4")).json()
+    second = upload(client, media.silent(tmp_path / "b.mp4")).json()
 
     for project in (first, second):
         assert (folder(settings, project["id"]) / "project.db").is_file()
@@ -33,7 +33,7 @@ def test_each_new_project_has_its_own_database_and_none_is_global(client, settin
 
 
 def test_a_copied_project_folder_reopens_in_a_clean_data_root(client, settings, tmp_path):
-    project = upload(client, media.no_audio(tmp_path / "a.mp4")).json()
+    project = upload(client, media.silent(tmp_path / "a.mp4")).json()
     client.put(f"/api/projects/{project['id']}", json={"name": "Renamed"})
     # Stopped app: move the whole folder out and into a clean data root.
     backup = tmp_path / "moved" / project["id"]
@@ -131,8 +131,8 @@ def test_a_project_without_its_video_fails_to_open_and_stays_legacy(client, sett
 
 
 def test_a_damaged_database_does_not_hide_other_projects(client, settings, tmp_path):
-    good = upload(client, media.no_audio(tmp_path / "good.mp4")).json()
-    bad = upload(client, media.no_audio(tmp_path / "bad.mp4")).json()
+    good = upload(client, media.silent(tmp_path / "good.mp4")).json()
+    bad = upload(client, media.silent(tmp_path / "bad.mp4")).json()
     (folder(settings, bad["id"]) / "project.db").write_bytes(b"not a database" * 100)
 
     listed = {p["id"]: p for p in client.get("/api/projects").json()}
