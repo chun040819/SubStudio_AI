@@ -35,6 +35,8 @@ def steps(
     video = project["video"]
     if not video["hasAudio"]:
         raise media.MediaError("This video has no audio track, so there is no speech to transcribe")
+    initial = ("cues" not in project and not project.get("hasAsrRuns")
+               and project.get("originalAsr") != "unavailable")
     folder = store.folder(project_id)
     scratch = job_scratch(folder, scope) if scope else folder
     audio = project_path(scratch, "audio.mp3")
@@ -74,10 +76,7 @@ def steps(
         found, language, originals = asr.transcribe(
             settings, gateway, audio, cache, chunks, state["silences"], chosen, progress, report.check,
         )
-        provenance = {} if project.get("originalAsrFile") else {
-            "originalChunks": originals, "asrModel": settings.asr_model,
-        }
-        remember(segments=found, language=language, **provenance)
+        remember(segments=found, language=language, originalChunks=originals, asrModel=settings.asr_model)
 
     def shape(_: Report) -> None:
         silences = state["silences"]
@@ -85,29 +84,41 @@ def steps(
         remember(shaped=cues.shape(snapped, state["language"], 1, silences))
 
     def save(_: Report) -> StepResult:
-        # Allocate IDs on save, including when the Project was edited before a retry.
-        project = store.read(project_id)
-        next_number = project.get("nextCueNumber", 1)
-        shaped = [
-            {**cue, "id": cues.mint_cue_id(number)}
-            for number, cue in enumerate(state["shaped"], start=next_number)
-        ]
-        fields = {"sourceLang": state["language"], "cues": shaped, "nextCueNumber": next_number + len(shaped)}
-        if project.get("revisionId") and not project.get("originalAsrFile") and "originalChunks" in state:
-            # Publish immutable bytes before SQLite references them. A failed commit leaves an unreferenced file.
-            original = project_path(folder, f"original-asr-{secrets.token_hex(6)}.json")
-            write_json(original, {
-                "model": state["asrModel"], "language": state["language"],
-                "segments": state["segments"], "chunks": state["originalChunks"],
-            })
-            fields["originalAsrAsset"] = (original.name, projectdb.digest(original), original.stat().st_size)
+        raw_available = state.get("originalChunks") is not None
+        original = initial and raw_available
+        run_id = projectdb.ORIGINAL_ASR_ASSET if original else f"asr_{secrets.token_hex(8)}"
+        archive = project_path(folder, f"{run_id}-{secrets.token_hex(6)}.json")
+        shaped = state["shaped"]
+        write_json(archive, {
+            "model": state.get("asrModel", settings.asr_model), "language": state["language"],
+            "segments": state["segments"], "chunks": state.get("originalChunks"), "cues": shaped,
+        })
+        metadata = {
+            "model": state.get("asrModel"), "language": state["language"], "cueCount": len(shaped),
+            "rawAvailable": raw_available,
+        }
+        fields = {"asrRunAsset": (run_id, archive.name, projectdb.digest(archive),
+                                  archive.stat().st_size, metadata, original)}
+        if initial:
+            next_number = project.get("nextCueNumber", 1)
+            fields.update(
+                sourceLang=state["language"],
+                cues=[
+                    {**cue, "id": cues.mint_cue_id(number), "asrRunId": run_id}
+                    for number, cue in enumerate(shaped, start=next_number)
+                ],
+                nextCueNumber=next_number + len(shaped),
+            )
         # The cache is for resuming a failed run; generating again starts afresh.
         shutil.rmtree(cache, ignore_errors=True)
-        return StepResult(fields, None if shaped else "No speech detected")
+        message = "ASR Run ready for comparison" if shaped else "No speech detected"
+        if initial and shaped:
+            message = None
+        return StepResult(fields, message)
 
     translating = (
         translate.steps(store, gateway, project_id, translate.TranslateParams(target=params.target))
-        if params.target
+        if params.target and (initial or resume_step == "translate")
         else []
     )
     return [

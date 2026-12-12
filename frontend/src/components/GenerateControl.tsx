@@ -21,7 +21,7 @@ export function GenerateControl({ project }: { project: Project }) {
   const [target, setTarget] = useState<TargetLanguage | ''>('')
   const running = isRunning(project) || startingJob
   const noAudio = !project.video.hasAudio
-  const count = project.cues?.length ?? 0
+  const compare = Boolean(project.cues || project.hasAsrRuns || project.originalAsr)
 
   return (
     <GlassDialog>
@@ -33,21 +33,17 @@ export function GenerateControl({ project }: { project: Project }) {
           disabled={running || noAudio}
           title={noAudio ? t('This video has no audio track') : undefined}
         >
-          {t('Generate')}
+          {t(compare ? 'Regenerate ASR' : 'Generate')}
         </GlassButton>
       </GlassDialogTrigger>
       <GlassDialogContent>
-        <GlassDialogTitle>{t('Generate Cues')}</GlassDialogTitle>
+        <GlassDialogTitle>{t(compare ? 'Regenerate ASR' : 'Generate Cues')}</GlassDialogTitle>
         <form
           method="dialog"
           className="flex flex-col gap-4"
-          onSubmit={() => void generate(language, target || null)}
+          onSubmit={() => void generate(language, compare ? null : target || null)}
         >
-          {count > 0 && (
-            <p className="text-destructive text-sm">
-              {t('This replaces all {count} existing Cues, including your edits.', { count })}
-            </p>
-          )}
+          {compare && <p className="text-muted-foreground text-sm">{t('Save a separate ASR Run for comparison.')}</p>}
           <label className="flex flex-col gap-1 text-sm">
             {t('Source language')}
             <select
@@ -60,7 +56,7 @@ export function GenerateControl({ project }: { project: Project }) {
               ))}
             </select>
           </label>
-          <label className="flex flex-col gap-1 text-sm">
+          {!compare && <label className="flex flex-col gap-1 text-sm">
             {t('Translate into')}
             <select
               value={target}
@@ -72,11 +68,11 @@ export function GenerateControl({ project }: { project: Project }) {
                 <option key={value} value={value}>{t(label)}</option>
               ))}
             </select>
-          </label>
+          </label>}
           <GlassDialogFooter>
             <GlassDialogClose>{t('Cancel')}</GlassDialogClose>
             <GlassDialogClose type="submit" variant="solid" disabled={running}>
-              {t(count ? 'Replace Cues' : 'Generate')}
+              {t(compare ? 'Regenerate ASR' : 'Generate')}
             </GlassDialogClose>
           </GlassDialogFooter>
         </form>

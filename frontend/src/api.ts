@@ -111,6 +111,26 @@ export const isProjectLocked = (project: Project) => isRunning(project) && !proj
 export type PolishSuggestions = Record<string, { original: string; text: string }>
 export type PolishAction = 'accept' | 'revert'
 
+export type ASRRun = {
+  id: string
+  createdAt: string
+  model: string | null
+  language: string | null
+  cueCount: number
+  rawAvailable: boolean
+}
+
+export type ASRGroup = {
+  id: number
+  kind: 'unchanged' | 'matched' | 'split' | 'merged' | 'uncertain'
+  protected: boolean
+  before: Cue[]
+  after: Cue[]
+}
+
+export type ASRComparison = { revisionId: string; groups: ASRGroup[] }
+export type ASRApply = { mode: 'selected' | 'batch' | 'full'; groups?: number[]; confirmed?: boolean }
+
 export type Project = {
   id: string
   name: string
@@ -128,6 +148,8 @@ export type Project = {
   targetLang?: TargetLanguage | null
   cues?: Cue[]
   polishSuggestions?: PolishSuggestions
+  originalAsr?: 'unavailable'
+  hasAsrRuns?: boolean
   displayMode?: DisplayMode
   style: SubtitleStyle
   /** The last burned-in MP4, once a Render Job has finished. */
@@ -333,6 +355,16 @@ export const api = {
   stopJob: async (jobId: string, action: 'pause' | 'cancel' | 'discard'): Promise<void> => {
     await request(`/api/jobs/${jobId}/${action}`, { method: 'POST' })
   },
+  readASRRuns: async (id: string): Promise<{ originalRawAvailable: boolean; runs: ASRRun[] }> =>
+    (await request(`/api/projects/${id}/asr-runs`)).json(),
+  compareASRRun: async (id: string, runId: string, base: string, signal: AbortSignal): Promise<ASRComparison> =>
+    (await request(`/api/projects/${id}/asr-runs/${runId}/comparison?${new URLSearchParams(base ? { baseRunId: base } : {})}`, { signal })).json(),
+  applyASRRun: async (id: string, runId: string, decision: ASRApply, revisionId: string): Promise<Project> =>
+    (await request(`/api/projects/${id}/asr-runs/${runId}/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': `"${revisionId}"` },
+      body: JSON.stringify(decision),
+    })).json(),
   reviewPolish: async (id: string, action: PolishAction, suggestions: PolishSuggestions, revisionId: string): Promise<Project> =>
     (await request(`/api/projects/${id}/polish/review`, {
       method: 'POST',

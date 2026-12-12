@@ -255,11 +255,26 @@ def _document(db: sqlite3.Connection) -> dict:
     original = db.execute("select relativePath from asset where id = ?", (ORIGINAL_ASR_ASSET,)).fetchone()
     if original:
         document["originalAsrFile"] = original[0]
+    if original or db.execute("select 1 from asset where kind = 'asr-run' limit 1").fetchone():
+        document["hasAsrRuns"] = True
+    if snapshot.get("originalAsr") == "unavailable":
+        document["originalAsr"] = "unavailable"
     # A Project that never had Cues omits the field, as the JSON store did.
     if snapshot.get("hasCues"):
         document["cues"] = _read_cues(db, head)
     return {**document, "schemaVersion": SCHEMA_VERSION, "revisionId": head,
             "canUndo": bool(undo), "canRedo": bool(redo)}
+
+
+def asr_assets(path: Path) -> list[dict]:
+    with _open(path) as db:
+        return [
+            {"id": run_id, "file": file, "createdAt": created, **json.loads(metadata)}
+            for run_id, file, created, metadata in db.execute(
+                "select id, relativePath, createdAt, media from asset "
+                "where kind in ('original-asr', 'asr-run') and state = 'ready' order by rowid"
+            )
+        ]
 
 
 def read_revision(path: Path, revision: str) -> dict:
@@ -384,13 +399,20 @@ def write_fields(
                                    (changes["targetLang"], revision))
                 undo, _ = _history(db, project_id)
                 _set_history(db, project_id, [*undo, operation], [])
+        if run := fields.get("asrRunAsset"):
+            run_id, file, checksum, size, metadata, initial = run
+            db.execute(
+                "insert into asset values (?, ?, ?, ?, ?, ?, 'ready', ?)",
+                (run_id, "original-asr" if initial else "asr-run", file, checksum, size,
+                 json.dumps(metadata), _now()),
+            )
         if asset := fields.get("originalAsrAsset"):
             db.execute(
                 "insert or ignore into asset values (?, 'original-asr', ?, ?, ?, '{}', 'ready', ?)",
                 (ORIGINAL_ASR_ASSET, *asset, _now()),
             )
         metadata = {key: value for key, value in fields.items()
-                    if key != "originalAsrAsset" and key not in _MODELED
+                    if key not in {"originalAsrAsset", "asrRunAsset"} and key not in _MODELED
                     and key not in _REVISION_FIELDS and settings.get(key) != value}
         if metadata:
             db.execute(
