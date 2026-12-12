@@ -1,6 +1,9 @@
 import errno
+import hashlib
+import json
 import sqlite3
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -16,8 +19,8 @@ from app import ass, generate, media, polish, providers, render, style, subtitle
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
-from app.gateway import AIGateway, get_gateway
-from app.jobs import JobBusy, JobNotFound, JobNotRetryable, JobRunner, Step, get_runner
+from app.gateway import AIGateway, IAIGateway, get_gateway
+from app.jobs import JobBusy, JobNotFound, JobNotRetryable, JobRunner, Step, get_runner, public_job
 from app.migration import MigrationError
 from app.projects import HistoryUnavailable, ProjectNotFound, ProjectStore, ProjectUnreadable, RevisionConflict, upload_limit_message
 from app.style import SubtitleStyle
@@ -161,6 +164,8 @@ async def create_project(
 def _with_etag(response: Response, project: dict) -> dict:
     if revision := project.get("revisionId"):
         response.headers["ETag"] = f'"{revision}"'
+    if job := project.get("lastJob"):
+        return {**project, "lastJob": public_job(job)}
     return project
 
 
@@ -191,8 +196,7 @@ def open_project(
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
     """Open a Project, importing a legacy JSON one into SQLite on first open."""
-    with runner.idle(project_id):
-        project = store.open(project_id)
+    project = store.open(project_id)
     return _with_etag(response, runner.settle(store, project))
 
 
@@ -480,14 +484,33 @@ _JOB_REQUEST = TypeAdapter(JobRequest)
 def _job_steps(
     project_id: str, request: JobRequest, settings: Settings, store: ProjectStore, gateway: AIGateway,
     resume_step: str | None = None,
+    scope: str | None = None,
 ) -> list[Step]:
     if isinstance(request, GenerateJob):
-        return generate.steps(settings, store, gateway, project_id, request.params, resume_step)
+        return generate.steps(settings, store, gateway, project_id, request.params, resume_step, scope)
     if isinstance(request, TranslateJob):
         return translate.steps(store, gateway, project_id, request.params)
     if isinstance(request, PolishJob):
         return polish.steps(store, gateway, project_id)
     return render.steps(settings, store, project_id, request.params)
+
+
+def _job_dependency(request: JobRequest, settings: Settings) -> str:
+    dependencies = []
+    if isinstance(request, GenerateJob):
+        dependencies.extend((settings.api_base_url, settings.asr_model))
+    if isinstance(request, (TranslateJob, PolishJob)) or (
+        isinstance(request, GenerateJob) and request.params.target
+    ):
+        dependencies.extend((settings.api_base_url, settings.llm_model))
+    return hashlib.sha256(json.dumps(dependencies).encode()).hexdigest()
+
+
+def _job_settings(settings: Settings, gateway: AIGateway) -> Settings:
+    if isinstance(gateway, IAIGateway):
+        return replace(settings, asr_model=gateway.asr_model, llm_model=gateway.translation_model)
+    registry = providers.ProviderRegistry(settings)
+    return replace(settings, asr_model=registry.model("asr"), llm_model=registry.model("translation"))
 
 
 @app.post("/api/projects/{project_id}/jobs", status_code=202)
@@ -499,29 +522,40 @@ def start_job(
     gateway: AIGateway = Depends(get_gateway),
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
+    settings = _job_settings(settings, gateway)
     return {"jobId": runner.start(
         store, project_id, request.type, request.params.model_dump(),
-        lambda: _job_steps(project_id, request, settings, store, gateway),
+        _job_dependency(request, settings),
+        lambda scope: _job_steps(project_id, request, settings, store, gateway, scope=scope),
     )}
 
 
-@app.post("/api/jobs/{job_id}/retry", status_code=202)
-def retry_job(
+@app.post("/api/jobs/{job_id}/{action}")
+def control_job(
     job_id: str,
+    action: Literal["retry", "resume", "pause", "cancel", "discard"],
+    response: Response,
     settings: Settings = Depends(get_settings),
     store: ProjectStore = Depends(get_store),
     gateway: AIGateway = Depends(get_gateway),
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
-    def build(project: dict) -> list[Step]:
+    if action in ("pause", "cancel", "discard"):
+        return runner.control(store, job_id, action)
+
+    settings = _job_settings(settings, gateway)
+
+    def build(project: dict) -> tuple[list[Step], str]:
         job = project["lastJob"]
         try:
             request = _JOB_REQUEST.validate_python(job)
         except ValidationError:
             raise JobNotRetryable("The saved Job settings are no longer supported; start a new Job") from None
-        return _job_steps(project["id"], request, settings, store, gateway, job["step"])
+        steps = _job_steps(project["id"], request, settings, store, gateway, job["step"], job.get("_scope"))
+        return steps, _job_dependency(request, settings)
 
-    return {"jobId": runner.retry(store, job_id, build)}
+    response.status_code = 202
+    return {"jobId": runner.restart(store, job_id, action, build)}
 
 
 @app.get("/api/jobs/{job_id}")

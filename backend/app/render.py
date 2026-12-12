@@ -1,20 +1,16 @@
 """The Render Job: burn the Project's ASS subtitles into an MP4 at the source resolution."""
 
+import secrets
 from pathlib import Path
 
 from pydantic import BaseModel
 
 from app import ass, media
 from app.config import FONTS_DIR, Settings
-from app.jobs import JobError, Report, Step
-from app.project_paths import project_path
+from app.jobs import JobError, Report, Step, StepResult
+from app.project_paths import project_path, render_outputs
 from app.projects import ProjectStore
 from app.subtitles import DisplayMode
-
-SUBTITLES_FILE = "render.ass"
-VIDEO_FILE = "render.mp4"
-PARTIAL_FILE = "render.part.mp4"
-
 
 class RenderNotFound(Exception):
     pass
@@ -31,14 +27,18 @@ def steps(settings: Settings, store: ProjectStore, project_id: str, params: Rend
     if not media.has_subtitles_filter(settings.ffmpeg_bin):
         raise media.ToolMissingError(media.NO_LIBASS)
 
-    def run(report: Report) -> str | None:
+    def run(report: Report) -> StepResult:
         project = store.read(project_id)
         mode = params.displayMode or project.get("displayMode") or "original"
         folder = store.folder(project_id)
-        subtitles = project_path(folder, SUBTITLES_FILE)
+        scope = report.scope or secrets.token_hex(6)
+        subtitles = project_path(folder, "render.ass")
         # The very text the ASS download serves.
         subtitles.write_text(ass.render(project, mode), "utf-8")
-        partial = project_path(folder, PARTIAL_FILE)
+        partial, finished = render_outputs(folder, scope)
+        result = StepResult({"render": {"file": finished.name, "displayMode": mode}})
+        if report.saved("render") and finished.is_file():
+            return result
         shown = -1
 
         def progress(share: float) -> None:
@@ -56,12 +56,14 @@ def steps(settings: Settings, store: ProjectStore, project_id: str, params: Rend
                 partial, project["video"]["durationSec"], progress,
             )
         except (media.MediaError, media.ToolMissingError) as error:
-            partial.unlink(missing_ok=True)
             raise JobError(str(error)) from None
-        # Swapped in whole, so a download never gets a half-written video.
-        partial.replace(project_path(folder, VIDEO_FILE))
-        store.update(project_id, render={"file": VIDEO_FILE, "displayMode": mode})
-        return None
+        else:
+            # Swapped in whole, so a download never gets a half-written video.
+            partial.replace(finished)
+            report.checkpoint("render", True, progress=1, message="Rendering (100%)")
+            return result
+        finally:
+            partial.unlink(missing_ok=True)
 
     return [Step("render", "Rendering", run)]
 
@@ -70,7 +72,9 @@ def video(store: ProjectStore, project_id: str) -> tuple[Path, DisplayMode]:
     """The last rendered MP4 and the Display Mode it shows."""
     project = store.read(project_id)
     rendered = project.get("render")
-    path = project_path(store.folder(project_id), VIDEO_FILE)
-    if not rendered or not path.is_file():
+    if not rendered:
+        raise RenderNotFound("No rendered video yet; run Render first")
+    path = project_path(store.folder(project_id), rendered["file"])
+    if not path.is_file():
         raise RenderNotFound("No rendered video yet; run Render first")
     return path, rendered["displayMode"]

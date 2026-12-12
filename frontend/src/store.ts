@@ -7,6 +7,7 @@ import {
   type Cue,
   type Health,
   type JobType,
+  type JobAction,
   type Project,
   type ProjectEdit,
   type SourceLanguage,
@@ -42,7 +43,7 @@ type State = {
   reviewPolish: (action: PolishAction, suggestions: PolishSuggestions) => Promise<void>
   /** Burn the subtitles of the current Display Mode into an MP4. */
   render: () => Promise<void>
-  retry: () => Promise<void>
+  controlJob: (action: JobAction) => Promise<void>
   /** 'saving' covers both the 1 s debounce and the request in flight. */
   saveState: 'saved' | 'saving' | 'failed'
   /** Change the open Project's name, Cues, Display Mode or Subtitle Style; saved 1 s after the last edit. */
@@ -293,10 +294,22 @@ export const useStore = create<State>((set, get) => ({
   },
   render: () =>
     startJob(get, set, { type: 'render', params: { displayMode: get().current?.displayMode ?? 'original' } }),
-  retry: async () => {
-    const job = get().current?.lastJob
-    if (job?.status === 'failed' && job.params) {
-      await submitJob(get, set, job.type, () => api.retryJob(job.id))
+  controlJob: async (action) => {
+    const current = get().current
+    const job = current?.lastJob
+    if (!job || get().startingJob) return
+    if (action === 'retry' || action === 'resume') {
+      await submitJob(get, set, job.type, () => api.continueJob(job.id, action))
+      return
+    }
+    set({ startingJob: true, error: null })
+    try {
+      await api.stopJob(job.id, action)
+      if (current.id === get().current?.id) await get().refresh()
+    } catch (error) {
+      if (current.id === get().current?.id) set({ error: message(error) })
+    } finally {
+      set({ startingJob: false })
     }
   },
   refresh: async () => {
@@ -310,7 +323,9 @@ export const useStore = create<State>((set, get) => ({
       // A Job that cannot be read (e.g. replaced from another tab) falls back to the Project.
       const job = polling ? await api.readJob(current.lastJob!.id).catch(() => null) : null
       // The finished Job's Cues live in the Project document.
-      const next = job?.status === 'running' ? { ...current, lastJob: job } : await api.readProject(current.id)
+      const next = job && (job.status === 'running' || job.status === 'pausing')
+        ? { ...current, lastJob: job }
+        : await api.readProject(current.id)
       // Unsaved edits are newer than what the server holds.
       if (stale() || revision !== startedRevision || get().saveState !== 'saved') return
       // A successful poll clears the error left by an earlier failed one.

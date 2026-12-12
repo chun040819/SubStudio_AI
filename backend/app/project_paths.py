@@ -15,6 +15,14 @@ def project_path(folder: Path, name: str) -> Path:
     return path
 
 
+def job_scratch(folder: Path, scope: str) -> Path:
+    return project_path(folder, f"job-{scope}")
+
+
+def render_outputs(folder: Path, scope: str) -> tuple[Path, Path]:
+    return project_path(folder, f"render-{scope}.part.mp4"), project_path(folder, f"render-{scope}.mp4")
+
+
 def source_path(folder: Path, name: str) -> Path:
     source = project_path(folder, name)
     if not source.is_file() or source.stat().st_size == 0:

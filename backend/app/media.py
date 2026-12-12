@@ -287,14 +287,17 @@ def burn_in(
     ]
     try:
         with TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as errors:
-            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, text=True)
-            assert process.stdout is not None
-            for line in process.stdout:
-                key, _, value = line.strip().partition("=")
-                # out_time_us is in microseconds; "N/A" before the first frame.
-                if key == "out_time_us" and value.lstrip("-").isdigit() and length > 0:
-                    on_progress(min(max(int(value) / 1e6 / length, 0.0), 1.0))
-            process.wait()
+            with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, text=True) as process:
+                assert process.stdout is not None
+                try:
+                    for line in process.stdout:
+                        key, _, value = line.strip().partition("=")
+                        # out_time_us is in microseconds; "N/A" before the first frame.
+                        if key == "out_time_us" and value.lstrip("-").isdigit() and length > 0:
+                            on_progress(min(max(int(value) / 1e6 / length, 0.0), 1.0))
+                except BaseException:
+                    process.kill()
+                    raise
             errors.seek(0)
             message = errors.read().strip()
     except OSError:

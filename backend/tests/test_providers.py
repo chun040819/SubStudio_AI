@@ -84,7 +84,12 @@ def test_real_calls_use_the_chosen_model(settings):
     from app.gateway import IAIGateway
     from app.providers import ProviderRegistry
 
-    ProviderRegistry(settings).assign("translation", "Other")
+    registry = ProviderRegistry(settings)
+    registry.assign("translation", "Other")
+    gateway = IAIGateway(settings)
 
-    assert IAIGateway(settings)._model("translation") == "Other"
-    assert IAIGateway(settings)._model("asr") == "Asr"
+    registry.assign("translation", "New model")
+
+    assert gateway.translation_model == "Other"
+    assert gateway.asr_model == "Asr"
+    assert IAIGateway(settings).translation_model == "New model"

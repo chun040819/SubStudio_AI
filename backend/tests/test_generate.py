@@ -6,7 +6,6 @@ from fastapi.testclient import TestClient
 from openai import OpenAI
 
 from app.gateway import GatewayError, IAIGateway, get_gateway
-from app.jobs import JobRunner, get_runner
 from app.main import app
 from tests.project_api import update_project
 from tests import media_fixtures as media
@@ -133,26 +132,9 @@ def test_a_running_job_reports_its_step_and_blocks_other_jobs_and_deletion(clien
     assert finish(client, job_id)["status"] == "done"
 
 
-def test_a_job_cut_off_by_a_restart_is_reported_as_failed(client, gateway, tmp_path):
-    project = new_project(client, tmp_path)
-    gateway.release.clear()
-    job_id = start(client, project).json()["jobId"]
-    original_runner = app.dependency_overrides[get_runner]
-    restarted = JobRunner()
-    app.dependency_overrides[get_runner] = lambda: restarted
-    try:
-        job = client.get(f"/api/jobs/{job_id}").json()
-        assert job["status"] == "failed"
-        assert "retry it" in job["error"]
-    finally:
-        gateway.release.set()
-        app.dependency_overrides[get_runner] = original_runner
-        finish(client, job_id)
-
-
 @pytest.mark.parametrize(
     "http_status, reason, attempts",
-    [(401, "rejected the API key", 1), (None, "check the network", 4), (503, "HTTP 503", 4)],
+    [(401, "rejected the API key", 1), (None, "check the network", 3), (503, "HTTP 503", 3)],
     ids=["wrong-key", "network-failure", "gateway-5xx"],
 )
 def test_a_gateway_failure_fails_the_job_with_its_reason(

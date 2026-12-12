@@ -2,6 +2,7 @@ import json
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -53,7 +54,8 @@ class FakeGateway:
             raise self.probe_errors[key]
         return self.probe_results.get(key, ProbeOutcome("verified", f"{capability} probe passed"))
 
-    def complete_json(self, system: str, user: str) -> str:
+    def complete_json(self, system: str, user: str, before_request: Callable[[], None]) -> str:
+        before_request()
         request = json.loads(user)
         self.llm_requests.append(request)
         if self.llm_script:
