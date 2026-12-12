@@ -51,7 +51,8 @@ def review(store: ProjectStore, project_id: str, decision: Review) -> dict:
             if cue.get("translation"):
                 cue["translationStale"] = True
         del remaining[cue_id]
-    store.update(project_id, cues=cues, polishSuggestions=remaining)
+    store.update(project_id, expected=project.get("revisionId"), actor="user", kind="polish",
+                 cues=cues, polishSuggestions=remaining)
     return store.read(project_id)
 
 

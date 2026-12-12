@@ -84,6 +84,17 @@ def steps(
             {**cue, "id": cues.mint_cue_id(number)}
             for number, cue in enumerate(state["shaped"], start=next_number)
         ]
+        original = project_path(folder, "original-asr.json")
+        if not original.exists():
+            # Keep the first available ASR output separate from editable Cues and retry state.
+            responses = {
+                item.name: json.loads(project_path(cache, item.name).read_text("utf-8"))
+                for item in sorted(cache.glob("*.json"))
+            }
+            write_json(original, {
+                "model": settings.asr_model, "language": state["language"],
+                "segments": state["segments"], "chunks": responses,
+            })
         # The cache is for resuming a failed run; generating again starts afresh.
         shutil.rmtree(cache, ignore_errors=True)
         return StepResult(

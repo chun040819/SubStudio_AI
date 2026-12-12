@@ -151,12 +151,12 @@ class JobRunner:
                 if index + 1 < len(steps):
                     following = steps[index + 1]
                     next_job.update(step=following.name, message=following.message)
-                    store.update(project_id, lastJob=next_job, **fields)
+                    store.update(project_id, kind=job["type"], lastJob=next_job, **fields)
                     job.update(next_job)
                 else:
                     next_job.update(status="done", progress=1, message=next_job.pop("completionMessage", "Done"))
                     with self._lock:
-                        store.update(project_id, lastJob=next_job, **fields)
+                        store.update(project_id, kind=job["type"], lastJob=next_job, **fields)
                         self._active = None
                     return
         except JobError as error:

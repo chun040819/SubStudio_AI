@@ -18,7 +18,7 @@ from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
 from app.gateway import AIGateway, get_gateway
 from app.jobs import JobBusy, JobNotFound, JobNotRetryable, JobRunner, Step, get_runner
 from app.migration import MigrationError
-from app.projects import ProjectNotFound, ProjectStore, ProjectUnreadable, upload_limit_message
+from app.projects import ProjectNotFound, ProjectStore, ProjectUnreadable, RevisionConflict, upload_limit_message
 from app.style import SubtitleStyle
 
 app = FastAPI(title="SubStudio AI")
@@ -37,6 +37,7 @@ app.add_exception_handler(media.MediaError, _error(422))
 app.add_exception_handler(media.ToolMissingError, _error(503))
 app.add_exception_handler(ProjectNotFound, _error(404))
 app.add_exception_handler(ProjectUnreadable, _error(422))
+app.add_exception_handler(RevisionConflict, _error(409))
 app.add_exception_handler(MigrationError, _error(500))
 app.add_exception_handler(JobNotFound, _error(404))
 app.add_exception_handler(render.RenderNotFound, _error(404))
@@ -191,6 +192,7 @@ class CueEdit(BaseModel):
 
 
 class ProjectEdit(BaseModel):
+    baseRevision: str | None = Field(default=None, min_length=1)
     name: str | None = Field(default=None, min_length=1, max_length=200)
     cues: list[CueEdit] | None = None
     restoreCueFlags: bool = False
@@ -227,7 +229,7 @@ def _merge_cues(project: dict, edits: list[CueEdit], restore_flags: bool) -> tup
             not restore_flags or edit.translationEdited is None
         ):
             cue["translationEdited"] = cue["translation"] is not None
-        merged.append(cue)
+        merged.append({**before, **cue})
     return merged, next_number
 
 
@@ -250,8 +252,24 @@ def save_project(
             fields["displayMode"] = edit.displayMode
         if edit.style is not None:
             fields["style"] = style.normalized(edit.style)
-        store.update(project_id, **fields)
-    return store.read(project_id)
+        store.update(project_id, expected=edit.baseRevision or project.get("revisionId"), actor="user", **fields)
+        return store.read(project_id)
+
+
+class HistoryMove(BaseModel):
+    baseRevision: str = Field(min_length=1)
+
+
+@app.post("/api/projects/{project_id}/history/{direction}")
+def move_history(
+    project_id: str,
+    direction: Literal["undo", "redo"],
+    move: HistoryMove,
+    store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    with runner.idle(project_id):
+        return store.move_history(project_id, direction, move.baseRevision)
 
 
 @app.delete("/api/projects/{project_id}", status_code=204)

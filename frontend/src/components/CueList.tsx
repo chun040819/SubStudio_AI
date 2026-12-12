@@ -63,8 +63,8 @@ export function CueList({ cues, locked, sourceLang, targetLang }: ListProps) {
   const edit = useStore((s) => s.edit)
   const undo = useStore((s) => s.undo)
   const redo = useStore((s) => s.redo)
-  const canUndo = useStore((s) => s.pastCues.length > 0)
-  const canRedo = useStore((s) => s.futureCues.length > 0)
+  const canUndo = useStore((s) => !!s.current?.canUndo || s.saveState === 'saving')
+  const canRedo = useStore((s) => !!s.current?.canRedo && s.saveState === 'saved')
   const translate = useStore((s) => s.translate)
   const time = usePlayhead()
   const active = cues.find((cue) => time >= cue.start && time < cue.end)?.id

@@ -102,6 +102,9 @@ export type Project = {
   lastJob?: Job
   /** 0 while the Project is still a legacy JSON one; 1 once it lives in SQLite. */
   schemaVersion?: number
+  revisionId?: string
+  canUndo?: boolean
+  canRedo?: boolean
   /** Set on a list entry whose Project cannot be read; it carries only an ID and name. */
   unreadable?: string
 }
@@ -180,19 +183,26 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, suggestions }),
     })).json(),
-  saveProject: async (id: string, edit: ProjectEdit, restoreCueFlags = false): Promise<Project> => {
+  saveProject: async (id: string, edit: ProjectEdit, baseRevision?: string): Promise<Project> => {
     const cues = edit.cues?.map(({ translationStale, translationEdited, ...cue }) => ({
       ...cue,
       id: isNewCue(cue) ? null : cue.id,
-      ...(restoreCueFlags && { translationStale, translationEdited }),
+      translationStale,
+      translationEdited,
     }))
     const response = await request(`/api/projects/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...edit, cues, restoreCueFlags }),
+      body: JSON.stringify({ ...edit, cues, baseRevision, restoreCueFlags: true }),
     })
     return response.json()
   },
+  moveHistory: async (id: string, direction: 'undo' | 'redo', baseRevision: string): Promise<Project> =>
+    (await request(`/api/projects/${id}/history/${direction}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseRevision }),
+    })).json(),
   readJob: async (jobId: string): Promise<Job> => (await request(`/api/jobs/${jobId}`)).json(),
   deleteProject: async (id: string): Promise<void> => {
     await request(`/api/projects/${id}`, { method: 'DELETE' })
