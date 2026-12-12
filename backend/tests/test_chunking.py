@@ -123,7 +123,7 @@ def test_at_most_four_chunks_are_in_flight(client, gateway, tmp_path):
 
 def test_progress_follows_the_chunks_that_are_done(client, gateway, tmp_path):
     # The last Chunk keeps failing, so the Job stops with two of three done.
-    gateway.failures = {11: [GatewayError("Gateway error", retryable=True)] * 4}
+    gateway.failures = {11: [GatewayError("Gateway error", retryable=True)] * 3}
     gateway.delay = 0.1
 
     job, _ = generate(client, project_with(client, tmp_path, THREE_CHUNKS), "en")
@@ -132,13 +132,13 @@ def test_progress_follows_the_chunks_that_are_done(client, gateway, tmp_path):
     assert job["progress"] == pytest.approx(2 / 3)
 
 
-def test_a_transient_failure_is_retried_three_times(client, gateway, tmp_path):
-    gateway.failures = {6: [GatewayError("busy", retryable=True)] * 3}
+def test_a_transient_failure_is_retried_twice(client, gateway, tmp_path):
+    gateway.failures = {6: [GatewayError("busy", retryable=True)] * 2}
 
     job, _ = generate(client, project_with(client, tmp_path, ((6, 0.5),)), "en")
 
     assert job["status"] == "done", job
-    assert len(gateway.requests) == 4
+    assert len(gateway.requests) == 3
 
 
 def test_a_rejected_key_is_not_retried(client, gateway, tmp_path):
@@ -151,8 +151,8 @@ def test_a_rejected_key_is_not_retried(client, gateway, tmp_path):
 
 
 @pytest.mark.parametrize("language", ["auto", "en"])
-def test_generating_again_after_a_failure_only_requests_unfinished_chunks(client, gateway, tmp_path, language):
-    gateway.failures = {11: [GatewayError("Gateway error", retryable=True)] * 4}
+def test_generating_again_after_a_failure_starts_a_new_run(client, gateway, tmp_path, language):
+    gateway.failures = {11: [GatewayError("Gateway error", retryable=True)] * 3}
     gateway.delay = 0.1
     project = project_with(client, tmp_path, THREE_CHUNKS)
     job, _ = generate(client, project, language)
@@ -162,13 +162,13 @@ def test_generating_again_after_a_failure_only_requests_unfinished_chunks(client
 
     assert finish(client, start(client, project, language).json()["jobId"])["status"] == "done"
 
-    assert {length for length, _ in gateway.requests} == {21, 20, 11} - done
+    assert {length for length, _ in gateway.requests} == {21, 20, 11}
     assert 11 not in done
 
 
 def test_retry_after_restart_skips_completed_steps_and_cached_chunks(client, gateway, settings, tmp_path):
     gateway.transcript = segments((1, 3, "Caption."))
-    gateway.failures = {11: [GatewayError("The iAI gateway returned HTTP 503", retryable=True)] * 4}
+    gateway.failures = {11: [GatewayError("The iAI gateway returned HTTP 503", retryable=True)] * 3}
     gateway.delay = 0.1
     project = project_with(client, tmp_path, THREE_CHUNKS)
     job, _ = generate(client, project, "en")

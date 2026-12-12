@@ -64,11 +64,10 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str) -> list[Step
         cues = sorted(project.get("cues") or [], key=lambda cue: cue["start"])
         originals = {cue["id"]: cue["text"] for cue in cues if cue["text"].strip()}
 
-        def progress(done: int, total: int) -> None:
-            report(done / total, f"Polishing ({done}/{total} batches)")
-
         try:
-            found, unanswered = suggest_text(gateway, cues, list(originals), _SYSTEM, progress, allow_empty=True)
+            found, unanswered = suggest_text(
+                gateway, cues, list(originals), _SYSTEM, report, "Polishing", allow_empty=True,
+            )
         except GatewayError as error:
             raise JobError(str(error)) from None
         if unanswered:

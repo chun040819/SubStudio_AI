@@ -27,13 +27,13 @@ const completions = new Map<string, Message>([
 
 function Retry({ job, cueCount }: { job: Job; cueCount: number }) {
   const { t } = useI18n()
-  const retry = useStore((s) => s.retry)
+  const controlJob = useStore((s) => s.controlJob)
   const startingJob = useStore((s) => s.startingJob)
   const replacesCues = job.type === 'generate' && job.step !== 'translate' && cueCount > 0
 
   if (!replacesCues) {
     return (
-      <GlassButton size="sm" material="tinted" disabled={startingJob} onClick={() => void retry()}>
+      <GlassButton size="sm" material="tinted" disabled={startingJob} onClick={() => void controlJob('retry')}>
         {t('Retry')}
       </GlassButton>
     )
@@ -50,7 +50,7 @@ function Retry({ job, cueCount }: { job: Job; cueCount: number }) {
         </GlassDialogTitle>
         <GlassDialogFooter>
           <GlassDialogClose>{t('Cancel')}</GlassDialogClose>
-          <GlassDialogClose variant="destructive" onClick={() => void retry()}>{t('Retry')}</GlassDialogClose>
+          <GlassDialogClose variant="destructive" onClick={() => void controlJob('retry')}>{t('Retry')}</GlassDialogClose>
         </GlassDialogFooter>
       </GlassDialogContent>
     </GlassDialog>
@@ -60,11 +60,19 @@ function Retry({ job, cueCount }: { job: Job; cueCount: number }) {
 /** Step and progress of the Project's last Job, drawn over the preview. */
 export function JobStatus({ job, cueCount }: { job: Job; cueCount: number }) {
   const { t } = useI18n()
+  const controlJob = useStore((s) => s.controlJob)
+  const startingJob = useStore((s) => s.startingJob)
   if (job.status === 'done' && job.message === 'Done') return null
-  const running = job.status === 'running'
+  const recoverable = job.status === 'paused' || job.status === 'interrupted'
+  const showProgress = job.status === 'running' || job.status === 'pausing' || recoverable
+  const statuses: Partial<Record<Job['status'], Message>> = {
+    pausing: 'Pausing', paused: 'Paused', interrupted: 'Interrupted', cancelled: 'Job cancelled',
+  }
   const percent = Math.round(job.progress * 100)
-  const message = running ? steps.get(job.step) ?? 'Starting' : completions.get(job.message) ?? 'Job complete'
-  const fraction = running ? job.message.match(/\((\d+\/\d+)(?: batches)?\)$/)?.[1] : undefined
+  const message = statuses[job.status] ?? (showProgress
+    ? steps.get(job.step) ?? 'Starting'
+    : completions.get(job.message) ?? 'Job complete')
+  const fraction = showProgress ? job.message.match(/\((\d+\/\d+)(?: batches)?\)$/)?.[1] : undefined
 
   return (
     <div className="bg-popover/95 text-popover-foreground pointer-events-none absolute inset-x-4 top-4 z-10 max-h-[80%] overflow-auto rounded-xl border p-3 text-sm has-[details[open]]:pointer-events-auto">
@@ -75,12 +83,28 @@ export function JobStatus({ job, cueCount }: { job: Job; cueCount: number }) {
         </div>
       ) : (
         <>
-          <p role="status">
-            {t(message)}
-            {fraction && ` (${fraction})`}
-            {running && ` — ${percent}%`}
-          </p>
-          {running && <progress aria-label={t(message)} className="mt-2 h-2 w-full" value={job.progress} max={1} />}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p role="status">
+              {t(message)}
+              {fraction && ` (${fraction})`}
+              {showProgress && ` — ${percent}%`}
+            </p>
+            {showProgress && (
+              <div className="pointer-events-auto flex gap-2">
+                {job.status === 'running' && (
+                  <GlassButton size="sm" disabled={startingJob} onClick={() => void controlJob('pause')}>{t('Pause')}</GlassButton>
+                )}
+                {recoverable && job.params && (
+                  <GlassButton size="sm" disabled={startingJob} onClick={() => void controlJob('resume')}>{t('Resume')}</GlassButton>
+                )}
+                <GlassButton size="sm" disabled={startingJob}
+                  onClick={() => void controlJob(recoverable ? 'discard' : 'cancel')}>
+                  {t(recoverable ? 'Discard job' : 'Cancel job')}
+                </GlassButton>
+              </div>
+            )}
+          </div>
+          {showProgress && <progress aria-label={t(message)} className="mt-2 h-2 w-full" value={job.progress} max={1} />}
         </>
       )}
     </div>

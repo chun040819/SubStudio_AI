@@ -1,15 +1,15 @@
 """The Translate Job: ID-locked, context-aware batches that fill in Translations."""
 
+import hashlib
 import json
 from collections import Counter
-from collections.abc import Callable
 from typing import Literal
 
 from pydantic import BaseModel
 
 from app.cues import to_taiwan
 from app.gateway import AIGateway, GatewayError
-from app.jobs import JobError, Report, Step
+from app.jobs import JobError, Report, Step, StepResult
 from app.projects import ProjectStore
 
 Target = Literal["zh-TW", "en", "ja", "ko"]
@@ -65,7 +65,8 @@ def suggest_text(
     ordered: list[dict],
     chosen: list[str],
     system: str,
-    on_progress: Callable[[int, int], None],
+    report: Report,
+    label: str,
     *,
     request_fields: dict[str, str] | None = None,
     allow_empty: bool = False,
@@ -81,8 +82,13 @@ def suggest_text(
     def text_of(cue: dict) -> dict:
         return {"id": cue["id"], "text": cue["text"]}
 
+    fingerprint = hashlib.sha256(json.dumps(
+        [system, request_fields, [text_of(cue) for cue in ordered], picked], ensure_ascii=False,
+    ).encode()).hexdigest()
+
     def request(ids: list[str]) -> bool:
         """Ask for these Cues, keep what comes back, and say whether it was all of them."""
+        report.check()
         first, last = position[ids[0]], position[ids[-1]]
         payload = {
             **(request_fields or {}),
@@ -96,12 +102,23 @@ def suggest_text(
         return exact
 
     for done, batch in enumerate(batches, start=1):
+        report.check()
+        key = f"{fingerprint}:{done}"
+        progress = done / len(batches)
+        message = f"{label} ({done}/{len(batches)} batches)"
+        if (saved := report.saved(key)) is not None:
+            results.update(saved)
+            continue
         # The whole batch once more, then each Cue still missing on its own.
         if not request(batch) and not request(batch):
             for cue_id in [i for i in batch if i not in results]:
                 if not request([cue_id]):
                     unanswered.append(cue_id)
-        on_progress(done, len(batches))
+        if all(cue_id in results for cue_id in batch):
+            report.checkpoint(key, {cue_id: results[cue_id] for cue_id in batch},
+                              progress=progress, message=message)
+        else:
+            report(progress, message)
     return results, unanswered
 
 
@@ -117,24 +134,21 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: Tran
         edited = cue.get("translationEdited") and cue.get("translation")
         return params.overwriteEdited or not edited
 
-    def run(report: Report) -> str | None:
-        project = store.read(project_id)
+    def run(report: Report) -> StepResult:
+        project = {**store.read(project_id), **report.fields}
         ordered = sorted(project.get("cues") or [], key=lambda c: c["start"])
         chosen = [c["id"] for c in ordered if wanted(c)]
         # Translations kept in another language no longer match the target.
         retargeted = project.get("targetLang") not in (None, params.target)
 
-        def progress(done: int, total: int) -> None:
-            report(done / total, f"Translating ({done}/{total} batches)")
-
         try:
             found, unanswered = suggest_text(
-                gateway, ordered, chosen, _system(params.target), progress, request_fields={"target": params.target},
+                gateway, ordered, chosen, _system(params.target), report, "Translating",
+                request_fields={"target": params.target},
             )
         except GatewayError as error:
             raise JobError(str(error)) from None
-        # Read again: only Translations change, onto the Cues as they are now.
-        latest = store.read(project_id).get("cues") or []
+        latest = [dict(cue) for cue in project.get("cues") or []]
         for cue in latest:
             if cue["id"] in found:
                 text = found[cue["id"]].strip()
@@ -145,13 +159,10 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: Tran
                 )
             elif retargeted and cue.get("translation") and cue["id"] not in unanswered:
                 cue["translationStale"] = True
-        store.update(project_id, expected=project.get("revisionId"), kind="translate",
-                     cues=latest, targetLang=params.target)
+        fields = {"cues": latest, "targetLang": params.target}
         if unanswered:
-            raise JobError(f"The LLM gave no usable translation for Cue {', '.join(unanswered)}; try again")
-        if not chosen:
-            # With no Cues at all, Generate has already said there was no speech.
-            return "Nothing to translate" if ordered else None
-        return None
+            return StepResult(fields, error=f"The LLM gave no usable translation for Cue {', '.join(unanswered)}; try again")
+        # With no Cues at all, Generate has already said there was no speech.
+        return StepResult(fields, "Nothing to translate" if ordered and not chosen else None)
 
     return [Step("translate", "Translating", run)]

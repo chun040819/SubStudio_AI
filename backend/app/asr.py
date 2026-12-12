@@ -14,7 +14,7 @@ from app.gateway import AIGateway, GatewayError
 from app.project_paths import project_path
 
 _CONCURRENT = 4
-_RETRIES = 3
+_RETRIES = 2
 # A Chunk with less sound than this is silence; sending it only invites hallucinations.
 _MIN_SPEECH_SEC = 0.1
 
@@ -27,6 +27,7 @@ def transcribe(
     silences: list[media.Silence],
     language: str | None,
     on_progress: Callable[[int, int], None],
+    check: Callable[[], None],
 ) -> tuple[list[dict], str | None, list[dict]]:
     """Segments on the whole audio's clock, and the language they are in.
 
@@ -50,7 +51,7 @@ def transcribe(
         piece = project_path(cache, f"{name}.mp3")
         try:
             media.cut_audio(settings.ffmpeg_bin, audio, *chunk, piece)
-            response = _request(gateway, piece, requested, settings.retry_delay_sec, failed)
+            response = _request(gateway, piece, requested, settings.retry_delay_sec, failed, check)
         except BaseException:
             failed.set()
             raise
@@ -67,6 +68,7 @@ def transcribe(
 
     locked = language
     while locked is None and pending:
+        check()
         chunk = pending.pop(0)
         response = one(chunk, None)
         assert response is not None  # Nothing runs alongside, so nothing else has failed.
@@ -79,31 +81,36 @@ def transcribe(
     requested = locked if locked and len(locked) == 2 else None
     errors: list[BaseException] = []
     with ThreadPoolExecutor(_CONCURRENT) as pool:
-        futures = {pool.submit(one, chunk, requested): chunk for chunk in pending}
-        for future in as_completed(futures):
-            error = future.exception()
-            if error:
-                errors.append(error)
-            elif (response := future.result()) is not None:
-                done(futures[future], response)
-    if errors:
-        raise errors[0]
+        for offset in range(0, len(pending), _CONCURRENT):
+            check()
+            batch = pending[offset : offset + _CONCURRENT]
+            futures = {pool.submit(one, chunk, requested): chunk for chunk in batch}
+            for future in as_completed(futures):
+                error = future.exception()
+                if error:
+                    errors.append(error)
+                elif (response := future.result()) is not None:
+                    done(futures[future], response)
+            if errors:
+                raise errors[0]
     originals = [{"chunk": chunk, "response": response} for chunk, response in sorted(responses.items())]
     return _merge(responses), locked, originals
 
 
 def _request(
-    gateway: AIGateway, piece: Path, language: str | None, delay: float, failed: threading.Event
+    gateway: AIGateway, piece: Path, language: str | None, delay: float, failed: threading.Event,
+    check: Callable[[], None],
 ) -> dict:
-    for attempt in range(_RETRIES):
+    for attempt in range(_RETRIES + 1):
+        check()
         try:
             return gateway.transcribe(piece, language)
         except GatewayError as error:
             # Once another Chunk has given up, waiting here only delays the report.
-            if not error.retryable or failed.is_set():
+            if attempt == _RETRIES or not error.retryable or failed.is_set():
                 raise
         time.sleep(delay * 2**attempt)
-    return gateway.transcribe(piece, language)
+    raise AssertionError("ASR attempts exhausted")
 
 
 def _has_speech(chunk: media.Chunk, silences: list[media.Silence]) -> bool:

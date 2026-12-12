@@ -29,15 +29,17 @@ def steps(
     project_id: str,
     params: GenerateParams,
     resume_step: str | None = None,
+    scope: str | None = None,
 ) -> list[Step]:
     project = store.read(project_id)
     video = project["video"]
     if not video["hasAudio"]:
         raise media.MediaError("This video has no audio track, so there is no speech to transcribe")
     folder = store.folder(project_id)
-    audio = project_path(folder, "audio.mp3")
-    cache = project_path(folder, "chunks")
-    checkpoint = project_path(folder, "generate-state.json")
+    scratch = project_path(folder, f"job-{scope}") if scope else folder
+    audio = project_path(scratch, "audio.mp3")
+    cache = project_path(scratch, "chunks")
+    checkpoint = project_path(scratch, "generate-state.json")
     chosen = None if params.language == "auto" else params.language
     state: dict = {}
     if resume_step in ("chunk", "transcribe", "shape", "save"):
@@ -51,13 +53,14 @@ def steps(
         write_json(checkpoint, state)
 
     def extract(_report: Report) -> None:
+        scratch.mkdir(exist_ok=True)
         source, _ = store.video(project_id)
         media.extract_audio(settings.ffmpeg_bin, source, audio)
 
     def detect_silence(_: Report) -> None:
         length = media.duration(settings.ffprobe_bin, audio)
         silences = media.detect_silences(settings.ffmpeg_bin, audio, length)
-        (project_path(folder, "silences.json")).write_text(json.dumps(silences), "utf-8")
+        project_path(folder, "silences.json").write_text(json.dumps(silences), "utf-8")
         remember(length=length, silences=silences)
 
     def chunk(_: Report) -> None:
@@ -69,7 +72,7 @@ def steps(
 
         chunks = [(start, end) for start, end in state["chunks"]]
         found, language, originals = asr.transcribe(
-            settings, gateway, audio, cache, chunks, state["silences"], chosen, progress
+            settings, gateway, audio, cache, chunks, state["silences"], chosen, progress, report.check,
         )
         provenance = {} if project.get("originalAsrFile") else {
             "originalChunks": originals, "asrModel": settings.asr_model,

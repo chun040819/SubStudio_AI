@@ -19,7 +19,7 @@ export const byStart = (a: Cue, b: Cue) => a.start - b.start
 export type Job = {
   id: string
   type: JobType
-  status: 'running' | 'done' | 'failed'
+  status: 'running' | 'pausing' | 'paused' | 'interrupted' | 'cancelled' | 'done' | 'failed'
   step: string
   progress: number
   message: string
@@ -29,6 +29,7 @@ export type Job = {
 }
 
 export type JobType = 'generate' | 'translate' | 'polish' | 'render'
+export type JobAction = 'retry' | 'resume' | 'pause' | 'cancel' | 'discard'
 export type SourceLanguage = 'auto' | 'zh' | 'en' | 'ja' | 'ko'
 export type TargetLanguage = 'zh-TW' | 'en' | 'ja' | 'ko'
 export const TARGET_LANGUAGES = [
@@ -73,7 +74,8 @@ export type TranslateParams = {
   overwriteEdited?: boolean
 }
 
-export const isRunning = (project: Project) => project.lastJob?.status === 'running'
+export const isRunning = (project: Project) =>
+  project.lastJob?.status === 'running' || project.lastJob?.status === 'pausing'
 
 export type PolishSuggestions = Record<string, { original: string; text: string }>
 export type PolishAction = 'accept' | 'revert'
@@ -251,8 +253,11 @@ export const api = {
     })
     return response.json()
   },
-  retryJob: async (jobId: string): Promise<{ jobId: string }> =>
-    (await request(`/api/jobs/${jobId}/retry`, { method: 'POST' })).json(),
+  continueJob: async (jobId: string, action: 'retry' | 'resume'): Promise<{ jobId: string }> =>
+    (await request(`/api/jobs/${jobId}/${action}`, { method: 'POST' })).json(),
+  stopJob: async (jobId: string, action: 'pause' | 'cancel' | 'discard'): Promise<void> => {
+    await request(`/api/jobs/${jobId}/${action}`, { method: 'POST' })
+  },
   reviewPolish: async (id: string, action: PolishAction, suggestions: PolishSuggestions, revisionId: string): Promise<Project> =>
     (await request(`/api/projects/${id}/polish/review`, {
       method: 'POST',
