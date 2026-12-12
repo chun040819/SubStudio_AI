@@ -69,7 +69,10 @@ export function DraftPanel({
           review={(selection) => void run(async () => {
             setPreview(await api.previewDraft(id, active, selection))
           })}
-          clear={() => setPreview(null)}
+          selectChanges={(selection) => {
+            setPreview(null)
+            void run(() => api.selectDraftChanges(id, active, selection))
+          }}
           commit={() => preview && void run(async () => {
             await api.commitDraft(id, preview.identity)
             await refresh()
@@ -100,7 +103,7 @@ export function DraftPanel({
   )
 }
 
-function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review, clear, commit }: {
+function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review, selectChanges, commit }: {
   draft: Draft
   preview: DraftPreview | null
   cues?: Cue[]
@@ -108,13 +111,10 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
   stale: boolean
   revalidate: () => void
   review: (selected: string[]) => void
-  clear: () => void
+  selectChanges: (selected: string[]) => void
   commit: () => void
 }) {
   const { t } = useI18n()
-  const [excluded, setExcluded] = useState(() => draft.cutIntervals
-    .map((_, index) => `cut-${index}`).filter((id) => draft.selectedCutIds && !draft.selectedCutIds.includes(id)))
-  const [includeTranslations, setIncludeTranslations] = useState(true)
   if (stale) {
     return <GlassButton size="sm" disabled={disabled} onClick={revalidate}>{t('Revalidate draft')}</GlassButton>
   }
@@ -122,8 +122,11 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
   const candidates = draft.cutIntervals.map((cut, index) => ({
     cut, id: `cut-${index}`, range: `${cut.start}:${cut.end}`,
   }))
-  const selected = candidates.filter(({ id }) => !excluded.includes(id)).map(({ id }) => id)
-  if (draft.translationProposal && includeTranslations) selected.push('translations')
+  const selected = draft.selectedCutIds ? [...draft.selectedCutIds] : candidates.map(({ id }) => id)
+  if (draft.translationProposal && (draft.includeTranslations ?? true)) selected.push('translations')
+  const toggle = (id: string) => selectChanges(
+    selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id],
+  )
   const intervals = (cuts: CutInterval[]) => cuts.map(({ start, end }) => `${start}–${end} s`).join(', ')
   const affected = new Set(preview?.affectedIds)
 
@@ -132,23 +135,18 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
       <fieldset className="grid gap-1" disabled={disabled}>
         <legend className="font-medium">{t('Review draft changes')}</legend>
         {candidates.map(({ cut, id, range }) => {
-          const checked = !excluded.includes(id)
+          const checked = selected.includes(id)
           return (
             <label key={range} className="flex items-center gap-2">
-              <input type="checkbox" checked={checked} onChange={() => {
-                setExcluded(checked ? [...excluded, id] : excluded.filter((value) => value !== id))
-                clear()
-              }} />
+              <input type="checkbox" checked={checked} onChange={() => toggle(id)} />
               {intervals([cut])}
             </label>
           )
         })}
         {draft.translationProposal && (
           <label className="flex items-center gap-2">
-            <input type="checkbox" checked={includeTranslations} onChange={(event) => {
-              setIncludeTranslations(event.target.checked)
-              clear()
-            }} />
+            <input type="checkbox" checked={selected.includes('translations')}
+              onChange={() => toggle('translations')} />
             {t('Include draft translations')}
           </label>
         )}

@@ -121,7 +121,10 @@ export type ProjectEdit = { name?: string; cues?: Cue[]; displayMode?: DisplayMo
 
 export type CutInterval = { start: number; end: number }
 
-type TranslationProposal = { targetLang: TargetLanguage; cues: Cue[] }
+type TranslationProposal = {
+  targetLang: TargetLanguage
+  cues: Pick<Cue, 'id' | 'text' | 'translation' | 'translationEdited' | 'translationStale'>[]
+}
 
 export type Draft = {
   id: string
@@ -131,6 +134,7 @@ export type Draft = {
   retainedPauseSec: number
   cutIntervals: CutInterval[]
   selectedCutIds?: string[]
+  includeTranslations?: boolean
   translationProposal?: TranslationProposal
   evidence: { id: string; kind: string; file: string }[]
 }
@@ -225,6 +229,8 @@ export const api = {
       },
       body: JSON.stringify({ expectedDraftVersion: draft.version, currentRevision }),
     })).json(),
+  selectDraftChanges: (id: string, draft: Draft, selectedChangeIds: string[]) =>
+    draftRequest(id, `/${draft.id}/selection`, 'PUT', { expectedDraftVersion: draft.version, selectedChangeIds }),
   previewDraft: async (id: string, draft: Draft, selectedChangeIds: string[]): Promise<DraftPreview> =>
     (await request(`/api/projects/${id}/drafts/${draft.id}/preview`, {
       method: 'POST',

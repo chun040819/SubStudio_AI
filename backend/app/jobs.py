@@ -189,8 +189,9 @@ class JobRunner:
                         if step.name not in ("translate", "polish", "render"):
                             raise JobNotRetryable("The Project changed since this Job started. Start a new Job.")
                         job.pop("_checkpoints", None)
-                    job["_revision"] = project.get("revisionId")
-                    job["_inputs"] = inputs
+                    if not job.get("draftId"):
+                        job["_revision"] = project.get("revisionId")
+                        job["_inputs"] = inputs
                     self._launch(store, project["id"], job, steps[index:], restarting=True)
                     return job_id
             raise JobNotRetryable("The saved step is no longer available. Start a new Job.")

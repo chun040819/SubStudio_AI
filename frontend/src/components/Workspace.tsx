@@ -109,7 +109,7 @@ export function Workspace({ project }: { project: Project }) {
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {!hasAudio && <span className="text-muted-foreground text-xs">{t('This video has no audio track')}</span>}
           <GenerateControl project={project} />
-          <TranslateControl project={project} draft={drafts.active} />
+          <TranslateControl project={project} draft={drafts.active} loadingDraft={drafts.busy} />
           <PolishControl key={project.id} project={project} locked={locked} />
           <ExportMenu project={project} />
           <LanguageControl />

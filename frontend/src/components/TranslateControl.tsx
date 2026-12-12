@@ -6,7 +6,7 @@ import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
 /** Top-bar Translate button: translates every Cue into one target language. */
-export function TranslateControl({ project, draft }: { project: Project; draft?: Draft }) {
+export function TranslateControl({ project, draft, loadingDraft }: { project: Project; draft?: Draft; loadingDraft: boolean }) {
   const { t } = useI18n()
   const translate = useStore((s) => s.translate)
   const startingJob = useStore((s) => s.startingJob)
@@ -14,7 +14,7 @@ export function TranslateControl({ project, draft }: { project: Project; draft?:
   const [overwrite, setOverwrite] = useState(false)
   const cues = project.cues ?? []
   const edited = cues.filter((cue) => cue.translationEdited && cue.translation).length
-  const disabled = startingJob || isRunning(project) || cues.length === 0 || Boolean(draft && draft.baseRevisionId !== project.revisionId)
+  const disabled = loadingDraft || startingJob || isRunning(project) || cues.length === 0 || Boolean(draft && draft.baseRevisionId !== project.revisionId)
 
   return (
     <GlassDialog onOpenChange={(open) => {

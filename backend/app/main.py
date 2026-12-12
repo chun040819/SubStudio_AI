@@ -226,12 +226,15 @@ class DraftEdit(BaseModel):
     cutIntervals: list[DraftCut] | None = None
 
 
-class DraftPreviewRequest(BaseModel):
+class DraftChangeSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expectedDraftVersion: int = Field(ge=1)
-    baseRevision: str
     selectedChangeIds: list[str]
+
+
+class DraftPreviewRequest(DraftChangeSelection):
+    baseRevision: str
 
 
 class DraftRevalidation(BaseModel):
@@ -285,6 +288,15 @@ def edit_draft(
 @app.delete("/api/projects/{project_id}/drafts/{draft_id}")
 def discard_draft(project_id: str, draft_id: str, store: ProjectStore = Depends(get_store)) -> dict:
     return store.drafts(project_id).discard(draft_id)
+
+
+@app.put("/api/projects/{project_id}/drafts/{draft_id}/selection")
+def save_draft_selection(
+    project_id: str, draft_id: str, selection: DraftChangeSelection, store: ProjectStore = Depends(get_store),
+) -> dict:
+    return store.drafts(project_id).select_changes(
+        draft_id, selection.expectedDraftVersion, selection.selectedChangeIds,
+    )
 
 
 @app.post("/api/projects/{project_id}/drafts/{draft_id}/preview")
@@ -465,7 +477,7 @@ class GenerateJob(ProjectJob):
 class TranslateJob(BaseModel):
     type: Literal["translate"]
     params: translate.TranslateParams
-    draftId: str | None = None
+    draftId: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = None
 
 
 class RenderJob(ProjectJob):

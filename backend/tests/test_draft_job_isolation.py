@@ -37,6 +37,9 @@ def test_draft_job_keeps_its_base_across_another_drafts_commit(
     a = client.patch(a_path, json={"version": a["version"], "cutIntervals": [
         {"start": 0.1, "end": 0.2}, {"start": 0.3, "end": 0.4},
     ]}).json()["drafts"][-1]
+    chosen = client.put(f"{a_path}/selection", json={"expectedDraftVersion": a["version"], "selectedChangeIds": ["cut-0"]})
+    assert chosen.json()["drafts"][-1]["selectedCutIds"] == ["cut-0"]
+    assert start({**a, "id": " "}, "en").status_code == 422
     old_approval = preview(client, a_path, a, ["cut-0"])["identity"]
     entered = threading.Event()
     release = threading.Event()
