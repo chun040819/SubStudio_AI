@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from app.gateway import GatewayError
 from tests.project_api import update_project
 from tests.test_generate import finish, new_project, segments
@@ -206,3 +208,16 @@ def test_changing_the_target_marks_kept_manual_edits_stale(client, gateway, tmp_
 
     assert same["cues"][0]["translationStale"] is False
     assert (other["cues"][0]["translation"], other["cues"][0]["translationStale"]) == ("Mine", True)
+
+@pytest.mark.parametrize("target", ["en", "ja"])
+def test_incomplete_reply_preserves_existing_translations(client, gateway, tmp_path, target):
+    project = with_cues(client, tmp_path, count=2)
+    _, translated = translate(client, project, "en")
+    first = translated["cues"][0]["id"]
+    gateway.llm_script = [reply((first, "replace")), reply((first, "replace")), "{}"]
+
+    failed, stored = translate(client, translated, target)
+
+    assert failed["status"] == "failed"
+    assert stored["targetLang"] == "en"
+    assert stored["cues"] == translated["cues"]

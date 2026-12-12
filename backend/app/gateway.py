@@ -6,14 +6,19 @@ import struct
 import time
 import zlib
 from collections.abc import Callable
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from fastapi import Depends
-from openai import APIError, APIStatusError, AuthenticationError, OpenAI, omit
+from openai import APIError, APIStatusError, AuthenticationError, DefaultHttpxClient, OpenAI, omit
 
 from app.config import Settings, get_settings
+
+
+if TYPE_CHECKING:
+    from app.project_ai import ProjectAI
 
 
 class GatewayError(Exception):
@@ -40,8 +45,14 @@ def _reason(error: APIError) -> str:
 
 def _transient(error: APIError) -> bool:
     if isinstance(error, APIStatusError):
-        return error.status_code >= 500 or error.status_code in (408, 429)
+        return error.status_code >= 500 or error.status_code == 408
     return True
+
+
+def _failure(error: APIError) -> GatewayError:
+    if isinstance(error.__cause__, GatewayError):
+        return error.__cause__
+    return GatewayError(_reason(error), _transient(error))
 
 
 @dataclass(frozen=True)
@@ -96,9 +107,11 @@ class AIGateway(Protocol):
         Raises GatewayError when the outcome is unknown (outage, key, rate limit)."""
         ...
 
-    def transcribe(self, audio: Path, language: str | None) -> dict:
+    def transcribe(self, audio: Path, language: str | None, *, duration: float = 0) -> dict:
         """`verbose_json` for one audio file; `language` None means detect."""
         ...
+
+    def record_cache_hit(self, task: Literal["asr", "translation"]) -> None: ...
 
     def complete_json(self, system: str, user: str, before_request: Callable[[], None]) -> str:
         """The LLM's reply, asked for as a JSON object; not checked to be one."""
@@ -110,10 +123,11 @@ def _outcome(ok: bool, passed: str, failed: str) -> ProbeOutcome:
 
 
 class IAIGateway:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, project_ai: "ProjectAI | None" = None) -> None:
         from app.providers import ProviderRegistry  # providers imports this module
 
         self._settings = settings
+        self._project_ai = project_ai
         registry = ProviderRegistry(settings)
         self.asr_model = registry.model("asr")
         self.translation_model = registry.model("translation")
@@ -128,42 +142,72 @@ class IAIGateway:
             return KeyStatus(False, _reason(error))
         return KeyStatus(True, "API key accepted")
 
-    def transcribe(self, audio: Path, language: str | None) -> dict:
+    def for_project(self, scope: "ProjectAI") -> "IAIGateway":
+        gateway = copy(self)
+        gateway._project_ai = scope
+        return gateway
+
+    def _scope(self) -> "ProjectAI":
+        if self._project_ai is None:
+            raise GatewayError("Project consent is required for AI requests")
+        return self._project_ai
+
+    def transcribe(self, audio: Path, language: str | None, *, duration: float = 0) -> dict:
+        from app.project_ai import Destination, record_tokens
+
         if not self._settings.api_key:
             raise GatewayError(_NO_KEY)
-        client = self._client(timeout=60, max_retries=0)
+        scope = self._scope()
+        destination = Destination(self._settings.api_base_url, self.asr_model)
         try:
-            with audio.open("rb") as handle:
-                response = client.audio.transcriptions.create(
-                    model=self.asr_model,
-                    file=handle,
-                    response_format="verbose_json",
-                    language=language or omit,
-                )
+            with scope.request("asr", destination, "audio", audio_seconds=duration) as (admit, usage):
+                with audio.open("rb") as handle, self._client(timeout=60, max_retries=0, admit=admit) as client:
+                    response = client.audio.transcriptions.create(
+                        model=self.asr_model,
+                        file=handle,
+                        response_format="verbose_json",
+                        language=language or omit,
+                    )
+                # Some gateway versions send duration as a string.
+                transcript = response.model_dump(warnings=False)
+                tokens = transcript.get("usage")
+                record_tokens(usage, tokens if isinstance(tokens, dict) else None)
+                return transcript
         except APIError as error:
-            raise GatewayError(_reason(error), _transient(error)) from None
-        # The gateway sends `duration` as a string, which the SDK model warns about.
-        return response.model_dump(warnings=False)
+            raise _failure(error) from None
+
+    def record_cache_hit(self, task: Literal["asr", "translation"]) -> None:
+        from app.project_ai import Destination
+
+        model = self.asr_model if task == "asr" else self.translation_model
+        self._scope().record(Destination(self._settings.api_base_url, model), {"cacheHits": 1})
 
     def complete_json(self, system: str, user: str, before_request: Callable[[], None]) -> str:
+        from app.project_ai import Destination, record_tokens
+
         if not self._settings.api_key:
             raise GatewayError(_NO_KEY)
-        with self._client(timeout=120, max_retries=0) as client:
-            for attempt in range(3):
-                before_request()
-                try:
-                    response = client.chat.completions.create(
-                        model=self.translation_model,
-                        messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                        response_format={"type": "json_object"},
-                        temperature=0.2,
-                    )
+        scope = self._scope()
+        destination = Destination(self._settings.api_base_url, self.translation_model)
+        for attempt in range(3):
+            before_request()
+            try:
+                with scope.request("translation", destination, "subtitleText") as (admit, usage):
+                    with self._client(timeout=120, max_retries=0, admit=admit) as client:
+                        response = client.chat.completions.create(
+                            model=self.translation_model,
+                            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                            response_format={"type": "json_object"},
+                            temperature=0.2,
+                        )
+                    record_tokens(usage, response.usage.model_dump() if response.usage else None)
                     return response.choices[0].message.content or ""
-                except APIError as error:
-                    if attempt == 2 or not _transient(error):
-                        raise GatewayError(_reason(error), _transient(error)) from None
-                before_request()
-                time.sleep(self._settings.retry_delay_sec * 2**attempt)
+            except APIError as error:
+                failure = _failure(error)
+                if attempt == 2 or not failure.retryable:
+                    raise failure from None
+            before_request()
+            time.sleep(self._settings.retry_delay_sec * 2**attempt)
         raise AssertionError("LLM attempts exhausted")
 
     def probe(self, model: str, capability: str) -> ProbeOutcome:
@@ -211,12 +255,17 @@ class IAIGateway:
             ok = False
         return _outcome(ok, "Made a valid native tool call", "No valid native tool call was returned")
 
-    def _client(self, timeout: float, max_retries: int) -> OpenAI:
+    def _client(self, timeout: float, max_retries: int, admit: Callable[[], None] | None = None) -> OpenAI:
+        def before_send(_request: object) -> None:
+            if admit is not None:
+                admit()
+
         return OpenAI(
             api_key=self._settings.api_key,
             base_url=self._settings.api_base_url,
             timeout=timeout,
             max_retries=max_retries,
+            http_client=DefaultHttpxClient(follow_redirects=False, event_hooks={"request": [before_send]}),
         )
 
 

@@ -18,6 +18,16 @@ const knownDetails = new Map<string, Message>([
 ])
 
 function describe(detail: string): Message | undefined {
+  if (/^Allow (audio|subtitleText|ocrText|images) for .+ in this Project's AI permissions$/.test(detail)) {
+    return 'Allow this data type in AI permissions to continue.'
+  }
+  if (detail === 'The AI destination changed; reload AI permissions') {
+    return 'The AI destination changed. Refresh AI permissions.'
+  }
+  if (detail === "The AI destination changed; check this Project's AI permissions and start a new Job") {
+    return 'The AI destination changed. Check AI permissions and start a new job.'
+  }
+  if (detail === 'The iAI gateway returned HTTP 429') return 'The AI provider returned a rate limit.'
   if (/^Upload failed \(HTTP \d{3}\)$/.test(detail)) return 'Upload failed'
   if (/^Request failed \(HTTP \d{3}\)$/.test(detail)) return 'Request failed'
   return knownDetails.get(detail)

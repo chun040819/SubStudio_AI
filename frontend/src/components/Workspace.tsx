@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { isRunning, isProjectLocked, type Cue, type DraftPreview, type Project } from '@/api'
+import { ProjectAIPanel } from '@/components/ProjectAIPanel'
 import { DraftPanel } from '@/components/DraftPanel'
 import { CueTimeline } from '@/components/CueTimeline'
 import { CueList } from '@/components/CueList'
@@ -136,6 +137,7 @@ export function Workspace({ project }: { project: Project }) {
         </main>
 
         <aside className="flex flex-col gap-6 overflow-y-auto border-l p-4">
+          <ProjectAIPanel key={project.id} project={project} />
           <DraftPanel project={project} drafts={drafts} lockedDraftId={lockedDraftId} locked={locked} preview={preview} setPreview={setReview} />
           <DisplayModeToggle project={project} locked={locked} />
           <StylePanel project={project} locked={locked} />

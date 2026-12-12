@@ -69,7 +69,7 @@ def test_opening_a_legacy_project_imports_it_as_one_revision(client, settings, t
     for key in ("id", "name", "video", "style", "cues", "sourceLang", "targetLang", "displayMode",
                 "nextCueNumber", "polishSuggestions", "createdAt", "updatedAt"):
         assert body[key] == one[key], key
-    assert body["schemaVersion"] == 1
+    assert body["schemaVersion"] == 2
     assert revisions(settings, one["id"]) == 1
     mine = folder(settings, one["id"])
     assert (mine / "project.json").read_bytes() == original
@@ -163,3 +163,17 @@ def test_saving_a_migrated_project_writes_only_the_database(client, settings, tm
     assert (folder(settings, one["id"]) / "project.json").read_bytes() == original
     assert client.get(f"/api/projects/{one['id']}").json()["name"] == "Edited"
     assert client.post(f"/api/projects/{one['id']}/open").json()["name"] == "Edited"
+
+def test_sqlite_v1_upgrade_preserves_the_revision_and_starts_without_grants(client, settings, tmp_path):
+    video = upload(client, media.silent(tmp_path / "old.mp4")).json()
+    project_id = video["id"]
+    path = f"/api/projects/{project_id}"
+    with sqlite3.connect(folder(settings, project_id) / "project.db") as db:
+        db.executescript("drop table ai_usage; drop table ai_grant; pragma user_version = 1;")
+
+    response = client.get(f"{path}/ai")
+    assert response.status_code == 200, response.text
+    assert all(item["grants"] == [] for item in response.json()["destinations"])
+    assert response.json()["usage"] == []
+    assert client.get(path).json() == video
+    assert revisions(settings, project_id) == 1

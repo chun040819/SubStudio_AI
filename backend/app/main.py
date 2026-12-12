@@ -13,9 +13,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, StringConstraints, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import ass, generate, media, polish, providers, render, style, subtitles, timeline, translate
+from app import ass, generate, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
@@ -103,6 +103,28 @@ def probe_provider(
     gateway: AIGateway = Depends(get_gateway),
 ) -> dict:
     return registry.probe(task, gateway)
+
+
+class AIGrant(BaseModel):
+    allowed: StrictBool
+
+
+@app.get("/api/projects/{project_id}/ai")
+def read_project_ai(
+    project_id: str, store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
+) -> dict:
+    return project_ai.ProjectAI(store.ai_database(project_id), settings).describe()
+
+
+@app.put("/api/projects/{project_id}/ai/grants/{destination_id}/{kind}")
+def set_project_ai_grant(
+    project_id: str, destination_id: str, kind: project_ai.DataType, grant: AIGrant,
+    store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
+) -> dict:
+    scope = project_ai.ProjectAI(store.ai_database(project_id), settings)
+    if not scope.set_grant(destination_id, kind, grant.allowed):
+        raise HTTPException(409, "The AI destination changed; reload AI permissions")
+    return scope.describe()
 
 
 @app.get("/api/styles")
@@ -556,6 +578,8 @@ def _job_steps(
     resume_step: str | None = None,
     scope: str | None = None,
 ) -> list[Step]:
+    if not isinstance(request, RenderJob) and isinstance(gateway, IAIGateway):
+        gateway = gateway.for_project(project_ai.ProjectAI(store.ai_database(project_id), settings))
     if isinstance(request, GenerateJob):
         return generate.steps(settings, store, gateway, project_id, request.params, resume_step, scope)
     if isinstance(request, TranslateJob):
