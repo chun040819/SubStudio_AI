@@ -147,6 +147,20 @@ export type ProjectEdit = { name?: string; cues?: Cue[]; displayMode?: DisplayMo
 
 export type CutInterval = { start: number; end: number }
 
+type TimelineRange = { startUs: number; endUs: number }
+type TimelineSelection = { ranges: TimelineRange[]; timeBase?: 'source' | 'preview' }
+type TimelineAction = 'trim' | 'keep' | 'remove' | 'restore'
+type TimelineEdit = TimelineSelection & { action: TimelineAction }
+type TimelineMapping = {
+  revisionId: string | null
+  segments: { source: TimelineRange; preview: TimelineRange }[]
+}
+export type Timeline = TimelineMapping & {
+  sourceDurationSec: number
+  previewDurationSec: number
+  cutIntervals: CutInterval[]
+}
+
 type TranslationProposal = {
   targetLang: TargetLanguage
   cues: Pick<Cue, 'id' | 'text' | 'translation' | 'translationEdited' | 'translationStale'>[]
@@ -160,13 +174,17 @@ export type Draft = {
   retainedPauseSec: number
   cutIntervals: CutInterval[]
   selectedCutIds?: string[]
+  timelineStep?: { action: TimelineAction; sourceRangesUs: [number, number][] }
   includeTranslations?: boolean
   translationProposal?: TranslationProposal
   evidence: { id: string; kind: string; file: string }[]
 }
 
 export type DraftState = { activeDraftId: string | null; drafts: Draft[] }
-export type DraftEdit = Pick<Draft, 'name' | 'version' | 'retainedPauseSec' | 'cutIntervals'>
+export type DraftEdit = Pick<Draft, 'version'> & Partial<Pick<Draft, 'name' | 'retainedPauseSec'>> & (
+  | { cutIntervals?: CutInterval[]; timelineEdit?: never }
+  | { cutIntervals?: never; timelineEdit: TimelineEdit }
+)
 
 type DraftApproval = {
   draftId: string
@@ -246,6 +264,13 @@ export const api = {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ allowed }),
+    })).json(),
+  readTimeline: async (id: string): Promise<Timeline> => (await request(`/api/projects/${id}/timeline`)).json(),
+  mapTimeline: async (id: string, selection: TimelineSelection): Promise<TimelineMapping> =>
+    (await request(`/api/projects/${id}/timeline/map`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(selection),
     })).json(),
   readDrafts: (id: string) => draftRequest(id),
   createDraft: (id: string, name: string) => draftRequest(id, '', 'POST', { name }),

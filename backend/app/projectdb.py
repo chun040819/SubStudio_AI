@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from app import timeline
 from app.project_paths import project_path
 from app import style as styles
 
@@ -455,6 +456,15 @@ create table if not exists draft_review (
 )
 """
 
+_DRAFT_TIMELINE_SCHEMA = """
+create table if not exists draft_timeline (
+    draftId text primary key references draft_edit_plan(id) on delete cascade,
+    step text not null
+)
+"""
+
+_TIMELINE_CHANGE = "timeline"
+
 _DRAFT_APPROVAL_SCHEMA = """
 create table if not exists draft_approval (
     id text primary key, projectId text not null, draftId text not null,
@@ -521,6 +531,7 @@ class Drafts:
             # Schema v1 Projects predate drafts. Install the additive table on first use.
             db.execute(_DRAFT_SCHEMA)
             db.execute(_DRAFT_REVIEW_SCHEMA)
+            db.execute(_DRAFT_TIMELINE_SCHEMA)
             yield db
 
     @staticmethod
@@ -553,6 +564,11 @@ class Drafts:
                     draft["includeTranslations"] = bool(include)
                 if proposal is not None:
                     draft["translationProposal"] = json.loads(proposal)
+        if db.execute("select 1 from sqlite_schema where name = 'draft_timeline'").fetchone():
+            steps = dict(db.execute("select draftId, step from draft_timeline"))
+            for draft in drafts:
+                if step := steps.get(draft["id"]):
+                    draft["timelineStep"] = json.loads(step)
         return {"activeDraftId": active, "drafts": drafts}
 
     @staticmethod
@@ -651,6 +667,10 @@ class Drafts:
                     "select ?, selectedCuts, includeTranslations, translationProposal from draft_review where draftId = ?",
                     (draft_id, source),
                 )
+                db.execute(
+                    "insert into draft_timeline (draftId, step) select ?, step from draft_timeline where draftId = ?",
+                    (draft_id, source),
+                )
             db.execute("update project set activeDraftId = ?", (draft_id,))
             return self._state(db)
 
@@ -678,10 +698,26 @@ class Drafts:
                 media, = db.execute(
                     "select asset.media from project join asset on asset.id = project.sourceAssetId"
                 ).fetchone()
-                next_cuts = json.dumps(_draft_cuts(changes["cutIntervals"], json.loads(media)["durationSec"]))
-                if next_cuts != cuts:
+                duration = json.loads(media)["durationSec"]
+                if any(cut["end"] > duration for cut in changes["cutIntervals"]):
+                    raise InvalidDraft("Cut intervals must lie within the source video")
+                next_cuts = json.dumps(_draft_cuts(changes["cutIntervals"], duration))
+                removed_step = db.execute("delete from draft_timeline where draftId = ?", (draft_id,)).rowcount
+                if next_cuts != cuts or removed_step:
                     db.execute("update draft_review set selectedCuts = null where draftId = ?", (draft_id,))
                 cuts = next_cuts
+            if edit := changes.get("timelineEdit"):
+                project = _document(db)
+                base, _, _ = self._review_draft(db, draft_id, version)
+                if base != project["revisionId"]:
+                    raise DraftConflict("Revalidate the draft before editing the timeline")
+                step = timeline.Timeline.from_project(project).plan(edit["action"], edit["ranges"], edit["timeBase"])
+                db.execute(
+                    "insert into draft_timeline values (?, ?) on conflict(draftId) do update set step = excluded.step",
+                    (draft_id, json.dumps(step)),
+                )
+                db.execute("update draft_review set selectedCuts = null where draftId = ?", (draft_id,))
+                cuts = "[]"
             db.execute(
                 "update draft_edit_plan set name = ?, version = version + 1, retainedPauseSec = ?, "
                 "cutIntervals = ? where id = ?",
@@ -707,7 +743,7 @@ class Drafts:
             return self._state(db)
 
     @staticmethod
-    def _review_draft(db: sqlite3.Connection, draft_id: str, version: int) -> tuple[str, list[dict]]:
+    def _review_draft(db: sqlite3.Connection, draft_id: str, version: int) -> tuple[str, list[dict], dict | None]:
         row = db.execute(
             "select baseRevisionId, version, cutIntervals from draft_edit_plan where id = ?", (draft_id,),
         ).fetchone()
@@ -716,7 +752,8 @@ class Drafts:
         base, current_version, cuts = row
         if version != current_version:
             raise DraftConflict("The draft changed. Request a fresh preview")
-        return base, json.loads(cuts)
+        step = db.execute("select step from draft_timeline where draftId = ?", (draft_id,)).fetchone()
+        return base, json.loads(cuts), json.loads(step[0]) if step else None
 
     def revalidate(self, draft_id: str, version: int, expected: str, request_key: str) -> dict:
         with self._write() as db:
@@ -727,7 +764,7 @@ class Drafts:
             project = _document(db)
             _require_head(project["revisionId"], expected)
             self._require_unlocked(db, draft_id)
-            base, cuts = self._review_draft(db, draft_id, version)
+            base, cuts, _ = self._review_draft(db, draft_id, version)
             # The currently supported proposals depend only on immutable source time.
             # Preview recalculates their impact against the new head's cuts and Cues.
             _draft_cuts(cuts, project["video"]["durationSec"])
@@ -748,9 +785,9 @@ class Drafts:
     def select_changes(self, draft_id: str, version: int, selection: list[str]) -> dict:
         with self._write() as db:
             self._require_unlocked(db, draft_id)
-            _, cuts = self._review_draft(db, draft_id, version)
+            _, cuts, step = self._review_draft(db, draft_id, version)
             proposal = self._translation_proposal(db, draft_id)
-            _validate_draft_selection(cuts, selection, proposal)
+            _validate_draft_selection(cuts, selection, proposal, step)
             self._save_selection(db, draft_id, selection, proposal)
             return self._state(db)
 
@@ -762,7 +799,7 @@ class Drafts:
             "insert into draft_review (draftId, selectedCuts, includeTranslations) values (?, ?, ?) "
             "on conflict(draftId) do update set selectedCuts = excluded.selectedCuts, "
             "includeTranslations = excluded.includeTranslations",
-            (draft_id, json.dumps([key for key in selection if key.startswith("cut-")]),
+            (draft_id, json.dumps([key for key in selection if key.startswith("cut-") or key == _TIMELINE_CHANGE]),
              int("translations" in selection) if proposal else None),
         )
 
@@ -774,11 +811,11 @@ class Drafts:
                 return replay
             project = _document(db)
             self._require_unlocked(db, draft_id)
-            draft_base, cuts = self._review_draft(db, draft_id, version)
+            draft_base, cuts, step = self._review_draft(db, draft_id, version)
             if base != project["revisionId"] or base != draft_base:
                 raise DraftConflict("Revalidate the draft against the current Project before previewing")
             proposal = self._translation_proposal(db, draft_id)
-            preview = _draft_preview(project, cuts, selection, proposal)
+            preview = _draft_preview(project, cuts, selection, proposal, step, self.path.parent)
             identity = _approval_binding(draft_id, version, base)
             digest = _preview_digest(project["id"], identity, preview)
             approval = _new_id("approval")
@@ -816,10 +853,10 @@ class Drafts:
                 raise DraftConflict("Idempotency key was already used for another preview")
             _require_head(head, base)
             self._require_unlocked(db, draft_id)
-            draft_base, cuts = self._review_draft(db, draft_id, version)
+            draft_base, cuts, step = self._review_draft(db, draft_id, version)
             project = _document(db)
             proposal = self._translation_proposal(db, draft_id)
-            preview = _draft_preview(project, cuts, json.loads(selection), proposal)
+            preview = _draft_preview(project, cuts, json.loads(selection), proposal, step, self.path.parent)
             binding = _approval_binding(draft_id, version, base)
             if draft_base != base or _preview_digest(project_id, binding, preview) != digest:
                 raise DraftConflict("Request a fresh preview before committing")
@@ -871,39 +908,65 @@ def _same_translation_inputs(db: sqlite3.Connection, base: str, head: str) -> bo
     return inputs(base) == inputs(head)
 
 
-def _validate_draft_selection(cuts: list[dict], selection: list[str], proposal: dict | None) -> None:
+def _validate_draft_selection(
+    cuts: list[dict], selection: list[str], proposal: dict | None, step: dict | None,
+) -> None:
     allowed = {f"cut-{index}" for index in range(len(cuts))}
     if proposal:
         allowed.add("translations")
+    if step:
+        allowed.add(_TIMELINE_CHANGE)
     if len(set(selection)) != len(selection) or not allowed.issuperset(selection):
         raise InvalidDraft("Select valid draft changes")
 
 
-def _draft_preview(project: dict, cuts: list[dict], selection: list[str], proposal: dict | None) -> dict:
-    _validate_draft_selection(cuts, selection, proposal)
+def _draft_preview(
+    project: dict, cuts: list[dict], selection: list[str], proposal: dict | None, step: dict | None, folder: Path,
+) -> dict:
+    _validate_draft_selection(cuts, selection, proposal, step)
     if not selection:
         raise InvalidDraft("Select one or more valid draft changes")
     candidates = {f"cut-{index}": cut for index, cut in enumerate(cuts)}
     selected = set(selection)
     duration = project["video"]["durationSec"]
     before = project.get("cutIntervals", [])
+    before_edl = timeline.Timeline(duration, before)
     after = _draft_cuts([*before, *(cut for key, cut in candidates.items() if key in selected)], duration)
+    after_edl = timeline.Timeline(duration, after)
+    proposed = before_edl.apply(step) if step else None
+    if proposed and _TIMELINE_CHANGE in selected:
+        after_edl = proposed
+        after = [timeline.bounds(cut) for cut in after_edl.cuts]
     if before == after and "translations" not in selected:
-        raise InvalidDraft("The selected cuts are already in the Project")
+        raise InvalidDraft("The selected cuts leave the timeline unchanged")
+
+    def cue_targets(ranges: list[tuple[float, float]]) -> list[str]:
+        return [
+            cue["id"] for cue in project.get("cues", [])
+            if any(cue["start"] < end and cue["end"] > start for start, end in ranges)
+        ]
+
     changes = []
     affected: set[str] = set()
     for key, cut in candidates.items():
-        newly_removed = _uncovered_cut_ranges(cut, before)
-        targets = [
-            cue["id"] for cue in project.get("cues", [])
-            if any(cue["start"] < end and cue["end"] > start for start, end in newly_removed)
-        ]
+        targets = cue_targets(before_edl.uncovered(cut))
         if key in selected:
             affected.update(targets)
         changes.append({
             "changeId": key, "stepId": key, "targetIds": targets, "type": "cut",
             "before": None, "after": {"startUs": _us(cut["start"]), "endUs": _us(cut["end"]), "timeBase": "source"},
             "selected": key in selected, "warnings": ["SOURCE_TIMED_CUES"] if targets else [],
+        })
+
+    if proposed:
+        targets = cue_targets(before_edl.changed_ranges(proposed))
+        is_selected = _TIMELINE_CHANGE in selected
+        if is_selected:
+            affected.update(targets)
+        changes.append({
+            "changeId": _TIMELINE_CHANGE, "stepId": _TIMELINE_CHANGE, "type": "timeline",
+            "targetIds": targets, "before": before, "after": proposed.document(),
+            "selected": is_selected, "warnings": ["SOURCE_TIMED_CUES"] if targets else [],
         })
 
     if proposal:
@@ -914,51 +977,28 @@ def _draft_preview(project: dict, cuts: list[dict], selection: list[str], propos
             "selected": "translations" in selected, "warnings": [],
         })
 
-    def remaining(intervals: list[dict]) -> int:
-        return _us(duration) - sum(_us(cut["end"]) - _us(cut["start"]) for cut in intervals)
+    warnings = ["SOURCE_TIMED_CUES"] if affected else []
+    translation_ids = {cue["id"] for cue in proposal["cues"] if cue.get("translation")} if (
+        proposal and "translations" in selected
+    ) else set()
+    warnings.extend(timeline.cut_warnings(before_edl, after_edl, project, folder, translation_ids))
 
     return {
         "changes": changes, "affectedIds": sorted(affected), "eligible": True,
-        "warnings": ["SOURCE_TIMED_CUES"] if affected else [],
+        "warnings": warnings,
         **({"translationProposal": proposal} if "translations" in selected else {}),
         "beforeCutIntervals": before, "cutIntervals": after,
-        "duration": {"beforeUs": remaining(before), "afterUs": remaining(after), "timeBase": "preview"},
+        "duration": {"beforeUs": before_edl.preview_us, "afterUs": after_edl.preview_us, "timeBase": "preview"},
     }
 
 
-def _uncovered_cut_ranges(cut: dict, existing: list[dict]) -> list[tuple[float, float]]:
-    start, end = cut["start"], cut["end"]
-    ranges = []
-    for previous in existing:
-        if previous["end"] <= start:
-            continue
-        if previous["start"] >= end:
-            break
-        if previous["start"] > start:
-            ranges.append((start, previous["start"]))
-        start = previous["end"]
-    if start < end:
-        ranges.append((start, end))
-    return ranges
-
-
 def _draft_cuts(cuts: list[dict], duration: float) -> list[dict]:
-    merged: list[tuple[int, int]] = []
-    duration_us = _us(duration)
-    for cut in sorted(cuts, key=lambda item: item["start"]):
-        if cut["end"] > duration or cut["start"] > duration:
-            raise InvalidDraft("Cut intervals must lie within the source video")
-        start, end = _us(cut["start"]), _us(cut["end"])
-        if start >= end:
-            raise InvalidDraft("Cut start must be before cut end")
-        if merged and start <= merged[-1][1]:
-            previous_start, previous_end = merged[-1]
-            merged[-1] = (previous_start, max(previous_end, end))
-        else:
-            merged.append((start, end))
-    if merged == [(0, duration_us)]:
-        raise InvalidDraft("Cuts must keep part of the source video")
-    return [{"start": start / 1_000_000, "end": end / 1_000_000} for start, end in merged]
+    try:
+        edl = timeline.Timeline(duration, cuts)
+    except timeline.InvalidTimeline as error:
+        raise InvalidDraft(str(error)) from error
+    return [timeline.bounds(cut) for cut in edl.cuts]
+
 
 def ai_grants(path: Path) -> dict[str, list[str]]:
     with _open(path) as db:
