@@ -17,7 +17,7 @@ from typing import Any, Iterator
 from app.project_paths import project_path
 from app import style as styles
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SOURCE_ASSET = "a_source"
 ORIGINAL_ASR_ASSET = "a_original_asr"
 
@@ -55,6 +55,28 @@ create table translation (
     primary key (revisionId, cueId), foreign key (revisionId, cueId) references cue(revisionId, cueId)
 );
 """
+
+_AI_SCHEMA = (
+    """create table ai_grant (
+        destinationId text not null, dataType text not null,
+        primary key (destinationId, dataType)
+    )""",
+    """create table ai_usage (
+        destinationId text not null, model text not null, endpoint text not null,
+        counters text not null
+    )""",
+)
+
+
+def _upgrade(db: sqlite3.Connection) -> None:
+    # Recheck under the write lock in case another request already upgraded it.
+    with db:
+        db.execute("begin immediate")
+        if db.execute("pragma user_version").fetchone()[0] == 1:
+            for statement in _AI_SCHEMA:
+                db.execute(statement)
+            db.execute(f"pragma user_version = {SCHEMA_VERSION}")
+
 
 # Top-level document fields with their own home; everything else rides in project.settings.
 _MODELED = {"id", "name", "createdAt", "updatedAt", "video", "style", "displayMode", "cues"}
@@ -101,6 +123,9 @@ def _open(path: Path, write: bool = False) -> Iterator[sqlite3.Connection]:
             version = db.execute("pragma user_version").fetchone()[0]
             if version > SCHEMA_VERSION:
                 raise ProjectUnreadable("This Project was saved by a newer version of SubStudio AI")
+            if version == 1:
+                _upgrade(db)
+                version = db.execute("pragma user_version").fetchone()[0]
             if version != SCHEMA_VERSION:
                 raise ProjectUnreadable("This Project's database has no recognised schema")
             db.execute("begin immediate" if write else "begin")
@@ -161,7 +186,7 @@ def create(path: Path, document: dict, *, kind: str, original_asr: str | None = 
     settings = {k: v for k, v in document.items() if k not in _MODELED}
     with closing(_connect(path)) as db:
         db.execute("begin")
-        for statement in filter(str.strip, _SCHEMA.split(";")):
+        for statement in (*filter(str.strip, _SCHEMA.split(";")), *_AI_SCHEMA):
             db.execute(statement)
         db.execute(
             "insert into asset values (?, 'source', ?, ?, ?, ?, 'ready', ?)",
@@ -934,3 +959,38 @@ def _draft_cuts(cuts: list[dict], duration: float) -> list[dict]:
     if merged == [(0, duration_us)]:
         raise InvalidDraft("Cuts must keep part of the source video")
     return [{"start": start / 1_000_000, "end": end / 1_000_000} for start, end in merged]
+
+def ai_grants(path: Path) -> dict[str, list[str]]:
+    with _open(path) as db:
+        grants: dict[str, list[str]] = {}
+        for destination, kind in db.execute("select destinationId, dataType from ai_grant order by dataType"):
+            grants.setdefault(destination, []).append(kind)
+        return grants
+
+
+def set_ai_grant(path: Path, destination: str, kind: str, allowed: bool) -> None:
+    with _open(path, write=True) as db:
+        if allowed:
+            db.execute("insert or ignore into ai_grant values (?, ?)", (destination, kind))
+        else:
+            db.execute("delete from ai_grant where destinationId = ? and dataType = ?", (destination, kind))
+
+
+def record_ai_usage(path: Path, destination: str, model: str, endpoint: str, counters: dict) -> None:
+    with _open(path, write=True) as db:
+        db.execute("insert into ai_usage values (?, ?, ?, ?)", (destination, model, endpoint, json.dumps(counters)))
+
+
+def ai_usage(path: Path) -> list[dict]:
+    with _open(path) as db:
+        usage: dict[str, dict] = {}
+        for destination, model, endpoint, counters in db.execute("select * from ai_usage"):
+            totals = usage.setdefault(destination, {
+                "destinationId": destination, "model": model, "endpoint": endpoint,
+                "calls": 0, "audioSeconds": 0, "frames": 0,
+                "inferenceSeconds": 0, "cacheHits": 0,
+                "inputTokens": None, "outputTokens": None, "totalTokens": None, "points": None,
+            })
+            for metric, value in json.loads(counters).items():
+                totals[metric] = (totals[metric] or 0) + value
+        return list(usage.values())

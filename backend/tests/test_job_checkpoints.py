@@ -11,7 +11,7 @@ from openai import OpenAI
 from app.gateway import IAIGateway, get_gateway
 from app.main import app
 
-from tests.project_api import update_project
+from tests.project_api import set_ai_grant, update_project
 from tests.test_translate import with_cues
 
 
@@ -250,6 +250,7 @@ def test_resume_rejects_a_changed_provider_assignment(client, gateway, tmp_path,
 
 def test_pause_stops_transient_llm_retries(client, settings, tmp_path, monkeypatch):
     project = with_cues(client, tmp_path, count=1)
+    set_ai_grant(client, f"/api/projects/{project['id']}/ai", "translation", "subtitleText")
     requests = []
     entered = threading.Event()
     release = threading.Event()

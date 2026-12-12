@@ -10,7 +10,7 @@ from pathlib import Path
 
 from app import cues, media
 from app.config import Settings
-from app.gateway import AIGateway, GatewayError
+from app.gateway import AIGateway, GatewayError, IAIGateway
 from app.project_paths import project_path
 
 _CONCURRENT = 4
@@ -45,13 +45,16 @@ def transcribe(
         # Another model's answers must not be mixed into this run.
         saved = project_path(cache, f"{name}-{re.sub(r'[^A-Za-z0-9]', '_', settings.asr_model)}.json")
         if saved.is_file():
-            return json.loads(saved.read_text("utf-8"))
+            result = json.loads(saved.read_text("utf-8"))
+            if isinstance(gateway, IAIGateway):
+                gateway.record_asr_cache_hit()
+            return result
         if failed.is_set():
             return None
         piece = project_path(cache, f"{name}.mp3")
         try:
             media.cut_audio(settings.ffmpeg_bin, audio, *chunk, piece)
-            response = _request(gateway, piece, requested, settings.retry_delay_sec, failed, check)
+            response = _request(gateway, piece, requested, settings.retry_delay_sec, failed, check, chunk[1] - chunk[0])
         except BaseException:
             failed.set()
             raise
@@ -99,12 +102,12 @@ def transcribe(
 
 def _request(
     gateway: AIGateway, piece: Path, language: str | None, delay: float, failed: threading.Event,
-    check: Callable[[], None],
+    check: Callable[[], None], duration: float,
 ) -> dict:
     for attempt in range(_RETRIES + 1):
         check()
         try:
-            return gateway.transcribe(piece, language)
+            return gateway.transcribe(piece, language, duration=duration)
         except GatewayError as error:
             # Once another Chunk has given up, waiting here only delays the report.
             if attempt == _RETRIES or not error.retryable or failed.is_set():

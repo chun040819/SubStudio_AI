@@ -133,6 +133,12 @@ class ProjectStore:
             project["updatedAt"] = datetime.now(timezone.utc).isoformat()
             write_json(folder / migration.LEGACY, project)
 
+    def ai_database(self, project_id: str) -> Path:
+        database = project_path(self.folder(project_id), migration.DATABASE)
+        if not database.is_file():
+            raise HistoryUnavailable("Open the Project before managing AI permissions")
+        return database
+
     def drafts(self, project_id: str) -> projectdb.Drafts:
         database = project_path(self.folder(project_id), migration.DATABASE)
         if not database.is_file():

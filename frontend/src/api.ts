@@ -1,3 +1,29 @@
+export type AIDataType = 'audio' | 'subtitleText' | 'ocrText' | 'images'
+
+export type ProjectAI = {
+  destinations: {
+    id: string
+    endpoint: string
+    model: string
+    tasks: string[]
+    grants: AIDataType[]
+  }[]
+  usage: {
+    destinationId: string
+    endpoint: string
+    model: string
+    calls: number
+    inputTokens: number | null
+    outputTokens: number | null
+    totalTokens: number | null
+    audioSeconds: number
+    inferenceSeconds: number
+    frames: number
+    cacheHits: number
+    points: number | null
+  }[]
+}
+
 export type Cue = {
   /** `tmp_…` on a Cue added in the editor until the server gives it a real ID. */
   id: string
@@ -213,6 +239,14 @@ export const api = {
   styles: async (): Promise<StyleCatalog> => (await request('/api/styles')).json(),
   listProjects: async (): Promise<Project[]> => (await request('/api/projects')).json(),
   createProject,
+  readProjectAI: async (id: string, signal?: AbortSignal): Promise<ProjectAI> =>
+    (await request(`/api/projects/${id}/ai`, { signal })).json(),
+  setAIGrant: async (id: string, destination: string, kind: AIDataType, allowed: boolean): Promise<ProjectAI> =>
+    (await request(`/api/projects/${id}/ai/grants/${destination}/${kind}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ allowed }),
+    })).json(),
   readDrafts: (id: string) => draftRequest(id),
   createDraft: (id: string, name: string) => draftRequest(id, '', 'POST', { name }),
   duplicateDraft: (id: string, draftId: string, name: string) =>

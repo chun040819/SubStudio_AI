@@ -70,7 +70,7 @@ class FakeGateway:
         ]
         return json.dumps({"items": items})
 
-    def transcribe(self, audio: Path, language: str | None) -> dict:
+    def transcribe(self, audio: Path, language: str | None, *, duration: float = 0) -> dict:
         assert audio.stat().st_size > 0
         length = round(_seconds(audio))
         with self._lock:
