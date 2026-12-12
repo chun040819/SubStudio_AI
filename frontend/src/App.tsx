@@ -28,7 +28,7 @@ export default function App() {
   return (
     <div className="flex h-dvh flex-col">
       <HealthBanner />
-      {current ? <Workspace project={current} /> : <Home />}
+      {current ? <Workspace key={current.id} project={current} /> : <Home />}
     </div>
   )
 }

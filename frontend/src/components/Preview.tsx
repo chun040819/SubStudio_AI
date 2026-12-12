@@ -1,13 +1,13 @@
 import { useI18n } from '@/lib/i18n'
 import { useEffect, useRef, useState } from 'react'
-import { api, type Cue, type Project } from '@/api'
+import { api, type Cue, type CutInterval, type Project } from '@/api'
 import { rows } from '@/lib/display'
 import { player } from '@/lib/player'
 import { overlayCss } from '@/lib/style'
 import { useStore } from '@/store'
 
 /** The video at its own aspect ratio, with the active Cue drawn over the picture. */
-export function Preview({ project, cues }: { project: Project; cues: Cue[] }) {
+export function Preview({ project, cues, cuts }: { project: Project; cues: Cue[]; cuts?: CutInterval[] }) {
   const { t } = useI18n()
   const { width, height, codec } = project.video
   const area = useRef<HTMLDivElement>(null)
@@ -50,13 +50,18 @@ export function Preview({ project, cues }: { project: Project; cues: Cue[] }) {
   useEffect(() => {
     let frame = 0
     const tick = () => {
-      const time = video.current?.currentTime ?? 0
+      const element = video.current
+      const time = element?.currentTime ?? 0
+      const cut = cuts?.find(({ start, end }) => time >= start && time < end)
+      if (cut && element && !element.paused && !element.seeking) {
+        element.currentTime = cut.end
+      }
       setActive(cues.find((cue) => time >= cue.start && time < cue.end) ?? null)
       frame = requestAnimationFrame(tick)
     }
     tick()
     return () => cancelAnimationFrame(frame)
-  }, [cues])
+  }, [cues, cuts])
 
   return (
     <>
