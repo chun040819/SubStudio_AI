@@ -50,8 +50,9 @@ def steps(settings: Settings, store: ProjectStore, project_id: str, params: Rend
                 report(min(share, 0.99), f"Rendering ({percent}%)")
 
         try:
+            source, _ = store.video(project_id)
             media.burn_in(
-                settings.ffmpeg_bin, store.video(project_id)[0], subtitles, FONTS_DIR,
+                settings.ffmpeg_bin, source, subtitles, FONTS_DIR,
                 partial, project["video"]["durationSec"], progress,
             )
         except (media.MediaError, media.ToolMissingError) as error:

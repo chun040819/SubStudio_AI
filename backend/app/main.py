@@ -1,3 +1,5 @@
+import errno
+import sqlite3
 from collections.abc import AsyncGenerator
 from typing import Annotated, Literal
 from urllib.parse import quote
@@ -106,7 +108,15 @@ def list_projects(
     return [runner.settle(store, project) for project in store.list()]
 
 
-@app.post("/api/projects", status_code=201)
+@app.post(
+    "/api/projects",
+    status_code=201,
+    openapi_extra={"requestBody": {"required": True, "content": {"multipart/form-data": {
+        "schema": {"type": "object", "required": ["file"], "properties": {
+            "file": {"type": "string", "format": "binary"},
+        }},
+    }}}},
+)
 async def create_project(
     request: Request, store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
 ) -> dict:
@@ -125,15 +135,20 @@ async def create_project(
     parser = MultiPartParser(request.headers, bounded_body(), max_files=1, max_fields=0)
     try:
         form = await parser.parse()
+        try:
+            file = form.get("file")
+            if not isinstance(file, UploadFile):
+                raise HTTPException(422, "Choose one video to upload")
+            return await run_in_threadpool(store.create, file.filename or "", file.file, file.size)
+        finally:
+            await form.close()
     except MultiPartException as error:
         raise HTTPException(422, error.message) from None
-    try:
-        file = form.get("file")
-        if not isinstance(file, UploadFile):
-            raise HTTPException(422, "Choose one video to upload")
-        return await run_in_threadpool(store.create, file.filename or "", file.file, file.size)
-    finally:
-        await form.close()
+    except (OSError, sqlite3.OperationalError) as error:
+        if (getattr(error, "errno", None) == errno.ENOSPC
+                or getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL):
+            raise HTTPException(507, "Not enough disk space to import this video. Free up space and try again") from None
+        raise
 
 
 @app.get("/api/projects/{project_id}")

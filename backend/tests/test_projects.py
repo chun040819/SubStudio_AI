@@ -1,3 +1,4 @@
+import errno
 import json
 from dataclasses import replace
 from io import BytesIO
@@ -69,6 +70,22 @@ def _disguised_avi(path: Path) -> Path:
     return media.no_audio(path.with_suffix(".avi")).rename(path)
 
 
+def test_renamed_3gp_is_rejected(client, tmp_path):
+    response = upload(client, media.three_gp(tmp_path / "clip.3gp"), "clip.mp4")
+
+    assert response.status_code == 422
+    assert "MP4, MOV or WebM" in response.json()["detail"]
+    assert client.get("/api/projects").json() == []
+
+
+def test_renamed_matroska_is_rejected(client, tmp_path):
+    response = upload(client, media.silent(tmp_path / "clip.mkv"), "clip.webm")
+
+    assert response.status_code == 422
+    assert "MP4, MOV or WebM" in response.json()["detail"]
+    assert client.get("/api/projects").json() == []
+
+
 def _unknown_codec(path: Path) -> Path:
     data = media.no_audio(path.with_name(f"known-{path.name}")).read_bytes()
     path.write_bytes(data.replace(b"avc1", b"zzzz"))
@@ -134,6 +151,24 @@ def test_upload_is_bounded_without_a_content_length(client, settings):
     assert response.status_code == 422
     assert "3 bytes" in response.json()["detail"]
     assert client.get("/api/projects").json() == []
+
+
+def test_disk_full_during_import_cleans_up_and_reports_how_to_retry(client, settings, tmp_path, monkeypatch):
+    original_open = Path.open
+
+    def open_path(path, mode="r", *args, **kwargs):
+        if mode == "wb" and path.name == "source.mp4":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return original_open(path, mode, *args, **kwargs)
+
+    clip = media.silent(tmp_path / "clip.mp4")
+    monkeypatch.setattr(Path, "open", open_path)
+
+    response = upload(client, clip)
+
+    assert response.status_code == 507
+    assert "Free up space and try again" in response.json()["detail"]
+    assert list((settings.data_dir / "projects").iterdir()) == []
 
 
 def test_media_limits_are_configurable_from_environment(monkeypatch):

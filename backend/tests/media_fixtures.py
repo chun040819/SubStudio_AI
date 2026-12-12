@@ -94,6 +94,14 @@ def streamed_webm(path: Path) -> Path:
     return path
 
 
+def three_gp(path: Path) -> Path:
+    _ffmpeg(
+        *_video_source((128, 96), 1), "-f", "lavfi", "-i", "sine=duration=1",
+        "-c:v", "h263", "-c:a", "aac", os.fspath(path),
+    )
+    return path
+
+
 def audio_only(path: Path) -> Path:
     _ffmpeg("-f", "lavfi", "-i", "sine=duration=1", os.fspath(path))
     return path

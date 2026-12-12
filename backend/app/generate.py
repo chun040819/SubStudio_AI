@@ -49,8 +49,9 @@ def steps(
         state.update(fields)
         write_json(checkpoint, state)
 
-    def extract(_: Report) -> None:
-        media.extract_audio(settings.ffmpeg_bin, store.video(project_id)[0], audio)
+    def extract(_report: Report) -> None:
+        source, _ = store.video(project_id)
+        media.extract_audio(settings.ffmpeg_bin, source, audio)
 
     def detect_silence(_: Report) -> None:
         length = media.duration(settings.ffprobe_bin, audio)
