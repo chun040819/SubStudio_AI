@@ -21,7 +21,8 @@ def prepare(client, tmp_path):
 
 
 def preview(client, plan, draft, selected):
-    response = client.post(f"{plan}/preview", json={
+    headers = {"Idempotency-Key": f"preview-{draft['version']}"}
+    response = client.post(f"{plan}/preview", headers=headers, json={
         "expectedDraftVersion": draft["version"], "baseRevision": draft["baseRevisionId"],
         "selectedChangeIds": selected,
     })
@@ -39,6 +40,7 @@ def test_selected_cut_commit_rolls_back_and_replays_after_restart(client, settin
     project, url, plan, draft = prepare(client, tmp_path)
     before = client.get(url).json()
     reviewed = preview(client, plan, draft, ["cut-0", "cut-2"])
+    assert preview(client, plan, draft, ["cut-0", "cut-2"]) == reviewed
     approval = reviewed["identity"]
     assert reviewed["cutIntervals"] == [{"start": 0.1, "end": 0.2}, {"start": 0.5, "end": 0.6}]
     assert client.get(url).json() == before

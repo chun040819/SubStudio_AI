@@ -286,10 +286,18 @@ def discard_draft(project_id: str, draft_id: str, store: ProjectStore = Depends(
 @app.post("/api/projects/{project_id}/drafts/{draft_id}/preview")
 def preview_draft(
     project_id: str, draft_id: str, preview: DraftPreviewRequest, store: ProjectStore = Depends(get_store),
+    idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
 ) -> dict:
     return store.drafts(project_id).preview(
         draft_id, preview.expectedDraftVersion, preview.baseRevision, preview.selectedChangeIds,
+        _draft_request_key(idempotency_key),
     )
+
+
+def _draft_request_key(key: str | None) -> str:
+    if not key or not key.strip():
+        raise HTTPException(428, "Provide an Idempotency-Key for the draft request")
+    return key
 
 
 @app.post("/api/projects/{project_id}/drafts/{draft_id}/revalidate")
@@ -297,10 +305,8 @@ def revalidate_draft(
     project_id: str, draft_id: str, review: DraftRevalidation, store: ProjectStore = Depends(get_store),
     idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
 ) -> dict:
-    if not idempotency_key or not idempotency_key.strip():
-        raise HTTPException(428, "Provide an Idempotency-Key before revalidating")
     return store.drafts(project_id).revalidate(
-        draft_id, review.expectedDraftVersion, review.currentRevision, idempotency_key,
+        draft_id, review.expectedDraftVersion, review.currentRevision, _draft_request_key(idempotency_key),
     )
 
 
@@ -311,10 +317,9 @@ def commit_draft(
     idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
     store: ProjectStore = Depends(get_store),
 ) -> dict:
-    if not idempotency_key or not idempotency_key.strip():
-        raise HTTPException(428, "Provide an Idempotency-Key before committing")
+    key = _draft_request_key(idempotency_key)
     _expected_revision({"revisionId": approval.baseRevision}, if_match)
-    return store.drafts(project_id).commit(draft_id, approval.model_dump(), idempotency_key)
+    return store.drafts(project_id).commit(draft_id, approval.model_dump(), key)
 
 
 class CueEdit(BaseModel):

@@ -216,7 +216,7 @@ export const api = {
   previewDraft: async (id: string, draft: Draft, selectedChangeIds: string[]): Promise<DraftPreview> =>
     (await request(`/api/projects/${id}/drafts/${draft.id}/preview`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
       body: JSON.stringify({
         expectedDraftVersion: draft.version, baseRevision: draft.baseRevisionId, selectedChangeIds,
       }),

@@ -444,6 +444,34 @@ def _preview_digest(project_id: str, identity: dict, preview: dict) -> str:
     return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
 
 
+def _approval_binding(draft_id: str, version: int, base: str) -> dict:
+    return {"draftId": draft_id, "draftVersion": version, "baseRevision": base}
+
+
+def _replay_draft_request(
+    db: sqlite3.Connection, route: str, request_key: str, request_hash: str,
+) -> dict | None:
+    db.execute(_REQUEST_RESULT_SCHEMA)
+    saved = db.execute(
+        "select requestHash, response from request_result where route = ? and idempotencyKey = ?",
+        (route, request_key),
+    ).fetchone()
+    if saved:
+        if saved[0] != request_hash:
+            raise DraftConflict("Idempotency key was already used with a different request")
+        return json.loads(saved[1])
+    return None
+
+
+def _save_draft_result(
+    db: sqlite3.Connection, route: str, request_key: str, request_hash: str, result: dict,
+) -> None:
+    db.execute(
+        "insert into request_result values (?, ?, ?, ?, ?)",
+        (route, request_key, request_hash, json.dumps(result), _now()),
+    )
+
+
 class Drafts:
     """Alternative plans live beside the immutable history and share Project assets."""
 
@@ -564,17 +592,10 @@ class Drafts:
 
     def revalidate(self, draft_id: str, version: int, expected: str, request_key: str) -> dict:
         with self._write() as db:
-            db.execute(_REQUEST_RESULT_SCHEMA)
             route = f"drafts/{draft_id}/revalidate"
             request_hash = hashlib.sha256(json.dumps([version, expected]).encode()).hexdigest()
-            saved = db.execute(
-                "select requestHash, response from request_result where route = ? and idempotencyKey = ?",
-                (route, request_key),
-            ).fetchone()
-            if saved:
-                if saved[0] != request_hash:
-                    raise DraftConflict("Idempotency key was already used for another revalidation")
-                return json.loads(saved[1])
+            if (replay := _replay_draft_request(db, route, request_key, request_hash)) is not None:
+                return replay
             project = _document(db)
             _require_head(project["revisionId"], expected)
             base, cuts = self._review_draft(db, draft_id, version)
@@ -587,20 +608,21 @@ class Drafts:
                     (expected, draft_id),
                 )
             result = self._state(db)
-            db.execute(
-                "insert into request_result values (?, ?, ?, ?, ?)",
-                (route, request_key, request_hash, json.dumps(result), _now()),
-            )
+            _save_draft_result(db, route, request_key, request_hash, result)
             return result
 
-    def preview(self, draft_id: str, version: int, base: str, selection: list[str]) -> dict:
+    def preview(self, draft_id: str, version: int, base: str, selection: list[str], request_key: str) -> dict:
         with self._write() as db:
+            route = f"drafts/{draft_id}/preview"
+            request_hash = hashlib.sha256(json.dumps([version, base, selection]).encode()).hexdigest()
+            if (replay := _replay_draft_request(db, route, request_key, request_hash)) is not None:
+                return replay
             project = _document(db)
             draft_base, cuts = self._review_draft(db, draft_id, version)
             if base != project["revisionId"] or base != draft_base:
                 raise DraftConflict("Revalidate the draft against the current Project before previewing")
             preview = _cut_preview(project, cuts, selection)
-            identity = {"draftId": draft_id, "draftVersion": version, "baseRevision": base}
+            identity = _approval_binding(draft_id, version, base)
             digest = _preview_digest(project["id"], identity, preview)
             approval = _new_id("approval")
             db.execute(_DRAFT_APPROVAL_SCHEMA)
@@ -609,7 +631,9 @@ class Drafts:
                 "values (?, ?, ?, ?, ?, ?, ?)",
                 (approval, project["id"], draft_id, version, base, digest, json.dumps(selection)),
             )
-            return {**preview, "identity": {**identity, "digest": digest, "approvalId": approval}}
+            result = {**preview, "identity": {**identity, "digest": digest, "approvalId": approval}}
+            _save_draft_result(db, route, request_key, request_hash, result)
+            return result
 
     def commit(self, draft_id: str, identity: dict, request_key: str) -> dict:
         with self._write() as db:
@@ -636,7 +660,7 @@ class Drafts:
             draft_base, cuts = self._review_draft(db, draft_id, version)
             project = _document(db)
             preview = _cut_preview(project, cuts, json.loads(selection))
-            binding = {key: identity[key] for key in ("draftId", "draftVersion", "baseRevision")}
+            binding = _approval_binding(draft_id, version, base)
             if draft_base != base or _preview_digest(project_id, binding, preview) != digest:
                 raise DraftConflict("Request a fresh preview before committing")
 
