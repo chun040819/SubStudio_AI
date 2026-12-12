@@ -248,10 +248,10 @@ def write_fields(path: Path, fields: dict) -> None:
             elif key == "displayMode":
                 snapshot["displayMode"] = value
             elif key == "cues":
-                snapshot["hasCues"] = True
+                snapshot["hasCues"] = fields["cues"] is not None
             elif key not in _MODELED:
                 settings[key] = value
-        if "cues" in fields:
+        if fields.get("cues") is not None:
             _write_cues(db, head, {"targetLang": settings.get("targetLang")}, fields["cues"])
         db.execute("update revision set snapshot = ? where id = ?", (json.dumps(snapshot), head))
         db.execute(

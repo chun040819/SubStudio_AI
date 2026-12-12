@@ -102,9 +102,9 @@ class ProjectStore:
                 continue
             try:
                 projects.append(self._read(folder))
-            except (ProjectUnreadable, ValueError, KeyError, OSError) as error:
+            except Exception as error:  # noqa: BLE001 - any one broken Project must not hide the rest
                 projects.append({"id": folder.name, "name": folder.name, "updatedAt": "", "unreadable": str(error)})
-        return sorted(projects, key=lambda p: p["updatedAt"], reverse=True)
+        return sorted(projects, key=lambda p: p.get("updatedAt", ""), reverse=True)
 
     def read(self, project_id: str) -> dict:
         return self._read(self.folder(project_id))
@@ -118,12 +118,13 @@ class ProjectStore:
     def update(self, project_id: str, **fields) -> None:
         """Replace top-level fields of the Project document."""
         folder = self.folder(project_id)
-        if (folder / migration.DATABASE).exists():
-            projectdb.write_fields(folder / migration.DATABASE, fields)
-            return
-        project = {**self._read(folder), **fields}
-        project["updatedAt"] = datetime.now(timezone.utc).isoformat()
-        write_json(folder / migration.LEGACY, project)
+        with migration.lock_for(folder):
+            if (folder / migration.DATABASE).exists():
+                projectdb.write_fields(folder / migration.DATABASE, fields)
+                return
+            project = {**self._read(folder), **fields}
+            project["updatedAt"] = datetime.now(timezone.utc).isoformat()
+            write_json(folder / migration.LEGACY, project)
 
     @staticmethod
     def _is_project(folder: Path) -> bool:

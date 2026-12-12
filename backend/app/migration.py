@@ -25,11 +25,15 @@ class MigrationError(Exception):
     pass
 
 
+def lock_for(folder: Path) -> threading.Lock:
+    """Held while a Project is imported; legacy writers take it so no edit lands mid-import."""
+    with _registry:
+        return _locks.setdefault(folder.name, threading.Lock())
+
+
 def migrate(folder: Path) -> bool:
     """Import the Project in `folder`. False when it already has a database."""
-    with _registry:
-        lock = _locks.setdefault(folder.name, threading.Lock())
-    with lock:
+    with lock_for(folder):
         if (folder / DATABASE).exists():
             return False
         try:
@@ -83,13 +87,25 @@ def _compare(source: dict, imported: dict) -> None:
     for key, value in expected.items():
         if imported.get(key) != value:
             raise projectdb.ProjectUnreadable(f"imported {key} differs from the source")
+    if imported["video"] != expected["video"]:
+        raise projectdb.ProjectUnreadable("imported video details differ from the source")
     extra = set(imported) - set(expected) - {"schemaVersion", "revisionId"}
     if extra:
         raise projectdb.ProjectUnreadable(f"imported fields not in the source: {sorted(extra)}")
 
 
 def _publish(temporary: Path, final: Path) -> None:
+    descriptor = os.open(temporary, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
     os.replace(temporary, final)
+    directory = os.open(final.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def _discard(path: Path) -> None:
