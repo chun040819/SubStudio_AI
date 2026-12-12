@@ -21,8 +21,8 @@ def stage(client, url, action, ranges, *, status=200, **options):
         "version": draft["version"], "timelineEdit": {"action": action, "ranges": ranges, **options},
     })
     assert response.status_code == status, response.text
-    if status == 200:
-        return plan, response.json()["drafts"][-1]
+    saved = response.json()["drafts"][-1] if status == 200 else draft
+    return plan, saved
 
 
 def apply(client, url, action, ranges, **options):
