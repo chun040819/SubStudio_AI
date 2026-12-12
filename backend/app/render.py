@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from app import ass, media
 from app.config import FONTS_DIR, Settings
 from app.jobs import JobError, Report, Step, StepResult
-from app.project_paths import project_path
+from app.project_paths import project_path, render_outputs
 from app.projects import ProjectStore
 from app.subtitles import DisplayMode
 
@@ -35,8 +35,7 @@ def steps(settings: Settings, store: ProjectStore, project_id: str, params: Rend
         subtitles = project_path(folder, "render.ass")
         # The very text the ASS download serves.
         subtitles.write_text(ass.render(project, mode), "utf-8")
-        partial = project_path(folder, f"render-{scope}.part.mp4")
-        finished = project_path(folder, f"render-{scope}.mp4")
+        partial, finished = render_outputs(folder, scope)
         result = StepResult({"render": {"file": finished.name, "displayMode": mode}})
         if report.saved("render") and finished.is_file():
             return result

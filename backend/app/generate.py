@@ -12,7 +12,7 @@ from app import asr, cues, media, projectdb, translate
 from app.config import Settings
 from app.gateway import AIGateway, GatewayError
 from app.jobs import JobError, JobNotRetryable, Report, Step, StepResult
-from app.project_paths import project_path
+from app.project_paths import job_scratch, project_path
 from app.projects import ProjectStore, write_json
 
 
@@ -36,7 +36,7 @@ def steps(
     if not video["hasAudio"]:
         raise media.MediaError("This video has no audio track, so there is no speech to transcribe")
     folder = store.folder(project_id)
-    scratch = project_path(folder, f"job-{scope}") if scope else folder
+    scratch = job_scratch(folder, scope) if scope else folder
     audio = project_path(scratch, "audio.mp3")
     cache = project_path(scratch, "chunks")
     checkpoint = project_path(scratch, "generate-state.json")

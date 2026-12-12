@@ -96,7 +96,7 @@ def suggest_text(
             "items": [text_of(ordered[position[i]]) for i in ids],
             "after": [text_of(c) for c in ordered[last + 1 : last + 1 + _CONTEXT]],
         }
-        reply = gateway.complete_json(system, json.dumps(payload, ensure_ascii=False))
+        reply = gateway.complete_json(system, json.dumps(payload, ensure_ascii=False), report.check)
         found, exact = _parse_reply(reply, set(ids), allow_empty)
         results.update(found)
         return exact
@@ -106,7 +106,8 @@ def suggest_text(
         key = f"{fingerprint}:{done}"
         progress = done / len(batches)
         message = f"{label} ({done}/{len(batches)} batches)"
-        if (saved := report.saved(key)) is not None:
+        saved = report.saved(key)
+        if isinstance(saved, dict) and saved.keys() == set(batch):
             results.update(saved)
             continue
         # The whole batch once more, then each Cue still missing on its own.

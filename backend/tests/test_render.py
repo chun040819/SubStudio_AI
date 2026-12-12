@@ -84,6 +84,21 @@ def test_burn_in_uses_exactly_the_downloadable_ass(client, tmp_path, settings):
 
 
 @needs_libass
+def test_second_render_replaces_the_download_and_removes_the_previous_file(client, tmp_path, settings):
+    project = project_with(client, tmp_path, CUES)
+    path = f"/api/projects/{project['id']}"
+    assert render(client, project, displayMode="original")["status"] == "done"
+    previous = client.get(path).json()["render"]["file"]
+
+    assert render(client, project, displayMode="bilingual")["status"] == "done"
+    latest = client.get(path).json()["render"]["file"]
+    folder = settings.data_dir / "projects" / project["id"]
+    assert previous != latest
+    assert not (folder / previous).exists()
+    assert client.get(f"{path}/render").content == (folder / latest).read_bytes()
+
+
+@needs_libass
 def test_render_follows_the_saved_display_mode_when_none_is_given(client, tmp_path, settings):
     project = project_with(client, tmp_path, CUES)
     update_project(client, f"/api/projects/{project['id']}", json={"displayMode": "translation"})

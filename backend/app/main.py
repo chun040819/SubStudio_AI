@@ -3,6 +3,7 @@ import hashlib
 import json
 import sqlite3
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -18,7 +19,7 @@ from app import ass, generate, media, polish, providers, render, style, subtitle
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
-from app.gateway import AIGateway, get_gateway
+from app.gateway import AIGateway, IAIGateway, get_gateway
 from app.jobs import JobBusy, JobNotFound, JobNotRetryable, JobRunner, Step, get_runner, public_job
 from app.migration import MigrationError
 from app.projects import HistoryUnavailable, ProjectNotFound, ProjectStore, ProjectUnreadable, RevisionConflict, upload_limit_message
@@ -505,6 +506,13 @@ def _job_dependency(request: JobRequest, settings: Settings) -> str:
     return hashlib.sha256(json.dumps(dependencies).encode()).hexdigest()
 
 
+def _job_settings(settings: Settings, gateway: AIGateway) -> Settings:
+    if isinstance(gateway, IAIGateway):
+        return replace(settings, asr_model=gateway.asr_model, llm_model=gateway.translation_model)
+    registry = providers.ProviderRegistry(settings)
+    return replace(settings, asr_model=registry.model("asr"), llm_model=registry.model("translation"))
+
+
 @app.post("/api/projects/{project_id}/jobs", status_code=202)
 def start_job(
     project_id: str,
@@ -514,6 +522,7 @@ def start_job(
     gateway: AIGateway = Depends(get_gateway),
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
+    settings = _job_settings(settings, gateway)
     return {"jobId": runner.start(
         store, project_id, request.type, request.params.model_dump(),
         _job_dependency(request, settings),
@@ -533,6 +542,8 @@ def control_job(
 ) -> dict:
     if action in ("pause", "cancel", "discard"):
         return runner.control(store, job_id, action)
+
+    settings = _job_settings(settings, gateway)
 
     def build(project: dict) -> tuple[list[Step], str]:
         job = project["lastJob"]

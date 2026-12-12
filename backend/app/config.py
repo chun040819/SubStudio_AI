@@ -23,7 +23,7 @@ class Settings:
     ffprobe_bin: str
     data_dir: Path
     retry_delay_sec: float = 1.0
-    """Wait before the first ASR retry; doubles each time."""
+    """Wait before the first inference retry; doubles each time."""
     vision_model: str = "Nkust"
     semantic_model: str = "Nkust"
     planning_model: str = "Nkust"

@@ -1,5 +1,7 @@
 """Run one background Job at a time and persist progress at safe boundaries."""
 
+import hashlib
+import json
 import logging
 import secrets
 import shutil
@@ -10,8 +12,11 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import BaseModel, ConfigDict, ValidationError
+
 from app.projects import ProjectStore, RevisionConflict
-from app.project_paths import project_path
+from app.media import MediaError
+from app.project_paths import job_scratch, project_path, render_outputs
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +45,23 @@ def public_job(job: dict) -> dict:
     return {key: value for key, value in job.items() if not key.startswith("_")}
 
 
+def _inputs(project: dict, kind: str) -> str:
+    extra = {
+        "generate": ("sourceLang", "originalAsrFile", "nextCueNumber", "targetLang"),
+        "translate": ("targetLang",),
+        "polish": (),
+        "render": ("style", "displayMode", "targetLang", "cutIntervals"),
+    }.get(kind, ())
+    content = [project.get(key) for key in ("video", "cues", *extra)]
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+
+
+class BatchCheckpoint(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    version: Literal[1]
+    value: dict[str, str] | Literal[True]
+
+
 class Report:
     """Report progress and save work before dispatching the next batch."""
 
@@ -57,8 +79,14 @@ class Report:
     def fields(self) -> dict:
         return self._job.get("_fields", {})
 
-    def saved(self, key: str, default=None):
-        return self._job.get("_checkpoints", {}).get(key, default)
+    def saved(self, key: str) -> dict[str, str] | Literal[True] | None:
+        raw = self._job.get("_checkpoints", {}).get(key)
+        if raw is None:
+            return None
+        try:
+            return BatchCheckpoint.model_validate(raw).value
+        except ValidationError:
+            return None
 
     def check(self) -> None:
         with self._lock:
@@ -66,17 +94,17 @@ class Report:
                 raise _Stopped
 
     def __call__(self, progress: float, message: str) -> None:
-        with self._lock:
-            if self._job["status"] == "cancelled":
-                raise _Stopped
-            self._job.update(progress=progress, message=message)
-            self._store.update(self._project_id, lastJob=self._job)
+        self._save(progress, message)
 
-    def checkpoint(self, key: str, value, *, progress: float, message: str) -> None:
+    def checkpoint(self, key: str, value: dict[str, str] | Literal[True], *, progress: float, message: str) -> None:
+        self._save(progress, message, key, BatchCheckpoint(version=1, value=value))
+
+    def _save(self, progress: float, message: str, key: str = "", checkpoint: BatchCheckpoint | None = None) -> None:
         with self._lock:
             if self._job["status"] == "cancelled":
                 raise _Stopped
-            self._job.setdefault("_checkpoints", {})[key] = value
+            if checkpoint is not None:
+                self._job.setdefault("_checkpoints", {})[key] = checkpoint.model_dump()
             self._job.update(progress=progress, message=message)
             self._store.update(self._project_id, lastJob=self._job)
 
@@ -118,6 +146,7 @@ class JobRunner:
                 "params": params,
                 "_scope": job_id,
                 "_revision": project.get("revisionId"),
+                "_inputs": _inputs(project, kind),
                 "_dependency": dependency,
                 "progress": 0.0,
                 "message": steps[0].message,
@@ -137,7 +166,9 @@ class JobRunner:
             allowed = ("failed",) if action == "retry" else ("paused", "interrupted")
             if job["status"] not in allowed or "params" not in job:
                 raise JobNotRetryable(f"This Job cannot {action}")
-            if action == "resume" and "_revision" in job and job["_revision"] != project.get("revisionId"):
+            inputs = _inputs(project, job["type"])
+            if (action == "resume" and "_revision" in job and job["_revision"] != project.get("revisionId")
+                    and job.get("_inputs") != inputs):
                 raise JobNotRetryable("The Project changed since this Job started. Discard it and start a new Job.")
             steps, dependency = build(project)
             if "_dependency" in job and job["_dependency"] != dependency:
@@ -149,6 +180,7 @@ class JobRunner:
                             raise JobNotRetryable("The Project changed since this Job started. Start a new Job.")
                         job.pop("_checkpoints", None)
                     job["_revision"] = project.get("revisionId")
+                    job["_inputs"] = inputs
                     self._launch(store, project["id"], job, steps[index:])
                     return job_id
             raise JobNotRetryable("The saved step is no longer available. Start a new Job.")
@@ -285,6 +317,7 @@ class JobRunner:
             next_job.update(status="failed", error=error)
         else:
             next_job.update(status="done", progress=1, message=next_job.pop("completionMessage", "Done"))
+        previous_render = (store.read(project_id).get("render") or {}).get("file") if fields.get("render") else None
         try:
             store.update(project_id, kind=job["type"], expected=job.get("_revision"), lastJob=next_job, **fields)
         except RevisionConflict:
@@ -292,6 +325,12 @@ class JobRunner:
             next_job.update(status="failed", error="The Project changed while this Job was running. Start a new Job.")
             next_job.pop("params", None)
             store.update(project_id, lastJob=next_job)
+        else:
+            if previous_render and previous_render != fields["render"]["file"]:
+                try:
+                    project_path(store.folder(project_id), previous_render).unlink(missing_ok=True)
+                except (OSError, MediaError):
+                    log.exception("Could not remove the previous render for Project %s", project_id)
         if next_job["status"] == "done" or "params" not in next_job:
             self._remove_scratch(store, project_id, job, remove_render=next_job["status"] != "done")
         self._active = None
@@ -303,10 +342,10 @@ class JobRunner:
         try:
             folder = store.folder(project_id)
             if job["type"] == "generate":
-                shutil.rmtree(project_path(folder, f"job-{scope}"), ignore_errors=True)
+                shutil.rmtree(job_scratch(folder, scope), ignore_errors=True)
             if job["type"] == "render" and remove_render:
-                project_path(folder, f"render-{scope}.mp4").unlink(missing_ok=True)
-                project_path(folder, f"render-{scope}.part.mp4").unlink(missing_ok=True)
+                for path in render_outputs(folder, scope):
+                    path.unlink(missing_ok=True)
         except Exception:
             log.exception("Could not remove scratch files for Job %s", job["id"])
 

@@ -3,7 +3,9 @@
 import base64
 import json
 import struct
+import time
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -98,7 +100,7 @@ class AIGateway(Protocol):
         """`verbose_json` for one audio file; `language` None means detect."""
         ...
 
-    def complete_json(self, system: str, user: str) -> str:
+    def complete_json(self, system: str, user: str, before_request: Callable[[], None]) -> str:
         """The LLM's reply, asked for as a JSON object; not checked to be one."""
         ...
 
@@ -109,7 +111,12 @@ def _outcome(ok: bool, passed: str, failed: str) -> ProbeOutcome:
 
 class IAIGateway:
     def __init__(self, settings: Settings) -> None:
+        from app.providers import ProviderRegistry  # providers imports this module
+
         self._settings = settings
+        registry = ProviderRegistry(settings)
+        self.asr_model = registry.model("asr")
+        self.translation_model = registry.model("translation")
 
     def check_key(self) -> KeyStatus:
         if not self._settings.api_key:
@@ -128,7 +135,7 @@ class IAIGateway:
         try:
             with audio.open("rb") as handle:
                 response = client.audio.transcriptions.create(
-                    model=self._model("asr"),
+                    model=self.asr_model,
                     file=handle,
                     response_format="verbose_json",
                     language=language or omit,
@@ -138,20 +145,26 @@ class IAIGateway:
         # The gateway sends `duration` as a string, which the SDK model warns about.
         return response.model_dump(warnings=False)
 
-    def complete_json(self, system: str, user: str) -> str:
+    def complete_json(self, system: str, user: str, before_request: Callable[[], None]) -> str:
         if not self._settings.api_key:
             raise GatewayError(_NO_KEY)
-        client = self._client(timeout=120, max_retries=2)
-        try:
-            response = client.chat.completions.create(
-                model=self._model("translation"),
-                messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                response_format={"type": "json_object"},
-                temperature=0.2,
-            )
-        except APIError as error:
-            raise GatewayError(_reason(error), _transient(error)) from None
-        return response.choices[0].message.content or ""
+        with self._client(timeout=120, max_retries=0) as client:
+            for attempt in range(3):
+                before_request()
+                try:
+                    response = client.chat.completions.create(
+                        model=self.translation_model,
+                        messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                        response_format={"type": "json_object"},
+                        temperature=0.2,
+                    )
+                    return response.choices[0].message.content or ""
+                except APIError as error:
+                    if attempt == 2 or not _transient(error):
+                        raise GatewayError(_reason(error), _transient(error)) from None
+                before_request()
+                time.sleep(self._settings.retry_delay_sec * 2**attempt)
+        raise AssertionError("LLM attempts exhausted")
 
     def probe(self, model: str, capability: str) -> ProbeOutcome:
         if not self._settings.api_key:
@@ -197,11 +210,6 @@ class IAIGateway:
         except (ValueError, TypeError, AttributeError):
             ok = False
         return _outcome(ok, "Made a valid native tool call", "No valid native tool call was returned")
-
-    def _model(self, task: str) -> str:
-        from app.providers import ProviderRegistry  # providers imports this module
-
-        return ProviderRegistry(self._settings).model(task)
 
     def _client(self, timeout: float, max_retries: int) -> OpenAI:
         return OpenAI(
