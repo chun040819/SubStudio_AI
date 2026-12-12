@@ -445,7 +445,8 @@ class Drafts:
                 "evidence": [assets[asset_id] for asset_id in json.loads(evidence)],
             }
             for draft_id, base, name, version, retained, cuts, evidence in db.execute(
-                "select * from draft_edit_plan order by rowid"
+                "select id, baseRevisionId, name, version, retainedPauseSec, cutIntervals, evidenceIds "
+                "from draft_edit_plan order by rowid"
             )
         ]
         return {"activeDraftId": active, "drafts": drafts}
@@ -470,13 +471,14 @@ class Drafts:
                     "select id from asset where state = 'ready' order by id"
                 )]
                 db.execute(
-                    "insert into draft_edit_plan values (?, ?, ?, 1, 0.5, '[]', ?)",
+                    "insert into draft_edit_plan (id, baseRevisionId, name, version, retainedPauseSec, cutIntervals, evidenceIds) "
+                    "values (?, ?, ?, 1, 0.5, '[]', ?)",
                     (draft_id, head, name, json.dumps(evidence)),
                 )
             else:
                 self._require_draft(db, source)
                 db.execute(
-                    "insert into draft_edit_plan "
+                    "insert into draft_edit_plan (id, baseRevisionId, name, version, retainedPauseSec, cutIntervals, evidenceIds) "
                     "select ?, baseRevisionId, ?, 1, retainedPauseSec, cutIntervals, evidenceIds "
                     "from draft_edit_plan where id = ?",
                     (draft_id, name, source),
@@ -504,7 +506,10 @@ class Drafts:
             if version != current_version:
                 raise DraftConflict("The draft changed. Reload it before editing")
             if "cutIntervals" in changes:
-                cuts = json.dumps(_draft_cuts(changes["cutIntervals"], _document(db)["video"]["durationSec"]))
+                media, = db.execute(
+                    "select asset.media from project join asset on asset.id = project.sourceAssetId"
+                ).fetchone()
+                cuts = json.dumps(_draft_cuts(changes["cutIntervals"], json.loads(media)["durationSec"]))
             db.execute(
                 "update draft_edit_plan set name = ?, version = version + 1, retainedPauseSec = ?, "
                 "cutIntervals = ? where id = ?",

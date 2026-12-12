@@ -1,5 +1,8 @@
+import json
+
 from tests.test_generate import generate, new_project, segments
 from tests.test_revision_history import restart
+from tests.test_sqlite_projects import folder
 
 
 def test_alternatives_keep_independent_previews_and_shared_evidence(
@@ -28,7 +31,10 @@ def test_alternatives_keep_independent_previews_and_shared_evidence(
     b = copied.json()["drafts"][1]
     assert b["baseRevisionId"] == a["baseRevisionId"]
     assert b["evidence"] == a["evidence"]
-    assert any(asset["kind"] == "original-asr" for asset in a["evidence"])
+    asr = next(asset for asset in a["evidence"] if asset["kind"] == "original-asr")
+    archive = folder(settings, project["id"]) / asr["file"]
+    raw_asr = archive.read_bytes()
+    assert json.loads(raw_asr)["segments"][0]["text"] == "Shared transcript"
     assert b["cutIntervals"] == a["cutIntervals"]
     b = edit(client, b, retainedPauseSec=0.25, cutIntervals=[{"start": 0.15, "end": 0.95}])
     switched = client.put(f"{url}/active", json={"draftId": a["id"]}).json()
@@ -47,6 +53,7 @@ def test_alternatives_keep_independent_previews_and_shared_evidence(
 
     with restart(settings) as reopened:
         assert reopened.get(url).json() == discarded
+        assert archive.read_bytes() == raw_asr
         assert reopened.put(f"{url}/active", json={"draftId": a["id"]}).json()["drafts"] == [a]
 
 

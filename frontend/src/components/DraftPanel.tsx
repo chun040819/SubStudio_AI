@@ -4,6 +4,8 @@ import { GlassButton } from '@/components/liquid-glass/glass-button'
 import type { useDrafts } from '@/lib/drafts'
 import { useI18n } from '@/lib/i18n'
 
+type CutInput = Record<keyof CutInterval, string>
+
 const FIELD = 'w-full rounded-md border bg-background px-2 py-1.5'
 
 export function DraftPanel({
@@ -40,9 +42,9 @@ export function DraftPanel({
         </select>
       </label>
       {error && <p role="alert" className="text-destructive break-words">{error}</p>}
-      {!state && error && (
+      {error && (
         <GlassButton size="sm" disabled={busy} onClick={() => void run(() => api.readDrafts(id))}>
-          {t('Retry')}
+          {t('Reload drafts')}
         </GlassButton>
       )}
       <form className="grid gap-2" onSubmit={(event) => { event.preventDefault(); void add() }}>
@@ -82,21 +84,23 @@ function DraftEditor({
   const { t } = useI18n()
   const [name, setName] = useState(draft.name)
   const [retained, setRetained] = useState(String(draft.retainedPauseSec))
-  const [cuts, setCuts] = useState(draft.cutIntervals.map(({ start, end }) => [String(start), String(end)]))
-  const updateCut = (index: number, field: number, value: string) => {
-    setCuts(cuts.map((cut, row) => row === index ? cut.map((cell, column) => column === field ? value : cell) : cut))
+  const [cuts, setCuts] = useState<CutInput[]>(
+    draft.cutIntervals.map(({ start, end }) => ({ start: String(start), end: String(end) })),
+  )
+  const updateCut = (index: number, field: keyof CutInput, value: string) => {
+    setCuts(cuts.map((cut, row) => row === index ? { ...cut, [field]: value } : cut))
   }
 
   return (
     <form className="grid gap-2 border-t pt-3" onSubmit={(event) => {
       event.preventDefault()
-      const cutIntervals: CutInterval[] = cuts.map(([start, end]) => ({ start: Number(start), end: Number(end) }))
+      const cutIntervals: CutInterval[] = cuts.map(({ start, end }) => ({ start: Number(start), end: Number(end) }))
       save({ name: name.trim(), retainedPauseSec: Number(retained), cutIntervals, version: draft.version })
     }}>
       <div className="grid gap-1">
         <span className="text-muted-foreground">{t('Base Revision')}</span>
         <code className="break-all text-xs">{draft.baseRevisionId}</code>
-        {stale && <span role="status">{t('Based on an earlier revision')}</span>}
+        {stale && <span role="status">{t('Draft playback is unavailable for this earlier revision')}</span>}
       </div>
       <label className="grid gap-1">
         {t('Draft name')}
@@ -110,22 +114,22 @@ function DraftEditor({
       </label>
       <fieldset className="grid gap-2" disabled={disabled}>
         <legend>{t('Cuts in source time (seconds)')}</legend>
-        {cuts.map(([start, end], index) => (
+        {cuts.map(({ start, end }, index) => (
           <div key={index} className="grid grid-cols-2 gap-2">
             <label className="min-w-0">{t('Start')}
               <input className={FIELD} type="number" min="0" max={duration} step="any" required
-                value={start} onChange={(event) => updateCut(index, 0, event.target.value)} />
+                value={start} onChange={(event) => updateCut(index, 'start', event.target.value)} />
             </label>
             <label className="min-w-0">{t('End')}
               <input className={FIELD} type="number" min="0" max={duration} step="any" required
-                value={end} onChange={(event) => updateCut(index, 1, event.target.value)} />
+                value={end} onChange={(event) => updateCut(index, 'end', event.target.value)} />
             </label>
             <GlassButton type="button" size="sm" className="col-span-2 justify-self-start"
               onClick={() => setCuts(cuts.filter((_, row) => index !== row))}>{t('Remove cut')}</GlassButton>
           </div>
         ))}
         <GlassButton type="button" size="sm" className="justify-self-start"
-          onClick={() => setCuts([...cuts, ['', '']])}>{t('Add cut')}</GlassButton>
+          onClick={() => setCuts([...cuts, { start: '', end: '' }])}>{t('Add cut')}</GlassButton>
       </fieldset>
       <div className="flex flex-wrap gap-2">
         <GlassButton type="submit" size="sm" disabled={disabled || !name.trim()}>{t('Save draft')}</GlassButton>

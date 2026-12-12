@@ -69,6 +69,7 @@ export function Workspace({ project }: { project: Project }) {
   const running = isRunning(project)
   const locked = running || startingJob
   const drafts = useDrafts(project.id)
+  const previewDraft = drafts.active?.baseRevisionId === project.revisionId ? drafts.active : undefined
 
   // The recent list may be out of date when a Project is opened from it.
   useEffect(() => {
@@ -118,7 +119,12 @@ export function Workspace({ project }: { project: Project }) {
         />
 
         <main className="relative order-first flex min-h-64 flex-col items-center gap-2 bg-black p-4 lg:order-none lg:min-h-0">
-          <Preview key={project.id} project={project} cues={cues} cuts={drafts.active?.cutIntervals} />
+          {previewDraft && (
+            <span className="max-w-full truncate text-xs text-white">
+              {t('Draft playback: {name}', { name: previewDraft.name })}
+            </span>
+          )}
+          <Preview key={project.id} project={project} cues={cues} cuts={previewDraft?.cutIntervals} />
           {project.lastJob && <JobStatus job={project.lastJob} cueCount={cues.length} />}
         </main>
 
