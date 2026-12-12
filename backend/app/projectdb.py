@@ -296,7 +296,7 @@ def _require_head(head: str, expected: str | None) -> None:
 def _append_revision(
     db: sqlite3.Connection, head: str, snapshot: dict, *,
     actor: str, kind: str, group: str | None = None, compensates: str | None = None,
-    steps: tuple | list = (),
+    steps: list[dict] | None = None,
 ) -> tuple[str, str]:
     revision, operation = _new_id("rev"), _new_id("op")
     now = _now()
@@ -306,7 +306,7 @@ def _append_revision(
     )
     db.execute(
         "insert into operation values (?, ?, ?, ?, ?, ?, null, ?, 'committed', ?, ?)",
-        (operation, group or operation, actor, kind, head, revision, json.dumps(steps), compensates, now),
+        (operation, group or operation, actor, kind, head, revision, json.dumps(steps or []), compensates, now),
     )
     db.execute("update project set headRevision = ?, updatedAt = ?", (revision, now))
     return revision, operation
@@ -425,6 +425,14 @@ create table if not exists draft_approval (
     digest text not null, selection text not null,
     consumedAt text, requestKey text, response text,
     unique (draftId, requestKey)
+)
+"""
+
+_REQUEST_RESULT_SCHEMA = """
+create table if not exists request_result (
+    route text not null, idempotencyKey text not null, requestHash text not null,
+    response text not null, createdAt text not null,
+    primary key (route, idempotencyKey)
 )
 """
 
@@ -554,8 +562,19 @@ class Drafts:
             raise DraftConflict("The draft changed. Request a fresh preview")
         return base, json.loads(cuts)
 
-    def revalidate(self, draft_id: str, version: int, expected: str) -> dict:
+    def revalidate(self, draft_id: str, version: int, expected: str, request_key: str) -> dict:
         with self._write() as db:
+            db.execute(_REQUEST_RESULT_SCHEMA)
+            route = f"drafts/{draft_id}/revalidate"
+            request_hash = hashlib.sha256(json.dumps([version, expected]).encode()).hexdigest()
+            saved = db.execute(
+                "select requestHash, response from request_result where route = ? and idempotencyKey = ?",
+                (route, request_key),
+            ).fetchone()
+            if saved:
+                if saved[0] != request_hash:
+                    raise DraftConflict("Idempotency key was already used for another revalidation")
+                return json.loads(saved[1])
             project = _document(db)
             _require_head(project["revisionId"], expected)
             base, cuts = self._review_draft(db, draft_id, version)
@@ -567,7 +586,12 @@ class Drafts:
                     "update draft_edit_plan set baseRevisionId = ?, version = version + 1 where id = ?",
                     (expected, draft_id),
                 )
-            return self._state(db)
+            result = self._state(db)
+            db.execute(
+                "insert into request_result values (?, ?, ?, ?, ?)",
+                (route, request_key, request_hash, json.dumps(result), _now()),
+            )
+            return result
 
     def preview(self, draft_id: str, version: int, base: str, selection: list[str]) -> dict:
         with self._write() as db:
@@ -617,9 +641,8 @@ class Drafts:
                 raise DraftConflict("Request a fresh preview before committing")
 
             snapshot = {**_snapshot(db, head), "cutIntervals": preview["cutIntervals"]}
-            revision, operation = _append_revision(
-                db, head, snapshot, actor="user", kind="draft-commit", steps=preview["changes"],
-            )
+            steps = [change for change in preview["changes"] if change["selected"]]
+            revision, operation = _append_revision(db, head, snapshot, actor="user", kind="draft-commit", steps=steps)
             _copy_cues(db, head, revision)
             undo, _ = _history(db, project_id)
             _set_history(db, project_id, [*undo, operation], [])
@@ -637,29 +660,52 @@ def _cut_preview(project: dict, cuts: list[dict], selection: list[str]) -> dict:
     selected = set(selection)
     if not selected or len(selected) != len(selection) or not selected <= candidates.keys():
         raise InvalidDraft("Select one or more valid cut changes")
-    changes = [
-        {"changeId": key, "type": "cut", "after": cut}
-        for key, cut in candidates.items() if key in selected
-    ]
     duration = project["video"]["durationSec"]
     before = project.get("cutIntervals", [])
-    proposed = _draft_cuts([change["after"] for change in changes], duration)
-    after = _draft_cuts([*before, *proposed], duration)
+    after = _draft_cuts([*before, *(cut for key, cut in candidates.items() if key in selected)], duration)
     if before == after:
         raise InvalidDraft("The selected cuts are already in the Project")
-    affected = [
-        cue["id"] for cue in project.get("cues", [])
-        if any(cue["start"] < cut["end"] and cue["end"] > cut["start"] for cut in proposed)
-    ]
+    changes = []
+    affected: set[str] = set()
+    for key, cut in candidates.items():
+        newly_removed = _uncovered_cut_ranges(cut, before)
+        targets = [
+            cue["id"] for cue in project.get("cues", [])
+            if any(cue["start"] < end and cue["end"] > start for start, end in newly_removed)
+        ]
+        if key in selected:
+            affected.update(targets)
+        changes.append({
+            "changeId": key, "stepId": key, "targetIds": targets, "type": "cut",
+            "before": None, "after": {"startUs": _us(cut["start"]), "endUs": _us(cut["end"]), "timeBase": "source"},
+            "selected": key in selected, "warnings": ["SOURCE_TIMED_CUES"] if targets else [],
+        })
 
-    def remaining(intervals: list[dict]) -> float:
-        return (_us(duration) - sum(_us(cut["end"]) - _us(cut["start"]) for cut in intervals)) / 1_000_000
+    def remaining(intervals: list[dict]) -> int:
+        return _us(duration) - sum(_us(cut["end"]) - _us(cut["start"]) for cut in intervals)
 
     return {
-        "changes": changes, "affectedIds": affected,
+        "changes": changes, "affectedIds": sorted(affected), "eligible": True,
+        "warnings": ["SOURCE_TIMED_CUES"] if affected else [],
         "beforeCutIntervals": before, "cutIntervals": after,
-        "beforeDurationSec": remaining(before), "afterDurationSec": remaining(after),
+        "duration": {"beforeUs": remaining(before), "afterUs": remaining(after), "timeBase": "preview"},
     }
+
+
+def _uncovered_cut_ranges(cut: dict, existing: list[dict]) -> list[tuple[float, float]]:
+    start, end = cut["start"], cut["end"]
+    ranges = []
+    for previous in existing:
+        if previous["end"] <= start:
+            continue
+        if previous["start"] >= end:
+            break
+        if previous["start"] > start:
+            ranges.append((start, previous["start"]))
+        start = previous["end"]
+    if start < end:
+        ranges.append((start, end))
+    return ranges
 
 
 def _draft_cuts(cuts: list[dict], duration: float) -> list[dict]:

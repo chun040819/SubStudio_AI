@@ -295,8 +295,13 @@ def preview_draft(
 @app.post("/api/projects/{project_id}/drafts/{draft_id}/revalidate")
 def revalidate_draft(
     project_id: str, draft_id: str, review: DraftRevalidation, store: ProjectStore = Depends(get_store),
+    idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
 ) -> dict:
-    return store.drafts(project_id).revalidate(draft_id, review.expectedDraftVersion, review.currentRevision)
+    if not idempotency_key or not idempotency_key.strip():
+        raise HTTPException(428, "Provide an Idempotency-Key before revalidating")
+    return store.drafts(project_id).revalidate(
+        draft_id, review.expectedDraftVersion, review.currentRevision, idempotency_key,
+    )
 
 
 @app.post("/api/projects/{project_id}/drafts/{draft_id}/commit")

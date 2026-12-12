@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, type CutInterval, type Draft, type DraftPreview, type Project } from '@/api'
+import { api, type Cue, type CutInterval, type Draft, type DraftPreview, type Project } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import type { useDrafts } from '@/lib/drafts'
 import { useI18n } from '@/lib/i18n'
@@ -60,7 +60,7 @@ export function DraftPanel({
         </GlassButton>
       )}
       {active && revisionId && (
-        <DraftReview key={`review:${active.id}:${active.version}`} draft={active} preview={preview}
+        <DraftReview key={`review:${active.id}`} draft={active} preview={preview} cues={project.cues}
           disabled={disabled || saveState !== 'saved'} stale={active.baseRevisionId !== revisionId}
           revalidate={() => void run(() => api.revalidateDraft(id, active, revisionId))}
           review={(selection) => void run(async () => {
@@ -97,9 +97,10 @@ export function DraftPanel({
   )
 }
 
-function DraftReview({ draft, preview, disabled, stale, revalidate, review, clear, commit }: {
+function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review, clear, commit }: {
   draft: Draft
   preview: DraftPreview | null
+  cues?: Cue[]
   disabled: boolean
   stale: boolean
   revalidate: () => void
@@ -113,20 +114,23 @@ function DraftReview({ draft, preview, disabled, stale, revalidate, review, clea
     return <GlassButton size="sm" disabled={disabled} onClick={revalidate}>{t('Revalidate draft')}</GlassButton>
   }
   if (!draft.cutIntervals.length) return null
-  const selected = draft.cutIntervals.map((_, index) => `cut-${index}`).filter((id) => !excluded.includes(id))
+  const candidates = draft.cutIntervals.map((cut, index) => ({
+    cut, id: `cut-${index}`, range: `${cut.start}:${cut.end}`,
+  }))
+  const selected = candidates.filter(({ range }) => !excluded.includes(range)).map(({ id }) => id)
   const intervals = (cuts: CutInterval[]) => cuts.map(({ start, end }) => `${start}–${end} s`).join(', ')
+  const affected = new Set(preview?.affectedIds)
 
   return (
     <div className="grid gap-2 border-t pt-3">
       <fieldset className="grid gap-1" disabled={disabled}>
         <legend className="font-medium">{t('Review saved cuts')}</legend>
-        {draft.cutIntervals.map((cut, index) => {
-          const id = `cut-${index}`
-          const checked = !excluded.includes(id)
+        {candidates.map(({ cut, range }) => {
+          const checked = !excluded.includes(range)
           return (
-            <label key={id} className="flex items-center gap-2">
+            <label key={range} className="flex items-center gap-2">
               <input type="checkbox" checked={checked} onChange={() => {
-                setExcluded(checked ? [...excluded, id] : excluded.filter((value) => value !== id))
+                setExcluded(checked ? [...excluded, range] : excluded.filter((value) => value !== range))
                 clear()
               }} />
               {intervals([cut])}
@@ -145,10 +149,21 @@ function DraftReview({ draft, preview, disabled, stale, revalidate, review, clea
             <dt>{t('Resulting cuts')}</dt>
             <dd className="text-muted-foreground">{intervals(preview.cutIntervals)}</dd>
             <dt>{t('Playback duration')}</dt>
-            <dd className="tabular-nums">{preview.beforeDurationSec} s → {preview.afterDurationSec} s</dd>
+            <dd className="tabular-nums">{preview.duration.beforeUs / 1_000_000} s → {preview.duration.afterUs / 1_000_000} s</dd>
           </dl>
           <p>{t('Cues overlapping selected cuts: {count}', { count: String(preview.affectedIds.length) })}</p>
-          <GlassButton size="sm" disabled={disabled} onClick={commit}>{t('Confirm and commit')}</GlassButton>
+          {preview.warnings.includes('SOURCE_TIMED_CUES') && (
+            <details className="min-w-0">
+              <summary className="cursor-pointer">{t('Review overlapping Cues')}</summary>
+              <p className="mt-1 text-muted-foreground">{t('Playback skips cuts. Cues use source timing.')}</p>
+              <ul className="mt-1 max-h-40 overflow-y-auto break-words">
+                {cues?.filter((cue) => affected.has(cue.id)).map((cue) => (
+                  <li key={cue.id}>{intervals([cue])} · {cue.text}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <GlassButton size="sm" disabled={disabled || !preview.eligible} onClick={commit}>{t('Confirm and commit')}</GlassButton>
         </div>
       )}
     </div>

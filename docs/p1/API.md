@@ -25,7 +25,7 @@ Base /api. P means /api/projects/{projectId}. Use camelCase JSON. Keep existing 
 | GET /drafts and GET /drafts/{id} | Optional cursor | List or detail |
 | PATCH /drafts/{id} | expectedDraftVersion and name, active flag, selected change IDs or typed steps | Updated draft. Selecting another draft leaves a running Job attached to its owner |
 | DELETE /drafts/{id} | Expected draft version | Discard unlocked draft only |
-| POST /drafts/{id}/preview | expectedDraftVersion, baseRevision | Preview object below or stale reasons |
+| POST /drafts/{id}/preview | expectedDraftVersion, baseRevision, selectedChangeIds | Preview object below or stale reasons |
 | POST /drafts/{id}/revalidate | expectedDraftVersion, currentRevision | Updated dependencies or 202 for recomputation |
 | POST /drafts/{id}/commit | Preview identity and UI approval | revisionId, operationId, affectedIds |
 | GET /history and GET /revisions/{id} | Optional cursor | Grouped history or immutable snapshot |
@@ -61,6 +61,8 @@ Use existing language and render schemas plus scope and typed parameters in [TOO
 Review steps carry stepId, kind, dependsOn, validated args, status and resultRefs. A preview change carries changeId, stepId, targetIds, type, before, after, selected, warnings and optional evidenceIds. Reject missing references and stale row hashes. Return normalized affected intervals in both time bases. Use the draft step endpoint for manual timeline and semantic edits too. The server derives risk and approval needs from the actual change set.
 
 ## Confirmation example
+
+For saved source-time cuts, use `cut-0`, `cut-1` and so on in the order of the versioned draft's `cutIntervals`. Each change specifies its source interval in microseconds. The `beforeCutIntervals` and merged `cutIntervals` fields reuse the draft playback shape in seconds. Preview returns overlapping Cue IDs in `affectedIds` and `duration` with `beforeUs`, `afterUs` and `timeBase: "preview"`. Ineligible selections return a validation error. Revalidation preserves valid source-time cuts and returns the updated draft list.
 
 Preview returns the following identity plus changes, before/after durations, normalized cuts, impacted Cues, warnings and eligibility. The UI sends only this identity in the commit body after explicit confirmation, with If-Match and Idempotency-Key headers.
 

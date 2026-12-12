@@ -23,6 +23,8 @@ const taiwanese = {
   'No cuts': '無切除區間',
   'Playback duration': '播放長度',
   'Cues overlapping selected cuts: {count}': '與勾選區間重疊的字幕：{count} 則',
+  'Review overlapping Cues': '檢查重疊字幕',
+  'Playback skips cuts. Cues use source timing.': '播放會跳過切除區間。字幕使用來源時間。',
   'Confirm and commit': '確認並提交',
   'Reload drafts': '重新載入草稿',
   'Draft name': '草稿名稱',
