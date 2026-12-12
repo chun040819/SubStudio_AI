@@ -21,7 +21,7 @@ export function GenerateControl({ project }: { project: Project }) {
   const [target, setTarget] = useState<TargetLanguage | ''>('')
   const running = isRunning(project) || startingJob
   const noAudio = !project.video.hasAudio
-  const compare = Boolean(project.cues || project.hasAsrRuns || project.originalAsr)
+  const compare = Boolean(project.cues || project.hasAsrRuns)
 
   return (
     <GlassDialog>

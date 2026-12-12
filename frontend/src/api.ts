@@ -124,7 +124,8 @@ export type ASRGroup = {
   id: number
   kind: 'unchanged' | 'matched' | 'split' | 'merged' | 'uncertain'
   protected: boolean
-  before: Cue[]
+  batchable: boolean
+  before: (Cue & { importedText?: boolean })[]
   after: Cue[]
 }
 
@@ -356,13 +357,13 @@ export const api = {
     await request(`/api/jobs/${jobId}/${action}`, { method: 'POST' })
   },
   readASRRuns: async (id: string): Promise<{ originalRawAvailable: boolean; runs: ASRRun[] }> =>
-    (await request(`/api/projects/${id}/asr-runs`)).json(),
-  compareASRRun: async (id: string, runId: string, base: string, signal: AbortSignal): Promise<ASRComparison> =>
-    (await request(`/api/projects/${id}/asr-runs/${runId}/comparison?${new URLSearchParams(base ? { baseRunId: base } : {})}`, { signal })).json(),
+    (await request(`/api/projects/${id}/runs`)).json(),
+  compareASRRun: async (id: string, runId: string, base: string, revisionId: string, signal: AbortSignal): Promise<ASRComparison> =>
+    (await request(`/api/projects/${id}/runs/${runId}/diff?${new URLSearchParams({ revisionId, ...(base && { baseRunId: base }) })}`, { signal })).json(),
   applyASRRun: async (id: string, runId: string, decision: ASRApply, revisionId: string): Promise<Project> =>
-    (await request(`/api/projects/${id}/asr-runs/${runId}/apply`, {
+    (await request(`/api/projects/${id}/runs/${runId}/apply`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'If-Match': `"${revisionId}"` },
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID(), 'If-Match': `"${revisionId}"` },
       body: JSON.stringify(decision),
     })).json(),
   reviewPolish: async (id: string, action: PolishAction, suggestions: PolishSuggestions, revisionId: string): Promise<Project> =>

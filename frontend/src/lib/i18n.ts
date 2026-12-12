@@ -114,7 +114,7 @@ const taiwanese = {
   'ASR Run': '辨識結果',
   'Baseline Run': '基準辨識結果',
   'Original ASR response unavailable.': '原始辨識回應無法取得。',
-  'Imported Cues. Original ASR response unavailable.': '目前字幕源自匯入資料。原始辨識回應無法取得。',
+  'Imported text': '匯入文字',
   'Raw response unavailable for this run.': '這筆辨識結果缺少原始回應。',
   'No ASR Runs to compare yet.': '目前沒有可比對的辨識結果。',
   'No Cue differences.': '字幕內容與時間相同。',

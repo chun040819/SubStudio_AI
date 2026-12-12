@@ -544,32 +544,37 @@ def review_polish(
         return _with_etag(response, polish.review(store, project_id, decision, expected))
 
 
-@app.get("/api/projects/{project_id}/asr-runs")
+@app.get("/api/projects/{project_id}/runs")
 def list_asr_runs(project_id: str, store: ProjectStore = Depends(get_store)) -> dict:
     return asr_runs.list_runs(store, project_id)
 
 
-@app.get("/api/projects/{project_id}/asr-runs/{run_id}/comparison")
+@app.get("/api/projects/{project_id}/runs/{run_id}/diff")
 def compare_asr_run(
-    project_id: str, run_id: str, baseRunId: str | None = None, store: ProjectStore = Depends(get_store),
+    project_id: str, run_id: str, revisionId: str, baseRunId: str | None = None,
+    store: ProjectStore = Depends(get_store),
 ) -> dict:
-    return asr_runs.comparison(store, project_id, run_id, baseRunId)
+    return asr_runs.comparison(store, project_id, run_id, revisionId, baseRunId)
 
 
-@app.post("/api/projects/{project_id}/asr-runs/{run_id}/apply")
+@app.post("/api/projects/{project_id}/runs/{run_id}/apply")
 def apply_asr_run(
     project_id: str,
     run_id: str,
     decision: asr_runs.Apply,
     response: Response,
     if_match: Annotated[str | None, Header()] = None,
+    idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
     store: ProjectStore = Depends(get_store),
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
+    if not idempotency_key or not idempotency_key.strip():
+        raise HTTPException(428, "Provide an Idempotency-Key for the ASR review")
+    if not if_match or not (if_match.startswith('"') and if_match.endswith('"')):
+        raise HTTPException(428, "Provide the reviewed revision in If-Match")
     with runner.idle(project_id):
-        project = store.read(project_id)
-        _expected_revision(project, if_match)
-        return _with_etag(response, asr_runs.apply(store, project, run_id, decision))
+        result = asr_runs.apply(store, project_id, run_id, if_match[1:-1], idempotency_key, decision)
+        return _with_etag(response, result)
 
 
 class ProjectJob(BaseModel):

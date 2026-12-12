@@ -16,7 +16,7 @@ const labels = {
   uncertain: 'Needs review',
 } as const satisfies Record<string, Message>
 
-function CueExcerpt({ title, cues }: { title: string; cues: Cue[] }) {
+function CueExcerpt({ title, cues }: { title: string; cues: (Cue & { importedText?: boolean })[] }) {
   const { t } = useI18n()
   return (
     <div className="min-w-0">
@@ -26,6 +26,7 @@ function CueExcerpt({ title, cues }: { title: string; cues: Cue[] }) {
         <div key={cue.id} className="mt-1 text-sm">
           <span className="text-muted-foreground text-xs tabular-nums">
             {formatTime(cue.start)} – {formatTime(cue.end)}
+            {cue.importedText && <> · {t('Imported text')}</>}
           </span>
           <p className="whitespace-pre-line wrap-break-word">{cue.text}</p>
           {cue.translation && <p className="text-muted-foreground whitespace-pre-line wrap-break-word">{cue.translation}</p>}
@@ -61,12 +62,12 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
   }, [id])
 
   useEffect(() => {
-    if (!runId) return
+    if (!runId || !revisionId) return
     const controller = new AbortController()
     setPreview(undefined)
     setSelected([])
     setError('')
-    void api.compareASRRun(id, runId, base, controller.signal).then((result) => {
+    void api.compareASRRun(id, runId, base, revisionId, controller.signal).then((result) => {
       if (!controller.signal.aborted) setPreview(result)
     }).catch((error: Error) => { if (!controller.signal.aborted) setError(error.message) })
     return () => controller.abort()
@@ -99,7 +100,7 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
     <>
       {originalAvailable === false && (
         <p className="text-muted-foreground text-sm">
-          {t(project.originalAsr ? 'Imported Cues. Original ASR response unavailable.' : 'Original ASR response unavailable.')}
+          {t('Original ASR response unavailable.')}
         </p>
       )}
       {error && <p className="text-destructive text-sm" role="alert">{error}</p>}
@@ -140,7 +141,7 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
           )}
           <div className="grid min-h-0 gap-2 overflow-y-auto">
             {(showUnchanged ? groups : changed).map((group) => {
-              const batchable = !group.protected && group.kind !== 'uncertain'
+              const batchable = group.batchable
               return (
                 <article key={group.id} className="rounded-lg border bg-background/40 p-3">
                   <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
@@ -153,7 +154,8 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
                       </label>
                     ) : <span>{t(labels[group.kind])}</span>}
                     {group.protected && <span className="text-destructive text-xs">{t('Protected Cues')}</span>}
-                    {group.kind !== 'unchanged' && group.before.some((cue) => cue.translation) && (
+                    {group.kind !== 'unchanged' && group.before.some((cue) => cue.translation) &&
+                      (group.before.length !== 1 || group.after.length !== 1 || group.before[0].text !== group.after[0].text) && (
                       <span className="text-muted-foreground text-xs">
                         {t(group.before.length === 1 && group.after.length === 1
                           ? 'Translation will be marked stale'

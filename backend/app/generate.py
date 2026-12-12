@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app import asr, cues, media, projectdb, translate
+from app import asr, asr_runs, cues, media, projectdb, translate
 from app.config import Settings
 from app.gateway import AIGateway, GatewayError
 from app.jobs import JobError, JobNotRetryable, Report, Step, StepResult
@@ -35,8 +35,7 @@ def steps(
     video = project["video"]
     if not video["hasAudio"]:
         raise media.MediaError("This video has no audio track, so there is no speech to transcribe")
-    initial = ("cues" not in project and not project.get("hasAsrRuns")
-               and project.get("originalAsr") != "unavailable")
+    initial = "cues" not in project and not project.get("hasAsrRuns")
     folder = store.folder(project_id)
     scratch = job_scratch(folder, scope) if scope else folder
     audio = project_path(scratch, "audio.mp3")
@@ -85,20 +84,20 @@ def steps(
 
     def save(_: Report) -> StepResult:
         raw_available = state.get("originalChunks") is not None
-        original = initial and raw_available
+        original = initial and raw_available and project.get("originalAsr") != "unavailable"
         run_id = projectdb.ORIGINAL_ASR_ASSET if original else f"asr_{secrets.token_hex(8)}"
         archive = project_path(folder, f"{run_id}-{secrets.token_hex(6)}.json")
         shaped = state["shaped"]
-        write_json(archive, {
-            "model": state.get("asrModel", settings.asr_model), "language": state["language"],
-            "segments": state["segments"], "chunks": state.get("originalChunks"), "cues": shaped,
-        })
-        metadata = {
-            "model": state.get("asrModel"), "language": state["language"], "cueCount": len(shaped),
-            "rawAvailable": raw_available,
-        }
-        fields = {"asrRunAsset": (run_id, archive.name, projectdb.digest(archive),
-                                  archive.stat().st_size, metadata, original)}
+        run = asr_runs.Archive(
+            version=1, model=state.get("asrModel"), language=state["language"],
+            segments=state["segments"], chunks=state.get("originalChunks"), cues=shaped,
+        )
+        write_json(archive, run.model_dump())
+        fields = {"asrRunAsset": {
+            "id": run_id, "kind": "original-asr" if original else "asr-run",
+            "file": archive.name, "checksum": projectdb.digest(archive), "size": archive.stat().st_size,
+            "media": {"model": run.model, "language": run.language, "cueCount": len(shaped), "rawAvailable": raw_available},
+        }}
         if initial:
             next_number = project.get("nextCueNumber", 1)
             fields.update(

@@ -100,9 +100,9 @@ def test_cues_have_increasing_times_and_new_runs_have_independent_ids(client, ga
     assert times == sorted(times)
     assert all(c["start"] < c["end"] for c in once["cues"])
     assert twice["cues"] == once["cues"]
-    path = f"/api/projects/{project['id']}/asr-runs"
+    path = f"/api/projects/{project['id']}/runs"
     runs = client.get(path).json()["runs"]
-    groups = client.get(f"{path}/{runs[-1]['id']}/comparison").json()["groups"]
+    groups = client.get(f"{path}/{runs[-1]['id']}/diff", params={"revisionId": twice["revisionId"]}).json()["groups"]
     ids = [c["id"] for c in once["cues"]] + [c["id"] for group in groups for c in group["after"]]
     assert len(set(ids)) == len(ids)
 
