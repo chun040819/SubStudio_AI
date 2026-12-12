@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings, get_settings
-from app.gateway import KeyStatus, get_gateway
+from app.gateway import GatewayError, KeyStatus, ProbeOutcome, get_gateway
 from app.jobs import JobRunner, get_runner
 from app.main import app
 from tests import media_fixtures
@@ -38,9 +38,20 @@ class FakeGateway:
         # comes back translated as `<target>:<text>`.
         self.llm_script: list[str | Exception] = []
         self.llm_requests: list[dict] = []
+        # Capability probes: (model, capability) pairs seen, with scripted answers.
+        self.probes: list[tuple[str, str]] = []
+        self.probe_results: dict[tuple[str, str], ProbeOutcome] = {}
+        self.probe_errors: dict[tuple[str, str], GatewayError] = {}
 
     def check_key(self) -> KeyStatus:
         return self.key_status
+
+    def probe(self, model: str, capability: str) -> ProbeOutcome:
+        key = (model, capability)
+        self.probes.append(key)
+        if key in self.probe_errors:
+            raise self.probe_errors[key]
+        return self.probe_results.get(key, ProbeOutcome("verified", f"{capability} probe passed"))
 
     def complete_json(self, system: str, user: str) -> str:
         request = json.loads(user)
