@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO
 
-from app import media, style
+from app import media, migration, projectdb, style
 from app.config import Settings
 
 _ID = re.compile(r"p_\d{8}_[0-9a-f]{8}")
@@ -23,6 +23,9 @@ class ProjectNotFound(Exception):
     pass
 
 
+ProjectUnreadable = projectdb.ProjectUnreadable
+
+
 def write_json(path: Path, data: dict) -> None:
     # Swapped into place so a reader never sees a half-written document.
     partial = path.with_suffix(".tmp")
@@ -34,6 +37,7 @@ def _load(path: Path) -> dict:
     project = json.loads(path.read_text("utf-8"))
     # Projects saved before Subtitle Styles existed take the default one.
     project.setdefault("style", style.default())
+    project.setdefault("schemaVersion", 0)
     return project
 
 
@@ -79,26 +83,59 @@ class ProjectStore:
                 },
                 "style": style.default(),
             }
-            # Written last: a folder without project.json is not a Project.
-            write_json(folder / "project.json", project)
+            # Published last: a folder without project.db is not a Project.
+            partial = folder / "project.db.creating"
+            projectdb.create(partial, project, kind="create")
+            partial.replace(folder / migration.DATABASE)
+            project = projectdb.read(folder / migration.DATABASE)
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
             raise
         return project
 
     def list(self) -> list[dict]:
-        """All Projects, most recently updated first."""
-        projects = [_load(p) for p in self._root.glob("*/project.json")]
-        return sorted(projects, key=lambda p: p["updatedAt"], reverse=True)
+        """All Projects, most recently updated first. One that cannot be read is
+        listed by ID with an `unreadable` reason instead of hiding the others."""
+        projects = []
+        for folder in self._root.glob("p_*"):
+            if not _ID.fullmatch(folder.name) or not self._is_project(folder):
+                continue
+            try:
+                projects.append(self._read(folder))
+            except Exception as error:  # noqa: BLE001 - any one broken Project must not hide the rest
+                projects.append({"id": folder.name, "name": folder.name, "updatedAt": "", "unreadable": str(error)})
+        return sorted(projects, key=lambda p: p.get("updatedAt", ""), reverse=True)
 
     def read(self, project_id: str) -> dict:
-        return _load(self.folder(project_id) / "project.json")
+        return self._read(self.folder(project_id))
+
+    def open(self, project_id: str) -> dict:
+        """Read a Project, first importing it into SQLite when it is still a JSON one."""
+        folder = self.folder(project_id)
+        migration.migrate(folder)
+        return self._read(folder)
 
     def update(self, project_id: str, **fields) -> None:
         """Replace top-level fields of the Project document."""
-        project = {**self.read(project_id), **fields}
-        project["updatedAt"] = datetime.now(timezone.utc).isoformat()
-        write_json(self.folder(project_id) / "project.json", project)
+        folder = self.folder(project_id)
+        with migration.lock_for(folder):
+            if (folder / migration.DATABASE).exists():
+                projectdb.write_fields(folder / migration.DATABASE, fields)
+                return
+            project = {**self._read(folder), **fields}
+            project["updatedAt"] = datetime.now(timezone.utc).isoformat()
+            write_json(folder / migration.LEGACY, project)
+
+    @staticmethod
+    def _is_project(folder: Path) -> bool:
+        return (folder / migration.DATABASE).is_file() or (folder / migration.LEGACY).is_file()
+
+    @staticmethod
+    def _read(folder: Path) -> dict:
+        # A database wins over legacy JSON, and a damaged one is never papered over with it.
+        if (folder / migration.DATABASE).exists():
+            return projectdb.read(folder / migration.DATABASE)
+        return _load(folder / migration.LEGACY)
 
     def video(self, project_id: str) -> tuple[Path, str]:
         """Path and media type of the source video."""
@@ -110,6 +147,6 @@ class ProjectStore:
 
     def folder(self, project_id: str) -> Path:
         folder = self._root / project_id
-        if not _ID.fullmatch(project_id) or not (folder / "project.json").is_file():
+        if not _ID.fullmatch(project_id) or not self._is_project(folder):
             raise ProjectNotFound(project_id)
         return folder

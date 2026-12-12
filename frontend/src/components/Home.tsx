@@ -102,6 +102,36 @@ function ProjectRow({ project, language }: { project: Project; language: Interfa
   const { t } = useI18n()
   const open = useStore((s) => s.open)
   const remove = useStore((s) => s.remove)
+  const remover = (
+    <GlassDialog alert>
+      <GlassDialogTrigger asChild>
+        <GlassButton material="tinted" size="sm">{t('Delete')}</GlassButton>
+      </GlassDialogTrigger>
+      <GlassDialogContent>
+        <GlassDialogTitle>{t('Delete {name}?', { name: project.name })}</GlassDialogTitle>
+        <GlassDialogDescription>{t('This deletes the Project and its files.')}</GlassDialogDescription>
+        <GlassDialogFooter>
+          <GlassDialogClose>{t('Cancel')}</GlassDialogClose>
+          <GlassDialogClose variant="destructive" onClick={() => void remove(project.id)}>
+            {t('Delete')}
+          </GlassDialogClose>
+        </GlassDialogFooter>
+      </GlassDialogContent>
+    </GlassDialog>
+  )
+
+  if (project.unreadable) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium">{project.name}</p>
+          <p className="text-sm text-red-300">{t('This Project cannot be read: {reason}', { reason: project.unreadable })}</p>
+        </div>
+        {remover}
+      </div>
+    )
+  }
+
   const { width, height, durationSec } = project.video
 
   return (
@@ -116,21 +146,7 @@ function ProjectRow({ project, language }: { project: Project; language: Interfa
       <GlassButton material="tinted" size="sm" onClick={() => open(project)}>
         {t('Open')}
       </GlassButton>
-      <GlassDialog alert>
-        <GlassDialogTrigger asChild>
-          <GlassButton material="tinted" size="sm">{t('Delete')}</GlassButton>
-        </GlassDialogTrigger>
-        <GlassDialogContent>
-          <GlassDialogTitle>{t('Delete {name}?', { name: project.name })}</GlassDialogTitle>
-          <GlassDialogDescription>{t('This deletes the Project and its files.')}</GlassDialogDescription>
-          <GlassDialogFooter>
-            <GlassDialogClose>{t('Cancel')}</GlassDialogClose>
-            <GlassDialogClose variant="destructive" onClick={() => void remove(project.id)}>
-              {t('Delete')}
-            </GlassDialogClose>
-          </GlassDialogFooter>
-        </GlassDialogContent>
-      </GlassDialog>
+      {remover}
     </div>
   )
 }
