@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
-import { api, type DraftState } from '@/api'
+import { useEffect, useRef, useState } from 'react'
+import { api, type DraftState, type Job } from '@/api'
 
-export function useDrafts(projectId: string) {
+export function useDrafts(projectId: string, job?: Job) {
   const [state, setState] = useState<DraftState | null>(null)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -30,6 +30,12 @@ export function useDrafts(projectId: string) {
       setBusy(false)
     }
   }
+  const lastRefresh = useRef<string | undefined>(job?.status === 'done' ? job.id : undefined)
+  useEffect(() => {
+    if (busy || !job?.draftId || job.status !== 'done' || lastRefresh.current === job.id) return
+    lastRefresh.current = job.id
+    void run(() => api.readDrafts(projectId))
+  })
   const active = state?.drafts.find((draft) => draft.id === state.activeDraftId)
   return { state, active, busy, error, run }
 }

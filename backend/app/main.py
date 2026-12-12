@@ -226,12 +226,15 @@ class DraftEdit(BaseModel):
     cutIntervals: list[DraftCut] | None = None
 
 
-class DraftPreviewRequest(BaseModel):
+class DraftChangeSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expectedDraftVersion: int = Field(ge=1)
-    baseRevision: str
     selectedChangeIds: list[str]
+
+
+class DraftPreviewRequest(DraftChangeSelection):
+    baseRevision: str
 
 
 class DraftRevalidation(BaseModel):
@@ -285,6 +288,15 @@ def edit_draft(
 @app.delete("/api/projects/{project_id}/drafts/{draft_id}")
 def discard_draft(project_id: str, draft_id: str, store: ProjectStore = Depends(get_store)) -> dict:
     return store.drafts(project_id).discard(draft_id)
+
+
+@app.put("/api/projects/{project_id}/drafts/{draft_id}/selection")
+def save_draft_selection(
+    project_id: str, draft_id: str, selection: DraftChangeSelection, store: ProjectStore = Depends(get_store),
+) -> dict:
+    return store.drafts(project_id).select_changes(
+        draft_id, selection.expectedDraftVersion, selection.selectedChangeIds,
+    )
 
 
 @app.post("/api/projects/{project_id}/drafts/{draft_id}/preview")
@@ -435,7 +447,7 @@ def delete_project(
     store: ProjectStore = Depends(get_store),
     runner: JobRunner = Depends(get_runner),
 ) -> None:
-    with runner.idle(project_id):
+    with runner.idle(project_id, allow_draft_job=False):
         store.delete(project_id)
 
 
@@ -453,7 +465,11 @@ def review_polish(
         return _with_etag(response, polish.review(store, project_id, decision, expected))
 
 
-class GenerateJob(BaseModel):
+class ProjectJob(BaseModel):
+    draftId: None = None
+
+
+class GenerateJob(ProjectJob):
     type: Literal["generate"]
     params: generate.GenerateParams = generate.GenerateParams()
 
@@ -461,9 +477,10 @@ class GenerateJob(BaseModel):
 class TranslateJob(BaseModel):
     type: Literal["translate"]
     params: translate.TranslateParams
+    draftId: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = None
 
 
-class RenderJob(BaseModel):
+class RenderJob(ProjectJob):
     type: Literal["render"]
     params: render.RenderParams = render.RenderParams()
 
@@ -472,7 +489,7 @@ class PolishParams(BaseModel):
     pass
 
 
-class PolishJob(BaseModel):
+class PolishJob(ProjectJob):
     type: Literal["polish"]
     params: PolishParams = PolishParams()
 
@@ -527,6 +544,7 @@ def start_job(
         store, project_id, request.type, request.params.model_dump(),
         _job_dependency(request, settings),
         lambda scope: _job_steps(project_id, request, settings, store, gateway, scope=scope),
+        draft_id=request.draftId if isinstance(request, TranslateJob) else None,
     )}
 
 
@@ -556,6 +574,11 @@ def control_job(
 
     response.status_code = 202
     return {"jobId": runner.restart(store, job_id, action, build)}
+
+
+@app.get("/api/jobs/active")
+def read_active_job(runner: JobRunner = Depends(get_runner)) -> dict | None:
+    return runner.active()
 
 
 @app.get("/api/jobs/{job_id}")

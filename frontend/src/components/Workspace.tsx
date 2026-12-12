@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { isRunning, type Cue, type DraftPreview, type Project } from '@/api'
+import { isRunning, isProjectLocked, type Cue, type DraftPreview, type Project } from '@/api'
 import { DraftPanel } from '@/components/DraftPanel'
 import { CueTimeline } from '@/components/CueTimeline'
 import { CueList } from '@/components/CueList'
@@ -67,8 +67,9 @@ export function Workspace({ project }: { project: Project }) {
   const { width, height, durationSec, codec, hasAudio } = project.video
   const cues = project.cues ?? NO_CUES
   const running = isRunning(project)
-  const locked = running || startingJob
-  const drafts = useDrafts(project.id)
+  const locked = isProjectLocked(project) || startingJob
+  const drafts = useDrafts(project.id, project.lastJob)
+  const lockedDraftId = running ? project.lastJob?.draftId : undefined
   const previewDraft = drafts.active?.baseRevisionId === project.revisionId ? drafts.active : undefined
   const [review, setReview] = useState<DraftPreview | null>(null)
   const preview = review && previewDraft && review.identity.draftId === previewDraft.id
@@ -108,7 +109,7 @@ export function Workspace({ project }: { project: Project }) {
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {!hasAudio && <span className="text-muted-foreground text-xs">{t('This video has no audio track')}</span>}
           <GenerateControl project={project} />
-          <TranslateControl project={project} />
+          <TranslateControl project={project} draft={drafts.active} loadingDraft={drafts.busy} />
           <PolishControl key={project.id} project={project} locked={locked} />
           <ExportMenu project={project} />
           <LanguageControl />
@@ -135,7 +136,7 @@ export function Workspace({ project }: { project: Project }) {
         </main>
 
         <aside className="flex flex-col gap-6 overflow-y-auto border-l p-4">
-          <DraftPanel project={project} drafts={drafts} locked={locked} preview={preview} setPreview={setReview} />
+          <DraftPanel project={project} drafts={drafts} lockedDraftId={lockedDraftId} locked={locked} preview={preview} setPreview={setReview} />
           <DisplayModeToggle project={project} locked={locked} />
           <StylePanel project={project} locked={locked} />
           <dl className="grid grid-cols-2 gap-y-2 text-sm">

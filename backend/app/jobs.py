@@ -14,6 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from app import projectdb
 from app.projects import ProjectStore, RevisionConflict
 from app.media import MediaError
 from app.project_paths import job_scratch, project_path, render_outputs
@@ -70,6 +71,13 @@ class Report:
         self._project_id = project_id
         self._job = job
         self._lock = lock
+
+    def project(self) -> dict:
+        if self._job.get("draftId"):
+            return projectdb.read_revision(
+                self._store.drafts(self._project_id).path, self._job["baseRevisionId"],
+            )
+        return self._store.read(self._project_id)
 
     @property
     def scope(self) -> str | None:
@@ -130,7 +138,7 @@ class JobRunner:
 
     def start(
         self, store: ProjectStore, project_id: str, kind: str, params: dict,
-        dependency: str, build: Callable[[str], list[Step]],
+        dependency: str, build: Callable[[str], list[Step]], *, draft_id: str | None = None,
     ) -> str:
         with self._lock:
             self._require_available()
@@ -151,6 +159,8 @@ class JobRunner:
                 "progress": 0.0,
                 "message": steps[0].message,
             }
+            if draft_id is not None:
+                job["draftId"] = draft_id
             self._launch(store, project_id, job, steps)
             self._remove_scratch(store, project_id, previous)
             return job_id
@@ -167,7 +177,7 @@ class JobRunner:
             if job["status"] not in allowed or "params" not in job:
                 raise JobNotRetryable(f"This Job cannot {action}")
             inputs = _inputs(project, job["type"])
-            if (action == "resume" and "_revision" in job and job["_revision"] != project.get("revisionId")
+            if (not job.get("draftId") and action == "resume" and "_revision" in job and job["_revision"] != project.get("revisionId")
                     and job.get("_inputs") != inputs):
                 raise JobNotRetryable("The Project changed since this Job started. Discard it and start a new Job.")
             steps, dependency = build(project)
@@ -175,13 +185,14 @@ class JobRunner:
                 raise JobNotRetryable("The processing settings changed. Start a new Job with the current settings.")
             for index, step in enumerate(steps):
                 if step.name == job["step"]:
-                    if action == "retry" and job.get("_revision") != project.get("revisionId"):
+                    if not job.get("draftId") and action == "retry" and job.get("_revision") != project.get("revisionId"):
                         if step.name not in ("translate", "polish", "render"):
                             raise JobNotRetryable("The Project changed since this Job started. Start a new Job.")
                         job.pop("_checkpoints", None)
-                    job["_revision"] = project.get("revisionId")
-                    job["_inputs"] = inputs
-                    self._launch(store, project["id"], job, steps[index:])
+                    if not job.get("draftId"):
+                        job["_revision"] = project.get("revisionId")
+                        job["_inputs"] = inputs
+                    self._launch(store, project["id"], job, steps[index:], restarting=True)
                     return job_id
             raise JobNotRetryable("The saved step is no longer available. Start a new Job.")
 
@@ -215,9 +226,21 @@ class JobRunner:
         if self._active:
             raise JobBusy("Another Job is still running; wait for it to finish")
 
-    def _launch(self, store: ProjectStore, project_id: str, job: dict, steps: list[Step]) -> None:
+    def active(self) -> dict | None:
+        with self._lock:
+            if self._active and self._active[1]["status"] in ("running", "pausing"):
+                project_id, job = self._active
+                return {"projectId": project_id, "job": public_job(job)}
+        return None
+
+    def _launch(
+        self, store: ProjectStore, project_id: str, job: dict, steps: list[Step], *, restarting: bool = False,
+    ) -> None:
         job.update(status="running", step=steps[0].name, error=None)
-        store.update(project_id, lastJob=job)
+        if job.get("draftId"):
+            store.drafts(project_id).begin_job(job, restarting=restarting)
+        else:
+            store.update(project_id, lastJob=job)
         self._active = (project_id, job)
         try:
             threading.Thread(target=self._run, args=(store, project_id, job, steps), daemon=True).start()
@@ -226,10 +249,11 @@ class JobRunner:
             raise
 
     @contextmanager
-    def idle(self, project_id: str) -> Iterator[None]:
+    def idle(self, project_id: str, *, allow_draft_job: bool = True) -> Iterator[None]:
         """Hold off new Jobs while the caller changes a Project that has none running."""
         with self._lock:
-            if self._active and self._active[0] == project_id:
+            if (self._active and self._active[0] == project_id
+                    and (not allow_draft_job or not self._active[1].get("draftId"))):
                 raise JobBusy("A Job is running on this Project; wait for it to finish")
             yield
 
@@ -317,6 +341,10 @@ class JobRunner:
             next_job.update(status="failed", error=error)
         else:
             next_job.update(status="done", progress=1, message=next_job.pop("completionMessage", "Done"))
+        if job.get("draftId"):
+            store.drafts(project_id).finish_job(job, next_job, fields if not error else None)
+            self._active = None
+            return
         previous_render = (store.read(project_id).get("render") or {}).get("file") if fields.get("render") else None
         try:
             store.update(project_id, kind=job["type"], expected=job.get("_revision"), lastJob=next_job, **fields)

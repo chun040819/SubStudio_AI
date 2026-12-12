@@ -20,6 +20,9 @@ export type Job = {
   id: string
   type: JobType
   status: 'running' | 'pausing' | 'paused' | 'interrupted' | 'cancelled' | 'done' | 'failed'
+  draftId?: string
+  draftName?: string
+  requiresRevalidation?: boolean
   step: string
   progress: number
   message: string
@@ -77,6 +80,8 @@ export type TranslateParams = {
 export const isRunning = (project: Project) =>
   project.lastJob?.status === 'running' || project.lastJob?.status === 'pausing'
 
+export const isProjectLocked = (project: Project) => isRunning(project) && !project.lastJob?.draftId
+
 export type PolishSuggestions = Record<string, { original: string; text: string }>
 export type PolishAction = 'accept' | 'revert'
 
@@ -116,6 +121,11 @@ export type ProjectEdit = { name?: string; cues?: Cue[]; displayMode?: DisplayMo
 
 export type CutInterval = { start: number; end: number }
 
+type TranslationProposal = {
+  targetLang: TargetLanguage
+  cues: Pick<Cue, 'id' | 'text' | 'translation' | 'translationEdited' | 'translationStale'>[]
+}
+
 export type Draft = {
   id: string
   name: string
@@ -123,6 +133,9 @@ export type Draft = {
   baseRevisionId: string
   retainedPauseSec: number
   cutIntervals: CutInterval[]
+  selectedCutIds?: string[]
+  includeTranslations?: boolean
+  translationProposal?: TranslationProposal
   evidence: { id: string; kind: string; file: string }[]
 }
 
@@ -139,6 +152,7 @@ type DraftApproval = {
 
 export type DraftPreview = {
   identity: DraftApproval
+  translationProposal?: TranslationProposal
   beforeCutIntervals: CutInterval[]
   cutIntervals: CutInterval[]
   duration: { beforeUs: number; afterUs: number; timeBase: 'preview' }
@@ -215,6 +229,8 @@ export const api = {
       },
       body: JSON.stringify({ expectedDraftVersion: draft.version, currentRevision }),
     })).json(),
+  selectDraftChanges: (id: string, draft: Draft, selectedChangeIds: string[]) =>
+    draftRequest(id, `/${draft.id}/selection`, 'PUT', { expectedDraftVersion: draft.version, selectedChangeIds }),
   previewDraft: async (id: string, draft: Draft, selectedChangeIds: string[]): Promise<DraftPreview> =>
     (await request(`/api/projects/${id}/drafts/${draft.id}/preview`, {
       method: 'POST',
@@ -242,7 +258,7 @@ export const api = {
     id: string,
     job:
       | { type: 'generate'; params: { language: SourceLanguage; target: TargetLanguage | null } }
-      | { type: 'translate'; params: TranslateParams }
+      | { type: 'translate'; params: TranslateParams; draftId?: string }
       | { type: 'polish' }
       | { type: 'render'; params: { displayMode: DisplayMode } },
   ): Promise<{ jobId: string }> => {
@@ -283,6 +299,8 @@ export const api = {
       method: 'POST',
       headers: { 'If-Match': `"${revisionId}"` },
     })).json(),
+  activeJob: async (): Promise<{ projectId: string; job: Job } | null> =>
+    (await request('/api/jobs/active')).json(),
   readJob: async (jobId: string): Promise<Job> => (await request(`/api/jobs/${jobId}`)).json(),
   deleteProject: async (id: string): Promise<void> => {
     await request(`/api/projects/${id}`, { method: 'DELETE' })

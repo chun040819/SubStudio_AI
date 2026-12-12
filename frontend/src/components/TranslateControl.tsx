@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import { isRunning, TARGET_LANGUAGES, type Project, type TargetLanguage } from '@/api'
+import { isRunning, TARGET_LANGUAGES, type Draft, type Project, type TargetLanguage } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
 /** Top-bar Translate button: translates every Cue into one target language. */
-export function TranslateControl({ project }: { project: Project }) {
+export function TranslateControl({ project, draft, loadingDraft }: { project: Project; draft?: Draft; loadingDraft: boolean }) {
   const { t } = useI18n()
   const translate = useStore((s) => s.translate)
   const startingJob = useStore((s) => s.startingJob)
@@ -14,7 +14,7 @@ export function TranslateControl({ project }: { project: Project }) {
   const [overwrite, setOverwrite] = useState(false)
   const cues = project.cues ?? []
   const edited = cues.filter((cue) => cue.translationEdited && cue.translation).length
-  const disabled = startingJob || isRunning(project) || cues.length === 0
+  const disabled = loadingDraft || startingJob || isRunning(project) || cues.length === 0 || Boolean(draft && draft.baseRevisionId !== project.revisionId)
 
   return (
     <GlassDialog onOpenChange={(open) => {
@@ -27,11 +27,11 @@ export function TranslateControl({ project }: { project: Project }) {
         <GlassButton size="sm" material="tinted" disabled={disabled}>{t('Translate')}</GlassButton>
       </GlassDialogTrigger>
       <GlassDialogContent>
-        <GlassDialogTitle>{t('Translate Cues')}</GlassDialogTitle>
+        <GlassDialogTitle>{draft ? t('Translate Cues in {name}', { name: draft.name }) : t('Translate Cues')}</GlassDialogTitle>
         <form
           method="dialog"
           className="flex flex-col gap-4"
-          onSubmit={() => void translate({ target, overwriteEdited: overwrite })}
+          onSubmit={() => void translate({ target, overwriteEdited: overwrite }, draft?.id)}
         >
           <label className="flex flex-col gap-1 text-sm">
             {t('Translate into')}

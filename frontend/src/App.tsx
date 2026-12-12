@@ -1,4 +1,6 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { api } from '@/api'
+import { JobStatus } from '@/components/JobStatus'
 import { HealthBanner } from '@/components/HealthBanner'
 import { Home } from '@/components/Home'
 import { Workspace } from '@/components/Workspace'
@@ -8,6 +10,32 @@ export default function App() {
   const current = useStore((s) => s.current)
   const checkHealth = useStore((s) => s.checkHealth)
   const loadStyles = useStore((s) => s.loadStyles)
+
+  const [activity, setActivity] = useState<Awaited<ReturnType<typeof api.activeJob>>>(null)
+
+  useEffect(() => {
+    let stopped = false
+    let timer: number
+    let last: Awaited<ReturnType<typeof api.activeJob>> = null
+    const poll = async () => {
+      try {
+        const active = await api.activeJob()
+        if (active) last = active
+        else if (last && (last.job.status === 'running' || last.job.status === 'pausing')) {
+          const job = await api.readJob(last.job.id).catch(() => null)
+          last = job ? { ...last, job } : null
+        }
+        if (!stopped) setActivity(last)
+      } finally {
+        if (!stopped) timer = window.setTimeout(() => { void poll().catch(() => undefined) }, 1000)
+      }
+    }
+    void poll().catch(() => undefined)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
+  }, [])
 
   useEffect(() => {
     void checkHealth()
@@ -28,6 +56,9 @@ export default function App() {
   return (
     <div className="flex h-dvh flex-col">
       <HealthBanner />
+      {activity && activity.projectId !== current?.id && (
+        <JobStatus job={activity.job} cueCount={0} global />
+      )}
       {current ? <Workspace key={current.id} project={current} /> : <Home />}
     </div>
   )

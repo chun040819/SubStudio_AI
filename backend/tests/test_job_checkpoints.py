@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 import threading
@@ -25,7 +26,7 @@ def wait_for_job(client, path, status):
     raise AssertionError(f"Expected {status}, got {job}")
 
 
-def delayed_translation(client, gateway, tmp_path, monkeypatch):
+def delayed_translation(client, gateway, tmp_path, monkeypatch, *, draft_job=False):
     project = with_cues(client, tmp_path, count=90)
     path = f"/api/projects/{project['id']}"
     entered = threading.Event()
@@ -40,7 +41,11 @@ def delayed_translation(client, gateway, tmp_path, monkeypatch):
         return complete(system, payload, lambda: None)
 
     monkeypatch.setattr(gateway, "complete_json", respond)
-    response = client.post(f"{path}/jobs", json={"type": "translate", "params": {"target": "en"}})
+    request = {"type": "translate", "params": {"target": "en"}}
+    if draft_job:
+        drafts = client.post(f"{path}/drafts", json={"name": "Translation"}).json()
+        request["draftId"] = drafts["activeDraftId"]
+    response = client.post(f"{path}/jobs", json=request)
     assert response.status_code == 202
     assert entered.wait(10)
     return path, f"/api/jobs/{response.json()['jobId']}", release
@@ -67,10 +72,11 @@ def test_pause_finishes_the_in_flight_batch_and_resume_skips_it(client, gateway,
     assert all(cue["translation"] for cue in client.get(project).json()["cues"])
 
 
+@pytest.mark.parametrize("draft_job", [False, True])
 def test_cancel_suppresses_late_translation_and_keeps_the_global_slot_until_drained(
-    client, gateway, tmp_path, monkeypatch,
+    client, gateway, tmp_path, monkeypatch, draft_job,
 ):
-    project, job, release = delayed_translation(client, gateway, tmp_path, monkeypatch)
+    project, job, release = delayed_translation(client, gateway, tmp_path, monkeypatch, draft_job=draft_job)
     other = with_cues(client, tmp_path, count=1)
     try:
         assert client.post(f"{job}/cancel").status_code == 200
@@ -88,10 +94,12 @@ def test_cancel_suppresses_late_translation_and_keeps_the_global_slot_until_drai
     wait_for_job(client, f"/api/jobs/{response.json()['jobId']}", "done")
     assert client.get(job).json()["status"] == "cancelled"
     assert all(cue["translation"] is None for cue in client.get(project).json()["cues"])
+    if draft_job:
+        assert "translationProposal" not in client.get(f"{project}/drafts").json()["drafts"][0]
 
 
-@pytest.mark.parametrize("action", ["resume", "discard"])
-def test_reopen_after_backend_exits_mid_batch(client, gateway, settings, tmp_path, action):
+@pytest.mark.parametrize("action,draft_job", [("resume", False), ("discard", False), ("resume", True)])
+def test_reopen_after_backend_exits_mid_batch(client, gateway, settings, tmp_path, action, draft_job):
     before = with_cues(client, tmp_path, count=90)
     project = f"/api/projects/{before['id']}"
     drafts = f"{project}/drafts"
@@ -100,7 +108,6 @@ def test_reopen_after_backend_exits_mid_batch(client, gateway, settings, tmp_pat
     cuts = [{"start": index / 10, "end": (index + 0.5) / 10} for index in range(30)]
     saved = client.patch(plan, json={"version": 1, "cutIntervals": cuts})
     assert saved.status_code == 200
-    saved_drafts = saved.json()
     selection = {
         "expectedDraftVersion": 2,
         "baseRevision": before["revisionId"],
@@ -110,10 +117,26 @@ def test_reopen_after_backend_exits_mid_batch(client, gateway, settings, tmp_pat
     preview = client.post(f"{plan}/preview", json=selection, headers=headers)
     assert preview.status_code == 200
     assert len(preview.json()["cutIntervals"]) == 25
+    saved_drafts = client.get(drafts).json()
+    assert saved_drafts["drafts"][0]["selectedCutIds"] == selection["selectedChangeIds"]
+
+    approval_b = {}
+    if draft_job:
+        b = client.post(drafts, json={"name": "B"}).json()["drafts"][-1]
+        b_path = f"{drafts}/{b['id']}"
+        b = client.patch(b_path, json={"version": b["version"], "cutIntervals": [
+            {"start": 3.5, "end": 4.0},
+        ]}).json()["drafts"][-1]
+        approval_b = client.post(f"{b_path}/preview", headers={"Idempotency-Key": "preview-b"}, json={
+            "expectedDraftVersion": b["version"], "baseRevision": before["revisionId"],
+            "selectedChangeIds": ["cut-0"],
+        }).json()["identity"]
+        assert client.put(f"{drafts}/active", json={"draftId": draft["id"]}).status_code == 200
 
     # Exit a separate backend process during the second provider call, without
     # letting its worker run any failure handler or shutdown callback.
     worker = """
+import json
 import os
 import sys
 import time
@@ -123,10 +146,18 @@ from app.config import Settings, get_settings
 from app.gateway import get_gateway
 from app.main import app
 from tests.conftest import FakeGateway
+from tests.test_draft_commit import commit
 
 class InterruptedGateway(FakeGateway):
     def complete_json(self, system, user, before_request):
         if self.llm_requests:
+            approval = json.loads(sys.argv[4])
+            if approval:
+                draft_id = approval["draftId"]
+                drafts = f"{sys.argv[2]}/drafts"
+                assert client.put(f"{drafts}/active", json={"draftId": draft_id}).status_code == 200
+                applied = commit(client, f"{drafts}/{draft_id}", approval)
+                assert applied.status_code == 200, applied.text
             os._exit(42)
         return super().complete_json(system, user, before_request)
 
@@ -135,12 +166,18 @@ settings = Settings("test-key", "http://gateway.invalid/v1", "Asr", "Furen-std",
 app.dependency_overrides[get_settings] = lambda: settings
 app.dependency_overrides[get_gateway] = InterruptedGateway
 with TestClient(app) as client:
-    response = client.post(f"{sys.argv[2]}/jobs", json={"type": "translate", "params": {"target": "en"}})
+    request = {"type": "translate", "params": {"target": "en"}}
+    if sys.argv[3]:
+        request["draftId"] = sys.argv[3]
+    response = client.post(f"{sys.argv[2]}/jobs", json=request)
     assert response.status_code == 202, response.text
     time.sleep(10)
 """
-    stopped = subprocess.run([sys.executable, "-c", worker, str(settings.data_dir), project],
-                             capture_output=True, text=True, timeout=15)
+    stopped = subprocess.run(
+        [sys.executable, "-c", worker, str(settings.data_dir), project,
+         draft["id"] if draft_job else "", json.dumps(approval_b)],
+        capture_output=True, text=True, timeout=15,
+    )
     assert stopped.returncode == 42, stopped.stderr
 
     reopened = client.post(f"{project}/open").json()
@@ -150,11 +187,27 @@ with TestClient(app) as client:
     assert checkpoint["progress"] == 1 / 3
     assert not gateway.llm_requests
     assert all(cue["translation"] is None for cue in reopened["cues"])
-    assert client.get(drafts).json() == saved_drafts
+    assert client.get(drafts).json()["drafts"][0] == saved_drafts["drafts"][0]
     assert client.post(f"{plan}/preview", json=selection, headers=headers).json() == preview.json()
     assert client.post(f"{job}/retry").status_code == 409
 
-    if action == "resume":
+    if draft_job:
+        assert reopened["revisionId"] != before["revisionId"]
+        assert reopened["cutIntervals"] == [{"start": 3.5, "end": 4.0}]
+        assert client.get(drafts).json()["activeDraftId"] == approval_b["draftId"]
+        last = before["cues"][-1]
+        assert client.post(f"{job}/resume").status_code == 202
+        assert wait_for_job(client, job, "done")["requiresRevalidation"]
+        assert [len(request["items"]) for request in gateway.llm_requests] == [40, 10]
+        assert gateway.llm_requests[-1]["items"][-1]["text"] == last["text"]
+        current = client.get(project).json()
+        assert current["revisionId"] == reopened["revisionId"]
+        assert current["cues"][-1]["text"] == last["text"]
+        assert current["cues"][-1]["translation"] is None
+        recovered = client.get(drafts).json()["drafts"][0]
+        assert recovered["selectedCutIds"] == selection["selectedChangeIds"]
+        assert recovered["translationProposal"]["cues"][-1]["translation"] == f"en:{last['text']}"
+    elif action == "resume":
         assert client.post(f"{job}/resume").status_code == 202
         wait_for_job(client, job, "done")
         assert [len(request["items"]) for request in gateway.llm_requests] == [40, 10]
@@ -170,8 +223,9 @@ with TestClient(app) as client:
         assert client.post(f"{job}/resume").status_code == 409
 
 
-def test_resume_rejects_a_changed_project_revision(client, gateway, tmp_path, monkeypatch):
-    project, job, release = delayed_translation(client, gateway, tmp_path, monkeypatch)
+@pytest.mark.parametrize("draft_job", [False, True])
+def test_resume_rejects_a_changed_project_revision(client, gateway, tmp_path, monkeypatch, draft_job):
+    project, job, release = delayed_translation(client, gateway, tmp_path, monkeypatch, draft_job=draft_job)
     try:
         assert client.post(f"{job}/pause").status_code == 200
     finally:

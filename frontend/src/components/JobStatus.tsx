@@ -1,4 +1,5 @@
-import type { Job, JobType } from '@/api'
+import { api, type Job, type JobType } from '@/api'
+import { useState } from 'react'
 import { Diagnostic } from '@/components/Diagnostic'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
@@ -58,11 +59,25 @@ function Retry({ job, cueCount }: { job: Job; cueCount: number }) {
 }
 
 /** Step and progress of the Project's last Job, drawn over the preview. */
-export function JobStatus({ job, cueCount }: { job: Job; cueCount: number }) {
+export function JobStatus({ job, cueCount, global = false }: { job: Job; cueCount: number; global?: boolean }) {
   const { t } = useI18n()
   const controlJob = useStore((s) => s.controlJob)
   const startingJob = useStore((s) => s.startingJob)
-  if (job.status === 'done' && job.message === 'Done') return null
+  const [controlError, setControlError] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const stop = async (action: 'pause' | 'cancel' | 'discard') => {
+    if (!global) return controlJob(action)
+    setSending(true)
+    setControlError(null)
+    try {
+      await api.stopJob(job.id, action)
+    } catch (error) {
+      setControlError(String(error))
+    } finally {
+      setSending(false)
+    }
+  }
+  if (!job.draftId && job.status === 'done' && job.message === 'Done') return null
   const recoverable = job.status === 'paused' || job.status === 'interrupted'
   const showProgress = job.status === 'running' || job.status === 'pausing' || recoverable
   const statuses: Partial<Record<Job['status'], Message>> = {
@@ -72,33 +87,39 @@ export function JobStatus({ job, cueCount }: { job: Job; cueCount: number }) {
   const message = statuses[job.status] ?? (showProgress
     ? steps.get(job.step) ?? 'Starting'
     : completions.get(job.message) ?? 'Job complete')
+  const label = job.status === 'done' && job.draftName
+    ? t(job.requiresRevalidation ? 'Revalidate draft {name} to review its results' : 'Results ready in draft {name}', { name: job.draftName })
+    : t(message)
   const fraction = showProgress ? job.message.match(/\((\d+\/\d+)(?: batches)?\)$/)?.[1] : undefined
 
   return (
-    <div className="bg-popover/95 text-popover-foreground pointer-events-none absolute inset-x-4 top-4 z-10 max-h-[80%] overflow-auto rounded-xl border p-3 text-sm has-[details[open]]:pointer-events-auto">
+    <div className={global ? 'border-b bg-popover px-4 py-2 text-sm'
+      : 'bg-popover/95 text-popover-foreground pointer-events-none absolute inset-x-4 top-4 z-10 max-h-[80%] overflow-auto rounded-xl border p-3 text-sm has-[details[open]]:pointer-events-auto'}>
+      {controlError && <Diagnostic detail={controlError} />}
       {job.status === 'failed' ? (
         <div className="flex flex-wrap items-start justify-between gap-2">
           <Diagnostic detail={job.error} summary={t('{job} failed', { job: t(names[job.type]) })} />
-          {job.params && <div className="pointer-events-auto"><Retry job={job} cueCount={cueCount} /></div>}
+          {!global && job.params && <div className="pointer-events-auto"><Retry job={job} cueCount={cueCount} /></div>}
         </div>
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p role="status">
-              {t(message)}
+              {label}
+              {showProgress && job.draftName && ` · ${job.draftName}`}
               {fraction && ` (${fraction})`}
               {showProgress && ` — ${percent}%`}
             </p>
             {showProgress && (
               <div className="pointer-events-auto flex gap-2">
-                {job.status === 'running' && (
-                  <GlassButton size="sm" disabled={startingJob} onClick={() => void controlJob('pause')}>{t('Pause')}</GlassButton>
+                {!global && job.status === 'running' && (
+                  <GlassButton size="sm" disabled={startingJob} onClick={() => void stop('pause')}>{t('Pause')}</GlassButton>
                 )}
-                {recoverable && job.params && (
+                {!global && recoverable && job.params && (
                   <GlassButton size="sm" disabled={startingJob} onClick={() => void controlJob('resume')}>{t('Resume')}</GlassButton>
                 )}
-                <GlassButton size="sm" disabled={startingJob}
-                  onClick={() => void controlJob(recoverable ? 'discard' : 'cancel')}>
+                <GlassButton size="sm" disabled={startingJob || sending}
+                  onClick={() => void stop(recoverable ? 'discard' : 'cancel')}>
                   {t(recoverable ? 'Discard job' : 'Cancel job')}
                 </GlassButton>
               </div>
