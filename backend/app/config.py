@@ -22,6 +22,9 @@ class Settings:
     data_dir: Path
     retry_delay_sec: float = 1.0
     """Wait before the first ASR retry; doubles each time."""
+    vision_model: str = "Nkust"
+    semantic_model: str = "Nkust"
+    planning_model: str = "Nkust"
 
 
 def _default_bin(name: str) -> str:
@@ -42,6 +45,9 @@ def load_settings() -> Settings:
         api_base_url=value("API_BASE_URL", "https://www.iai.nkust.edu.tw/aihub/v1"),
         asr_model=value("ASR_MODEL", "Asr"),
         llm_model=value("LLM_MODEL", "Furen-std"),
+        vision_model=value("VISION_MODEL", "Nkust"),
+        semantic_model=value("SEMANTIC_MODEL", "Nkust"),
+        planning_model=value("PLANNING_MODEL", "Nkust"),
         ffmpeg_bin=value("FFMPEG_BIN", _default_bin("ffmpeg")),
         ffprobe_bin=value("FFPROBE_BIN", _default_bin("ffprobe")),
         data_dir=data_dir if data_dir.is_absolute() else REPO_ROOT / data_dir,

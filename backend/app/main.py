@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
-from app import ass, generate, media, polish, render, style, subtitles, translate
+from app import ass, generate, media, polish, providers, render, style, subtitles, translate
 from app.cues import mint_cue_id
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
 from app.gateway import AIGateway, get_gateway
@@ -31,6 +31,8 @@ app.add_exception_handler(media.ToolMissingError, _error(503))
 app.add_exception_handler(ProjectNotFound, _error(404))
 app.add_exception_handler(JobNotFound, _error(404))
 app.add_exception_handler(render.RenderNotFound, _error(404))
+app.add_exception_handler(providers.UnknownTask, _error(404))
+app.add_exception_handler(providers.NotProbeable, _error(422))
 app.add_exception_handler(JobBusy, _error(409))
 app.add_exception_handler(JobNotRetryable, _error(409))
 app.add_exception_handler(polish.ReviewConflict, _error(409))
@@ -53,6 +55,35 @@ def health(
         ffmpeg = {"ok": False, "message": str(error)}
     key = gateway.check_key()
     return {"ffmpeg": ffmpeg, "apiKey": {"ok": key.ok, "message": key.message}}
+
+
+def get_registry(settings: Settings = Depends(get_settings)) -> providers.ProviderRegistry:
+    return providers.ProviderRegistry(settings)
+
+
+class ProviderChoice(BaseModel):
+    model: str = Field(min_length=1, max_length=100, pattern=r"\S")
+
+
+@app.get("/api/providers")
+def list_providers(registry: providers.ProviderRegistry = Depends(get_registry)) -> dict:
+    return {"tasks": registry.describe_all()}
+
+
+@app.put("/api/providers/{task}")
+def choose_provider(
+    task: str, choice: ProviderChoice, registry: providers.ProviderRegistry = Depends(get_registry)
+) -> dict:
+    return registry.assign(task, choice.model)
+
+
+@app.post("/api/providers/{task}/probe")
+def probe_provider(
+    task: str,
+    registry: providers.ProviderRegistry = Depends(get_registry),
+    gateway: AIGateway = Depends(get_gateway),
+) -> dict:
+    return registry.probe(task, gateway)
 
 
 @app.get("/api/styles")
