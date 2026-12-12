@@ -1,0 +1,98 @@
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+
+from tests.project_api import update_project
+from tests.test_generate import new_project
+from tests.test_revision_history import restart
+from tests.test_sqlite_projects import folder
+
+
+def prepare(client, tmp_path):
+    project = new_project(client, tmp_path)
+    url = f"/api/projects/{project['id']}"
+    drafts = f"{url}/drafts"
+    draft = client.post(drafts, json={"name": "Cuts"}).json()["drafts"][0]
+    plan = f"{drafts}/{draft['id']}"
+    saved = client.patch(plan, json={"version": 1, "cutIntervals": [
+        {"start": 0.1, "end": 0.2}, {"start": 0.3, "end": 0.4}, {"start": 0.5, "end": 0.6},
+    ]})
+    assert saved.status_code == 200, saved.text
+    return project, url, plan, saved.json()["drafts"][0]
+
+
+def preview(client, plan, draft, selected):
+    response = client.post(f"{plan}/preview", json={
+        "expectedDraftVersion": draft["version"], "baseRevision": draft["baseRevisionId"],
+        "selectedChangeIds": selected,
+    })
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def commit(client, plan, approval, key="first"):
+    return client.post(f"{plan}/commit", json=approval, headers={
+        "If-Match": f'"{approval["baseRevision"]}"', "Idempotency-Key": key,
+    })
+
+
+def test_selected_cut_commit_rolls_back_and_replays_after_restart(client, settings, tmp_path):
+    project, url, plan, draft = prepare(client, tmp_path)
+    before = client.get(url).json()
+    reviewed = preview(client, plan, draft, ["cut-0", "cut-2"])
+    approval = reviewed["identity"]
+    assert reviewed["cutIntervals"] == [{"start": 0.1, "end": 0.2}, {"start": 0.5, "end": 0.6}]
+    assert client.get(url).json() == before
+    with sqlite3.connect(folder(settings, project["id"]) / "project.db") as db:
+        db.execute("""
+            create trigger fail_history before update on history_cursor
+            begin select raise(abort, 'injected history failure'); end
+        """)
+        assert commit(client, plan, approval).status_code >= 400
+        assert client.get(url).json() == before
+        assert client.get(f"{url}/drafts").json()["drafts"] == [draft]
+        db.execute("drop trigger fail_history")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(commit, client, plan, approval)
+        duplicate = pool.submit(commit, client, plan, approval)
+        applied = first.result()
+        assert duplicate.result().json() == applied.json()
+    assert applied.status_code == 200, applied.text
+    after = client.get(url).json()
+    assert after["revisionId"] == applied.json()["revisionId"] != before["revisionId"]
+    assert after["cutIntervals"] == reviewed["cutIntervals"]
+    assert commit(client, plan, approval, "other").status_code == 409
+
+    with restart(settings) as reopened:
+        replay = commit(reopened, plan, approval)
+        assert replay.json() == applied.json()
+        altered = {**approval, "digest": "sha256:altered"}
+        assert commit(reopened, plan, altered).status_code == 409
+        undone = reopened.post(f"{url}/history/undo", headers={"If-Match": f'"{after["revisionId"]}"'}).json()
+        assert not undone.get("cutIntervals")
+        assert not undone["canUndo"]
+        assert commit(reopened, plan, approval).json() == applied.json()
+        assert reopened.get(url).json() == undone
+        redone = reopened.post(f"{url}/history/redo", headers={"If-Match": f'"{undone["revisionId"]}"'}).json()
+        assert redone["cutIntervals"] == reviewed["cutIntervals"]
+
+
+def test_stale_preview_requires_revalidation_and_fresh_approval(client, tmp_path):
+    _, url, plan, draft = prepare(client, tmp_path)
+    first = preview(client, plan, draft, ["cut-0"])["identity"]
+    changed = update_project(client, url, json={"name": "Manual edit"}).json()
+    assert commit(client, plan, first).status_code == 412
+    revalidated = client.post(f"{plan}/revalidate", json={
+        "expectedDraftVersion": draft["version"], "currentRevision": changed["revisionId"],
+    })
+    assert revalidated.status_code == 200, revalidated.text
+    fresh = revalidated.json()["drafts"][0]
+    assert fresh["cutIntervals"] == draft["cutIntervals"]
+    second = preview(client, plan, fresh, ["cut-0"])["identity"]
+    assert commit(client, plan, {**second, "digest": first["digest"]}).status_code == 409
+
+    saved = client.patch(plan, json={"version": fresh["version"], "name": "Renamed draft"}).json()
+    assert commit(client, plan, second).status_code == 409
+    third = preview(client, plan, saved["drafts"][0], ["cut-0"])["identity"]
+    assert commit(client, plan, third).status_code == 200
+    assert client.get(url).json()["name"] == "Manual edit"

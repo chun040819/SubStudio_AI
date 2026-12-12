@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { isRunning, type Cue, type Project } from '@/api'
+import { isRunning, type Cue, type DraftPreview, type Project } from '@/api'
 import { DraftPanel } from '@/components/DraftPanel'
 import { CueTimeline } from '@/components/CueTimeline'
 import { CueList } from '@/components/CueList'
@@ -70,6 +70,12 @@ export function Workspace({ project }: { project: Project }) {
   const locked = running || startingJob
   const drafts = useDrafts(project.id)
   const previewDraft = drafts.active?.baseRevisionId === project.revisionId ? drafts.active : undefined
+  const [review, setReview] = useState<DraftPreview | null>(null)
+  const preview = review && previewDraft && review.identity.draftId === previewDraft.id
+    && review.identity.draftVersion === previewDraft.version
+    && review.identity.baseRevision === project.revisionId ? review : null
+  const playbackCuts = preview?.cutIntervals
+    ?? [...(project.cutIntervals ?? []), ...(previewDraft?.cutIntervals ?? [])]
 
   // The recent list may be out of date when a Project is opened from it.
   useEffect(() => {
@@ -124,12 +130,12 @@ export function Workspace({ project }: { project: Project }) {
               {t('Draft playback: {name}', { name: previewDraft.name })}
             </span>
           )}
-          <Preview key={project.id} project={project} cues={cues} cuts={previewDraft?.cutIntervals} />
+          <Preview key={project.id} project={project} cues={cues} cuts={playbackCuts} />
           {project.lastJob && <JobStatus job={project.lastJob} cueCount={cues.length} />}
         </main>
 
         <aside className="flex flex-col gap-6 overflow-y-auto border-l p-4">
-          <DraftPanel project={project} drafts={drafts} locked={locked} />
+          <DraftPanel project={project} drafts={drafts} locked={locked} preview={preview} setPreview={setReview} />
           <DisplayModeToggle project={project} locked={locked} />
           <StylePanel project={project} locked={locked} />
           <dl className="grid grid-cols-2 gap-y-2 text-sm">
