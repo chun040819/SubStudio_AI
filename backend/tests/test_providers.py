@@ -69,3 +69,22 @@ def test_invalid_requests_are_rejected_before_any_call(client, gateway):
     assert client.post("/api/providers/nope/probe").status_code == 404
     assert client.put("/api/providers/vision", json={"model": " "}).status_code == 422
     assert gateway.probes == []
+
+
+def test_an_outage_keeps_an_earlier_verified_result(client, gateway):
+    client.post("/api/providers/vision/probe")
+    gateway.probe_errors = {("Nkust", "images"): GatewayError("Cannot reach the iAI gateway", retryable=True)}
+
+    result = client.post("/api/providers/vision/probe").json()
+
+    assert result["capabilities"]["images"]["status"] == "verified"
+
+
+def test_real_calls_use_the_chosen_model(settings):
+    from app.gateway import IAIGateway
+    from app.providers import ProviderRegistry
+
+    ProviderRegistry(settings).assign("translation", "Other")
+
+    assert IAIGateway(settings)._model("translation") == "Other"
+    assert IAIGateway(settings)._model("asr") == "Asr"

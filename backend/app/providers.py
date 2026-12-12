@@ -84,13 +84,18 @@ class ProviderRegistry:
         model = self.model(task)
         if task == "asr":
             raise NotProbeable("Transcription has no probeable capabilities")
+        before = self._read(self._capabilities_file).get(model, {})
         results: dict[str, dict] = {}
         for capability in CAPABILITIES:
             try:
                 outcome = gateway.probe(model, capability)
             except GatewayError as error:
                 # An outage says nothing about support: record unknown, never unsupported.
-                results[capability] = {"status": "unknown", "reason": str(error)}
+                prior = before.get(capability)
+                if prior and prior.get("status") != "unknown":
+                    results[capability] = prior  # an outage must not erase a verified result
+                else:
+                    results[capability] = {"status": "unknown", "reason": str(error)}
                 continue
             results[capability] = {"status": outcome.status, "reason": outcome.reason}
         stored = self._read(self._capabilities_file)

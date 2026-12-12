@@ -128,7 +128,7 @@ class IAIGateway:
         try:
             with audio.open("rb") as handle:
                 response = client.audio.transcriptions.create(
-                    model=self._settings.asr_model,
+                    model=self._model("asr"),
                     file=handle,
                     response_format="verbose_json",
                     language=language or omit,
@@ -144,7 +144,7 @@ class IAIGateway:
         client = self._client(timeout=120, max_retries=2)
         try:
             response = client.chat.completions.create(
-                model=self._settings.llm_model,
+                model=self._model("translation"),
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                 response_format={"type": "json_object"},
                 temperature=0.2,
@@ -176,7 +176,7 @@ class IAIGateway:
                 model=model, messages=[{"role": "user", "content": content}], temperature=0, **extra
             )
         except APIStatusError as error:
-            if error.status_code in (400, 404, 405, 415, 422):
+            if error.status_code in (400, 415, 422):
                 return ProbeOutcome("unsupported", f"The gateway rejected {capability} requests (HTTP {error.status_code})")
             raise GatewayError(_reason(error), _transient(error)) from None
         except APIError as error:
@@ -197,6 +197,11 @@ class IAIGateway:
         except (ValueError, TypeError, AttributeError):
             ok = False
         return _outcome(ok, "Made a valid native tool call", "No valid native tool call was returned")
+
+    def _model(self, task: str) -> str:
+        from app.providers import ProviderRegistry  # providers imports this module
+
+        return ProviderRegistry(self._settings).model(task)
 
     def _client(self, timeout: float, max_retries: int) -> OpenAI:
         return OpenAI(
