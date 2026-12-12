@@ -19,6 +19,7 @@ from app import style as styles
 
 SCHEMA_VERSION = 1
 SOURCE_ASSET = "a_source"
+ORIGINAL_ASR_ASSET = "a_original_asr"
 
 _SCHEMA = """
 create table project (
@@ -57,7 +58,7 @@ create table translation (
 
 # Top-level document fields with their own home; everything else rides in project.settings.
 _MODELED = {"id", "name", "createdAt", "updatedAt", "video", "style", "displayMode", "cues"}
-_REVISION_FIELDS = {"name", "style", "displayMode", "sourceLang", "targetLang"}
+_REVISION_FIELDS = {"name", "style", "displayMode", "sourceLang", "targetLang", "polishSuggestions"}
 _CUE_KEYS = {"id", "start", "end", "text", "translation", "translationStale", "translationEdited"}
 
 
@@ -66,6 +67,10 @@ class ProjectUnreadable(Exception):
 
 
 class RevisionConflict(Exception):
+    pass
+
+
+class HistoryUnavailable(Exception):
     pass
 
 
@@ -221,6 +226,9 @@ def _document(db: sqlite3.Connection) -> dict:
         "style": snapshot["style"],
         **{key: snapshot[key] for key in _REVISION_FIELDS if key in snapshot},
     }
+    original = db.execute("select relativePath from asset where id = ?", (ORIGINAL_ASR_ASSET,)).fetchone()
+    if original:
+        document["originalAsrFile"] = original[0]
     # A Project that never had Cues omits the field, as the JSON store did.
     if snapshot.get("hasCues"):
         document["cues"] = _read_cues(db, head)
@@ -247,14 +255,30 @@ def _read_cues(db: sqlite3.Connection, revision: str) -> list[dict]:
 
 
 def _snapshot(db: sqlite3.Connection, revision: str) -> dict:
-    return json.loads(db.execute("select snapshot from revision where id = ?", (revision,)).fetchone()[0])
+    row = db.execute("select snapshot from revision where id = ?", (revision,)).fetchone()
+    try:
+        snapshot = json.loads(row[0]) if row else None
+        if (isinstance(snapshot, dict) and snapshot.get("version", 1) == 1
+                and isinstance(snapshot.get("style"), dict)
+                and isinstance(snapshot.get("hasCues", False), bool)):
+            return snapshot
+    except ValueError:
+        pass
+    raise ProjectUnreadable("The Project has an unreadable revision snapshot")
 
 
 def _history(db: sqlite3.Connection, project_id: str) -> tuple[list[str], list[str]]:
-    undo, redo = db.execute(
+    row = db.execute(
         "select undoIds, redoIds from history_cursor where projectId = ?", (project_id,)
     ).fetchone()
-    return json.loads(undo), json.loads(redo)
+    try:
+        if row:
+            undo, redo = map(json.loads, row)
+            if all(isinstance(ids, list) and all(isinstance(item, str) for item in ids) for ids in (undo, redo)):
+                return undo, redo
+    except ValueError:
+        pass
+    raise ProjectUnreadable("The Project has an unreadable Edit History")
 
 
 def _set_history(db: sqlite3.Connection, project_id: str, undo: list[str], redo: list[str]) -> None:
@@ -277,7 +301,7 @@ def _append_revision(
     now = _now()
     db.execute(
         "insert into revision select ?, id, sequence + 1, ?, ?, ? from revision where id = ?",
-        (revision, operation, json.dumps(snapshot), now, head),
+        (revision, operation, json.dumps({**snapshot, "version": 1}), now, head),
     )
     db.execute(
         "insert into operation values (?, ?, ?, ?, ?, ?, null, '[]', 'committed', ?, ?)",
@@ -328,8 +352,14 @@ def write_fields(
                                    (changes["targetLang"], revision))
                 undo, _ = _history(db, project_id)
                 _set_history(db, project_id, [*undo, operation], [])
+        if asset := fields.get("originalAsrAsset"):
+            db.execute(
+                "insert or ignore into asset values (?, 'original-asr', ?, ?, ?, '{}', 'ready', ?)",
+                (ORIGINAL_ASR_ASSET, *asset, _now()),
+            )
         metadata = {key: value for key, value in fields.items()
-                    if key not in _MODELED and key not in _REVISION_FIELDS and settings.get(key) != value}
+                    if key != "originalAsrAsset" and key not in _MODELED
+                    and key not in _REVISION_FIELDS and settings.get(key) != value}
         if metadata:
             db.execute(
                 "update project set settings = ?, updatedAt = ?",
@@ -344,7 +374,7 @@ def move_history(path: Path, direction: str, expected: str) -> None:
         undo, redo = _history(db, project_id)
         source, destination = (undo, redo) if direction == "undo" else (redo, undo)
         if not source:
-            raise RevisionConflict(f"No edits to {direction}")
+            raise HistoryUnavailable(f"No edits to {direction}")
         operation = source.pop()
         before, after, group = db.execute(
             "select beforeRevision, afterRevision, groupId from operation where id = ?", (operation,)

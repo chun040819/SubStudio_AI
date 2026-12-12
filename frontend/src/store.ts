@@ -46,7 +46,7 @@ type State = {
   /** 'saving' covers both the 1 s debounce and the request in flight. */
   saveState: 'saved' | 'saving' | 'failed'
   /** Change the open Project's name, Cues, Display Mode or Subtitle Style; saved 1 s after the last edit. */
-  edit: (fields: ProjectEdit) => void
+  edit: (fields: ProjectEdit, separate?: boolean) => void
   undo: () => void
   redo: () => void
   /** Save pending edits now. */
@@ -76,6 +76,31 @@ function cueIdChanges(sent: Cue[], saved: Cue[]): Map<string, string> {
 
 type Get = () => State
 type Set = (partial: Partial<State>) => void
+
+function queueEdit(get: Get, set: Set, current: Project, fields: ProjectEdit) {
+  revision++
+  set({ current: { ...current, ...fields }, saveState: 'saving' })
+  window.clearTimeout(saveTimer)
+  saveTimer = window.setTimeout(() => void get().flush(), 1000)
+}
+
+async function saveSeparateEdit(get: Get, set: Set, previous: Project, fields: ProjectEdit) {
+  set({ startingJob: true })
+  try {
+    await get().flush()
+    const current = get().current
+    if (current?.id !== previous.id || get().saveState !== 'saved') return
+    if (fields.cues) {
+      // Flushing the prior edit can replace temporary Cue IDs.
+      const ids = cueIdChanges(previous.cues ?? [], current.cues ?? [])
+      fields = { ...fields, cues: fields.cues.map((cue) => ({ ...cue, id: ids.get(cue.id) ?? cue.id })) }
+    }
+    queueEdit(get, set, current, fields)
+    await get().flush()
+  } finally {
+    set({ startingJob: false })
+  }
+}
 
 async function moveHistory(get: Get, set: Set, direction: 'undo' | 'redo') {
   const { current, startingJob } = get()
@@ -142,13 +167,11 @@ export const useStore = create<State>((set, get) => ({
   error: null,
   saveState: 'saved',
 
-  edit: (fields) => {
+  edit: (fields, separate = false) => {
     const { current, startingJob } = get()
     if (!current || isRunning(current) || startingJob) return
-    revision++
-    set({ current: { ...current, ...fields }, saveState: 'saving' })
-    window.clearTimeout(saveTimer)
-    saveTimer = window.setTimeout(() => void get().flush(), 1000)
+    if (separate) void saveSeparateEdit(get, set, current, fields)
+    else queueEdit(get, set, current, fields)
   },
   undo: () => void moveHistory(get, set, 'undo'),
   redo: () => void moveHistory(get, set, 'redo'),
@@ -161,8 +184,9 @@ export const useStore = create<State>((set, get) => ({
     // them, so a new Cue is never given two IDs.
     saving = saving.then(async () => {
       const open = get().current
-      if (open?.id !== closing.id || get().saveState !== 'saving') return
+      if (open?.id !== closing.id || !open.revisionId || get().saveState !== 'saving') return
       const sent = open
+      const revisionId = open.revisionId
       const sentRevision = revision
       try {
         const saved = await api.saveProject(sent.id, {
@@ -170,7 +194,7 @@ export const useStore = create<State>((set, get) => ({
           cues: sent.cues,
           displayMode: sent.displayMode,
           style: sent.style,
-        }, sent.revisionId)
+        }, revisionId)
         const { current } = get()
         if (current?.id !== sent.id) return
         latestRefresh++
@@ -250,8 +274,9 @@ export const useStore = create<State>((set, get) => ({
     try {
       if (get().saveState === 'failed') set({ saveState: 'saving' })
       await get().flush()
-      if (get().current?.id !== current.id || get().saveState !== 'saved') return
-      const reviewed = await api.reviewPolish(current.id, action, suggestions)
+      const openProject = get().current
+      if (openProject?.id !== current.id || !openProject.revisionId || get().saveState !== 'saved') return
+      const reviewed = await api.reviewPolish(current.id, action, suggestions, openProject.revisionId)
       const open = get().current
       if (open?.id === current.id) {
         latestRefresh++

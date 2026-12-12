@@ -145,7 +145,8 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: Tran
                 )
             elif retargeted and cue.get("translation") and cue["id"] not in unanswered:
                 cue["translationStale"] = True
-        store.update(project_id, cues=latest, targetLang=params.target)
+        store.update(project_id, expected=project.get("revisionId"), kind="translate",
+                     cues=latest, targetLang=params.target)
         if unanswered:
             raise JobError(f"The LLM gave no usable translation for Cue {', '.join(unanswered)}; try again")
         if not chosen:

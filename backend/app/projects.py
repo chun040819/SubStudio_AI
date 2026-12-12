@@ -25,6 +25,7 @@ class ProjectNotFound(Exception):
 
 ProjectUnreadable = projectdb.ProjectUnreadable
 RevisionConflict = projectdb.RevisionConflict
+HistoryUnavailable = projectdb.HistoryUnavailable
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -137,7 +138,7 @@ class ProjectStore:
         with migration.lock_for(folder):
             database = project_path(folder, migration.DATABASE)
             if not database.is_file():
-                raise RevisionConflict("Open the Project before using Edit History")
+                raise HistoryUnavailable("Open the Project before using Edit History")
             projectdb.move_history(database, direction, expected)
             return self._read(folder)
 

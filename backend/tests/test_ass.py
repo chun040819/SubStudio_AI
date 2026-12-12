@@ -1,3 +1,4 @@
+from tests.project_api import update_project
 from tests import media_fixtures as media
 from tests.test_generate import upload
 
@@ -7,7 +8,7 @@ def project_with(client, tmp_path, cues, size=media.LANDSCAPE, style=None, name=
     edit: dict = {"cues": cues}
     if style:
         edit["style"] = {**project["style"], **style}
-    response = client.put(f"/api/projects/{project['id']}", json=edit)
+    response = update_project(client, f"/api/projects/{project['id']}", json=edit)
     assert response.status_code == 200, response.text
     return response.json()
 

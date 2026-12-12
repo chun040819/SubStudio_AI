@@ -11,8 +11,12 @@ from tests.test_generate import generate, new_project, segments
 from tests.test_sqlite_projects import folder
 
 
+def match(project):
+    return {"If-Match": f'"{project["revisionId"]}"'}
+
+
 def move(client, url, direction, project):
-    response = client.post(f"{url}/history/{direction}", json={"baseRevision": project["revisionId"]})
+    response = client.post(f"{url}/history/{direction}", headers=match(project))
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -30,7 +34,7 @@ def test_compound_edit_is_undone_and_redone_after_two_restarts(client, settings,
     initial = client.post(f"{url}/open").json()
     cues = [{**cue, "text": "Changed"} for cue in initial["cues"]]
     style = {**initial["style"], "bold": not initial["style"]["bold"]}
-    response = client.put(url, json={"baseRevision": initial["revisionId"], "cues": cues, "style": style})
+    response = client.put(url, headers=match(initial), json={"cues": cues, "style": style})
     assert response.status_code == 200, response.text
     saved = response.json()
     assert saved["revisionId"] != initial["revisionId"]
@@ -60,7 +64,7 @@ def test_history_preserves_source_and_first_asr_across_regeneration(client, sett
     video = source.read_bytes()
     gateway.transcript = segments((0, 2, "Original ASR"))
     _, first = generate(client, project)
-    archive = root / "original-asr.json"
+    archive = root / first["originalAsrFile"]
     raw = archive.read_bytes()
     assert json.loads(raw)["segments"][0]["text"] == "Original ASR"
 
@@ -77,15 +81,17 @@ def test_stale_save_and_undo_are_rejected_and_new_edit_clears_redo(client, setti
     legacy = legacy_project(settings, tmp_path)
     url = f"/api/projects/{legacy['id']}"
     initial = client.post(f"{url}/open").json()
-    saved = client.put(url, json={"baseRevision": initial["revisionId"], "name": "First"}).json()
-    assert client.put(url, json={"baseRevision": initial["revisionId"], "name": "Stale"}).status_code == 409
-    assert client.post(f"{url}/history/undo", json={"baseRevision": initial["revisionId"]}).status_code == 409
+    assert client.get(url).headers["ETag"] == match(initial)["If-Match"]
+    assert client.put(url, json={"name": "Missing revision"}).status_code == 428
+    saved = client.put(url, headers=match(initial), json={"name": "First"}).json()
+    assert client.put(url, headers=match(initial), json={"name": "Stale"}).status_code == 412
+    assert client.post(f"{url}/history/undo", headers=match(initial)).status_code == 412
 
     undone = move(client, url, "undo", saved)
-    branched = client.put(url, json={"baseRevision": undone["revisionId"], "name": "New"}).json()
+    branched = client.put(url, headers=match(undone), json={"name": "New"}).json()
     assert branched["name"] == "New"
     assert branched["canUndo"] and not branched["canRedo"]
-    assert client.post(f"{url}/history/redo", json={"baseRevision": branched["revisionId"]}).status_code == 409
+    assert client.post(f"{url}/history/redo", headers=match(branched)).status_code == 409
 
 
 def test_history_failure_rolls_back_edit_and_allows_retry(client, settings, tmp_path):
@@ -97,8 +103,8 @@ def test_history_failure_rolls_back_edit_and_allows_retry(client, settings, tmp_
         db.execute("create trigger fail_history before update on history_cursor "
                    "begin select raise(abort, 'simulated write failure'); end")
 
-    edit = {"baseRevision": initial["revisionId"], "name": "Edited"}
-    assert client.put(url, json=edit).status_code >= 400
+    edit = {"name": "Edited"}
+    assert client.put(url, headers=match(initial), json=edit).status_code >= 400
     assert client.get(url).json() == initial
 
     with sqlite3.connect(database) as db:
@@ -106,6 +112,20 @@ def test_history_failure_rolls_back_edit_and_allows_retry(client, settings, tmp_
         assert db.execute("select count(*) from revision").fetchone() == (1,)
         assert db.execute("select count(*) from operation").fetchone() == (1,)
 
-    saved = client.put(url, json=edit)
+    saved = client.put(url, headers=match(initial), json=edit)
     assert saved.status_code == 200
     assert saved.json()["canUndo"]
+
+def test_undo_does_not_allow_reusing_a_cue_id(client, settings, tmp_path):
+    legacy = legacy_project(settings, tmp_path, cues=False)
+    url = f"/api/projects/{legacy['id']}"
+    initial = client.post(f"{url}/open").json()
+    created = client.put(
+        url, headers=match(initial), json={"cues": [{"start": 0, "end": 1, "text": "First"}]},
+    ).json()
+    undone = move(client, url, "undo", created)
+    reused = {**created["cues"][0], "text": "Different Cue"}
+
+    assert client.put(url, headers=match(undone), json={"cues": [reused]}).status_code == 422
+    added = client.put(url, headers=match(undone), json={"cues": [{"start": 0, "end": 1, "text": "New"}]}).json()
+    assert added["cues"][0]["id"] != reused["id"]

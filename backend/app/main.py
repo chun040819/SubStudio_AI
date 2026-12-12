@@ -4,13 +4,13 @@ from collections.abc import AsyncGenerator
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import HTTPException, Depends, FastAPI, Request
+from fastapi import HTTPException, Depends, FastAPI, Header, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
 from app import ass, generate, media, polish, providers, render, style, subtitles, translate
 from app.cues import mint_cue_id
@@ -18,7 +18,7 @@ from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
 from app.gateway import AIGateway, get_gateway
 from app.jobs import JobBusy, JobNotFound, JobNotRetryable, JobRunner, Step, get_runner
 from app.migration import MigrationError
-from app.projects import ProjectNotFound, ProjectStore, ProjectUnreadable, RevisionConflict, upload_limit_message
+from app.projects import HistoryUnavailable, ProjectNotFound, ProjectStore, ProjectUnreadable, RevisionConflict, upload_limit_message
 from app.style import SubtitleStyle
 
 app = FastAPI(title="SubStudio AI")
@@ -37,7 +37,8 @@ app.add_exception_handler(media.MediaError, _error(422))
 app.add_exception_handler(media.ToolMissingError, _error(503))
 app.add_exception_handler(ProjectNotFound, _error(404))
 app.add_exception_handler(ProjectUnreadable, _error(422))
-app.add_exception_handler(RevisionConflict, _error(409))
+app.add_exception_handler(RevisionConflict, _error(412))
+app.add_exception_handler(HistoryUnavailable, _error(409))
 app.add_exception_handler(MigrationError, _error(500))
 app.add_exception_handler(JobNotFound, _error(404))
 app.add_exception_handler(render.RenderNotFound, _error(404))
@@ -119,7 +120,7 @@ def list_projects(
     }}}},
 )
 async def create_project(
-    request: Request, store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
+    request: Request, response: Response, store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
 ) -> dict:
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
         raise HTTPException(422, "Choose one video to upload")
@@ -140,7 +141,8 @@ async def create_project(
             file = form.get("file")
             if not isinstance(file, UploadFile):
                 raise HTTPException(422, "Choose one video to upload")
-            return await run_in_threadpool(store.create, file.filename or "", file.file, file.size)
+            project = await run_in_threadpool(store.create, file.filename or "", file.file, file.size)
+            return _with_etag(response, project)
         finally:
             await form.close()
     except MultiPartException as error:
@@ -152,25 +154,42 @@ async def create_project(
         raise
 
 
+def _with_etag(response: Response, project: dict) -> dict:
+    if revision := project.get("revisionId"):
+        response.headers["ETag"] = f'"{revision}"'
+    return project
+
+
+def _expected_revision(project: dict, if_match: str | None) -> str:
+    revision = project.get("revisionId")
+    if if_match is None or revision is None:
+        raise HTTPException(428, "Open the Project and provide its revision before editing")
+    if if_match != f'"{revision}"':
+        raise RevisionConflict("The Project changed. Reopen it before trying again")
+    return revision
+
+
 @app.get("/api/projects/{project_id}")
 def read_project(
     project_id: str,
+    response: Response,
     store: ProjectStore = Depends(get_store),
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
-    return runner.settle(store, store.read(project_id))
+    return _with_etag(response, runner.settle(store, store.read(project_id)))
 
 
 @app.post("/api/projects/{project_id}/open")
 def open_project(
     project_id: str,
+    response: Response,
     store: ProjectStore = Depends(get_store),
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
     """Open a Project, importing a legacy JSON one into SQLite on first open."""
     with runner.idle(project_id):
         project = store.open(project_id)
-    return runner.settle(store, project)
+    return _with_etag(response, runner.settle(store, project))
 
 
 class CueEdit(BaseModel):
@@ -192,7 +211,8 @@ class CueEdit(BaseModel):
 
 
 class ProjectEdit(BaseModel):
-    baseRevision: str | None = Field(default=None, min_length=1)
+    model_config = ConfigDict(extra="forbid")
+
     name: str | None = Field(default=None, min_length=1, max_length=200)
     cues: list[CueEdit] | None = None
     restoreCueFlags: bool = False
@@ -207,6 +227,8 @@ def _merge_cues(project: dict, edits: list[CueEdit], restore_flags: bool) -> tup
     stored = {c["id"]: c for c in project.get("cues") or []}
     next_number = project.get("nextCueNumber", 1)
     reserved_ids = {edit.id for edit in edits if edit.id is not None}
+    if not reserved_ids.issubset(stored):
+        raise HTTPException(422, "New Cues must omit the ID so the server can assign one")
     if len(reserved_ids) != sum(edit.id is not None for edit in edits):
         raise HTTPException(422, "Cue IDs must be unique")
     merged = []
@@ -237,11 +259,14 @@ def _merge_cues(project: dict, edits: list[CueEdit], restore_flags: bool) -> tup
 def save_project(
     project_id: str,
     edit: ProjectEdit,
+    response: Response,
+    if_match: Annotated[str | None, Header()] = None,
     store: ProjectStore = Depends(get_store),
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
     with runner.idle(project_id):
         project = store.read(project_id)
+        expected = _expected_revision(project, if_match)
         fields: dict = {}
         if edit.name is not None:
             fields["name"] = edit.name.strip() or project["name"]
@@ -252,24 +277,22 @@ def save_project(
             fields["displayMode"] = edit.displayMode
         if edit.style is not None:
             fields["style"] = style.normalized(edit.style)
-        store.update(project_id, expected=edit.baseRevision or project.get("revisionId"), actor="user", **fields)
-        return store.read(project_id)
-
-
-class HistoryMove(BaseModel):
-    baseRevision: str = Field(min_length=1)
+        store.update(project_id, expected=expected, actor="user", **fields)
+        return _with_etag(response, store.read(project_id))
 
 
 @app.post("/api/projects/{project_id}/history/{direction}")
 def move_history(
     project_id: str,
     direction: Literal["undo", "redo"],
-    move: HistoryMove,
+    response: Response,
+    if_match: Annotated[str | None, Header()] = None,
     store: ProjectStore = Depends(get_store),
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
     with runner.idle(project_id):
-        return store.move_history(project_id, direction, move.baseRevision)
+        expected = _expected_revision(store.read(project_id), if_match)
+        return _with_etag(response, store.move_history(project_id, direction, expected))
 
 
 @app.delete("/api/projects/{project_id}", status_code=204)
@@ -286,11 +309,14 @@ def delete_project(
 def review_polish(
     project_id: str,
     decision: polish.Review,
+    response: Response,
+    if_match: Annotated[str | None, Header()] = None,
     store: ProjectStore = Depends(get_store),
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
     with runner.idle(project_id):
-        return polish.review(store, project_id, decision)
+        expected = _expected_revision(store.read(project_id), if_match)
+        return _with_etag(response, polish.review(store, project_id, decision, expected))
 
 
 class GenerateJob(BaseModel):
