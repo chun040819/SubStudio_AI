@@ -1,5 +1,6 @@
 import json
 
+from app.projects import ProjectStore
 from tests.test_generate import generate, new_project, segments
 from tests.test_translate import translate
 
@@ -58,14 +59,11 @@ def test_unknown_format_or_mode_is_rejected(client, tmp_path):
 
 def test_export_orders_cues_by_start_even_when_stored_unsorted(client, tmp_path, settings):
     project = new_project(client, tmp_path)
-    # Written straight to disk: the save endpoint itself always sorts.
-    path = settings.data_dir / "projects" / project["id"] / "project.json"
-    document = json.loads(path.read_text("utf-8"))
-    document["cues"] = [
+    # Stored through the store: the save endpoint itself always sorts.
+    ProjectStore(settings).update(project["id"], cues=[
         {"id": "c_0002", "start": 3.5, "end": 5.25, "text": "Second", "translation": None},
         {"id": "c_0001", "start": 0.0, "end": 1.2, "text": "First", "translation": None},
-    ]
-    path.write_text(json.dumps(document), "utf-8")
+    ])
 
     assert export(client, project, "srt").text == (
         "1\n00:00:00,000 --> 00:00:01,200\nFirst\n\n"

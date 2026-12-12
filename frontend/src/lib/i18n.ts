@@ -27,6 +27,7 @@ const taiwanese = {
   'No Projects yet.': '目前沒有專案。',
   Open: '開啟',
   Delete: '刪除',
+  'This Project cannot be read: {reason}': '無法讀取此專案：{reason}',
   'Delete {name}?': '要刪除「{name}」嗎？',
   'This deletes the Project and its files.': '專案和相關檔案都會刪除。',
   'Auto detect': '自動偵測',

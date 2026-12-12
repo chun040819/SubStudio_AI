@@ -32,7 +32,7 @@ type State = {
   loadStyles: () => Promise<void>
   loadProjects: () => Promise<void>
   upload: (file: File) => Promise<void>
-  open: (project: Project) => void
+  open: (project: Project) => Promise<void>
   close: () => void
   remove: (id: string) => Promise<void>
   /** Generate Cues, and translate them too when given a target. */
@@ -263,7 +263,16 @@ export const useStore = create<State>((set, get) => ({
       set({ uploading: false, uploadProgress: null })
     }
   },
-  open: (project) => set({ ...emptyHistory, current: project, error: null, saveState: 'saved' }),
+  open: async (listed) => {
+    set({ error: null })
+    try {
+      // A legacy Project is imported here, so a failure shows its reason and Open retries it.
+      const project = await api.openProject(listed.id)
+      set({ ...emptyHistory, current: project, saveState: 'saved' })
+    } catch (error) {
+      set({ error: message(error) })
+    }
+  },
   generate: (language, target) => startJob(get, set, { type: 'generate', params: { language, target } }),
   translate: (params) => startJob(get, set, { type: 'translate', params }),
   polish: () => startJob(get, set, { type: 'polish' }),

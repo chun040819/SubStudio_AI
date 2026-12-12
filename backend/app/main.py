@@ -11,7 +11,8 @@ from app.cues import mint_cue_id
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
 from app.gateway import AIGateway, get_gateway
 from app.jobs import JobBusy, JobNotFound, JobNotRetryable, JobRunner, Step, get_runner
-from app.projects import ProjectNotFound, ProjectStore
+from app.migration import MigrationError
+from app.projects import ProjectNotFound, ProjectStore, ProjectUnreadable
 from app.style import SubtitleStyle
 
 app = FastAPI(title="SubStudio AI")
@@ -29,6 +30,8 @@ def _error(status: int):
 app.add_exception_handler(media.MediaError, _error(422))
 app.add_exception_handler(media.ToolMissingError, _error(503))
 app.add_exception_handler(ProjectNotFound, _error(404))
+app.add_exception_handler(ProjectUnreadable, _error(422))
+app.add_exception_handler(MigrationError, _error(500))
 app.add_exception_handler(JobNotFound, _error(404))
 app.add_exception_handler(render.RenderNotFound, _error(404))
 app.add_exception_handler(JobBusy, _error(409))
@@ -80,6 +83,18 @@ def read_project(
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
     return runner.settle(store, store.read(project_id))
+
+
+@app.post("/api/projects/{project_id}/open")
+def open_project(
+    project_id: str,
+    store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    """Open a Project, importing a legacy JSON one into SQLite on first open."""
+    with runner.idle(project_id):
+        project = store.open(project_id)
+    return runner.settle(store, project)
 
 
 class CueEdit(BaseModel):

@@ -1,6 +1,6 @@
 import json
 
-
+from tests.legacy import legacy_project
 from tests.test_generate import new_project
 
 
@@ -90,10 +90,12 @@ def test_every_preset_is_a_valid_style(client, tmp_path):
 
 
 def test_a_project_saved_before_styles_existed_reads_with_the_default(client, tmp_path, settings):
-    project = new_project(client, tmp_path)
-    path = settings.data_dir / "projects" / project["id"] / "project.json"
+    old = legacy_project(settings, tmp_path, cues=False)
+    path = settings.data_dir / "projects" / old["id"] / "project.json"
     document = json.loads(path.read_text("utf-8"))
     del document["style"]
     path.write_text(json.dumps(document), "utf-8")
 
-    assert client.get(f"/api/projects/{project['id']}").json()["style"] == presets(client)["lecture"]
+    assert client.post(f"/api/projects/{old['id']}/open").json()["style"] == presets(client)["lecture"]
+    assert client.get(f"/api/projects/{old['id']}").json()["style"] == presets(client)["lecture"]
+

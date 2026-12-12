@@ -100,6 +100,10 @@ export type Project = {
   /** The last burned-in MP4, once a Render Job has finished. */
   render?: { file: string; displayMode: DisplayMode }
   lastJob?: Job
+  /** 0 while the Project is still a legacy JSON one; 1 once it lives in SQLite. */
+  schemaVersion?: number
+  /** Set on a list entry whose Project cannot be read; it carries only an ID and name. */
+  unreadable?: string
 }
 
 export type ProjectEdit = { name?: string; cues?: Cue[]; displayMode?: DisplayMode; style?: SubtitleStyle }
@@ -178,6 +182,9 @@ export const api = {
   styles: async (): Promise<StyleCatalog> => (await request('/api/styles')).json(),
   listProjects: async (): Promise<Project[]> => (await request('/api/projects')).json(),
   createProject,
+  /** Imports a legacy Project into SQLite on first open, then returns it. */
+  openProject: async (id: string): Promise<Project> =>
+    (await request(`/api/projects/${id}/open`, { method: 'POST' })).json(),
   readProject: async (id: string): Promise<Project> => (await request(`/api/projects/${id}`)).json(),
   startJob: async (
     id: string,
