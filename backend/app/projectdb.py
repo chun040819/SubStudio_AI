@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from app import timeline
 from app.project_paths import project_path
 from app import style as styles
 
@@ -753,7 +754,7 @@ class Drafts:
             if base != project["revisionId"] or base != draft_base:
                 raise DraftConflict("Revalidate the draft against the current Project before previewing")
             proposal = self._translation_proposal(db, draft_id)
-            preview = _draft_preview(project, cuts, selection, proposal)
+            preview = _draft_preview(project, cuts, selection, proposal, self.path.parent)
             identity = _approval_binding(draft_id, version, base)
             digest = _preview_digest(project["id"], identity, preview)
             approval = _new_id("approval")
@@ -794,7 +795,7 @@ class Drafts:
             draft_base, cuts = self._review_draft(db, draft_id, version)
             project = _document(db)
             proposal = self._translation_proposal(db, draft_id)
-            preview = _draft_preview(project, cuts, json.loads(selection), proposal)
+            preview = _draft_preview(project, cuts, json.loads(selection), proposal, self.path.parent)
             binding = _approval_binding(draft_id, version, base)
             if draft_base != base or _preview_digest(project_id, binding, preview) != digest:
                 raise DraftConflict("Request a fresh preview before committing")
@@ -854,7 +855,9 @@ def _validate_draft_selection(cuts: list[dict], selection: list[str], proposal: 
         raise InvalidDraft("Select valid draft changes")
 
 
-def _draft_preview(project: dict, cuts: list[dict], selection: list[str], proposal: dict | None) -> dict:
+def _draft_preview(
+    project: dict, cuts: list[dict], selection: list[str], proposal: dict | None, folder: Path,
+) -> dict:
     _validate_draft_selection(cuts, selection, proposal)
     if not selection:
         raise InvalidDraft("Select one or more valid draft changes")
@@ -889,15 +892,17 @@ def _draft_preview(project: dict, cuts: list[dict], selection: list[str], propos
             "selected": "translations" in selected, "warnings": [],
         })
 
-    def remaining(intervals: list[dict]) -> int:
-        return _us(duration) - sum(_us(cut["end"]) - _us(cut["start"]) for cut in intervals)
+    before_edl = timeline.Timeline(duration, before)
+    after_edl = timeline.Timeline(duration, after)
+    warnings = ["SOURCE_TIMED_CUES"] if affected else []
+    warnings.extend(timeline.cut_warnings(before_edl, after_edl, project, folder))
 
     return {
         "changes": changes, "affectedIds": sorted(affected), "eligible": True,
-        "warnings": ["SOURCE_TIMED_CUES"] if affected else [],
+        "warnings": warnings,
         **({"translationProposal": proposal} if "translations" in selected else {}),
         "beforeCutIntervals": before, "cutIntervals": after,
-        "duration": {"beforeUs": remaining(before), "afterUs": remaining(after), "timeBase": "preview"},
+        "duration": {"beforeUs": before_edl.preview_us, "afterUs": after_edl.preview_us, "timeBase": "preview"},
     }
 
 
@@ -918,19 +923,8 @@ def _uncovered_cut_ranges(cut: dict, existing: list[dict]) -> list[tuple[float, 
 
 
 def _draft_cuts(cuts: list[dict], duration: float) -> list[dict]:
-    merged: list[tuple[int, int]] = []
-    duration_us = _us(duration)
-    for cut in sorted(cuts, key=lambda item: item["start"]):
-        if cut["end"] > duration or cut["start"] > duration:
-            raise InvalidDraft("Cut intervals must lie within the source video")
-        start, end = _us(cut["start"]), _us(cut["end"])
-        if start >= end:
-            raise InvalidDraft("Cut start must be before cut end")
-        if merged and start <= merged[-1][1]:
-            previous_start, previous_end = merged[-1]
-            merged[-1] = (previous_start, max(previous_end, end))
-        else:
-            merged.append((start, end))
-    if merged == [(0, duration_us)]:
-        raise InvalidDraft("Cuts must keep part of the source video")
-    return [{"start": start / 1_000_000, "end": end / 1_000_000} for start, end in merged]
+    try:
+        edl = timeline.Timeline(duration, cuts)
+    except timeline.InvalidTimeline as error:
+        raise InvalidDraft(str(error)) from error
+    return [timeline.bounds(cut) for cut in edl.cuts]

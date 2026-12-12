@@ -15,7 +15,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import ass, generate, media, polish, providers, render, style, subtitles, translate
+from app import ass, generate, media, polish, providers, render, style, subtitles, timeline, translate
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
@@ -46,6 +46,7 @@ app.add_exception_handler(HistoryUnavailable, _error(409))
 app.add_exception_handler(DraftNotFound, _error(404))
 app.add_exception_handler(DraftConflict, _error(409))
 app.add_exception_handler(InvalidDraft, _error(422))
+app.add_exception_handler(timeline.InvalidTimeline, _error(422))
 app.add_exception_handler(MigrationError, _error(500))
 app.add_exception_handler(JobNotFound, _error(404))
 app.add_exception_handler(render.RenderNotFound, _error(404))
@@ -215,6 +216,75 @@ class DraftSelection(BaseModel):
 class DraftCut(BaseModel):
     start: Seconds
     end: Seconds
+
+
+class TimelineSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ranges: list[DraftCut] = Field(min_length=1)
+    timeBase: timeline.TimeBase = "preview"
+
+    def intervals(self) -> list[dict]:
+        return [item.model_dump() for item in self.ranges]
+
+
+class TimelineEdit(TimelineSelection):
+    action: timeline.Action
+
+
+@app.get("/api/projects/{project_id}/timeline")
+def read_timeline(project_id: str, response: Response, store: ProjectStore = Depends(get_store)) -> dict:
+    project = store.read(project_id)
+    return _with_etag(response, {
+        **timeline.Timeline.from_project(project).document(), "revisionId": project.get("revisionId"),
+    })
+
+
+@app.post("/api/projects/{project_id}/timeline/map")
+def map_timeline(
+    project_id: str, selection: TimelineSelection, response: Response, store: ProjectStore = Depends(get_store),
+) -> dict:
+    project = store.read(project_id)
+    edl = timeline.Timeline.from_project(project)
+    return _with_etag(response, {
+        "segments": edl.map(selection.intervals(), selection.timeBase), "revisionId": project.get("revisionId"),
+    })
+
+
+def _timeline_preview(store: ProjectStore, project: dict, edit: TimelineEdit) -> dict:
+    before = timeline.Timeline.from_project(project)
+    after = before.edit(edit.action, edit.intervals(), edit.timeBase)
+    return {
+        **after.document(),
+        "warnings": timeline.cut_warnings(before, after, project, store.folder(project["id"])),
+    }
+
+
+@app.post("/api/projects/{project_id}/timeline/preview")
+def preview_timeline(
+    project_id: str, edit: TimelineEdit, response: Response,
+    if_match: Annotated[str | None, Header()] = None, store: ProjectStore = Depends(get_store),
+) -> dict:
+    project = store.read(project_id)
+    expected = _expected_revision(project, if_match)
+    return _with_etag(response, {**_timeline_preview(store, project, edit), "revisionId": expected})
+
+
+@app.post("/api/projects/{project_id}/timeline")
+def edit_timeline(
+    project_id: str, edit: TimelineEdit, response: Response,
+    if_match: Annotated[str | None, Header()] = None, store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    with runner.idle(project_id):
+        project = store.read(project_id)
+        expected = _expected_revision(project, if_match)
+        preview = _timeline_preview(store, project, edit)
+        if preview["cutIntervals"] != project.get("cutIntervals", []):
+            store.update(project_id, expected=expected, actor="user", kind=f"timeline-{edit.action}",
+                         cutIntervals=preview["cutIntervals"])
+            project = store.read(project_id)
+        return _with_etag(response, {**preview, "revisionId": project["revisionId"]})
 
 
 class DraftEdit(BaseModel):
