@@ -26,7 +26,7 @@ Captioning a lecture or short video by hand means transcribing, aligning text to
 
 ## 2. What it does
 
-- Imports MP4, MOV, and WebM videos up to 2 GB or two hours.
+- Imports MP4, MOV, and WebM videos with audio. Default limits are 2 GB and two hours.
 - Generates timed Cues, normalizes Chinese to Taiwan Traditional Chinese, and optionally translates in context.
 - Lets users edit text and timing, review AI Polish suggestions, and style captions over a live preview.
 - Saves Projects locally and exports SRT, WebVTT, ASS, and an MP4 with the selected captions burned in.
@@ -61,7 +61,7 @@ The hardest part was aligning long recordings using an ASR service that returns 
 - The gateway returns segment timestamps. Word-level timing and natural translation alignment inside long segments can require manual edits.
 - CSS and libass render separately. Line breaks and spacing may differ. Unicode wrapping in burned-in ASS requires an ffmpeg/libass build that supports it.
 - AI features require a school iAI account and send speech Chunks or Cue text to the gateway. Japanese and Korean translation quality has not been verified.
-- One local user and one active Job are supported. Uploads are capped at 2 GB and two hours.
+- One local user and one active Job are supported. Set `MAX_UPLOAD_BYTES` and `MAX_DURATION_SEC` in `.env` to change the import limits.
 
 More precise timing inside long speech segments and closer preview/export wrapping would improve the editing workflow.
 
@@ -77,7 +77,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Open <http://localhost:8000>. The startup health banner reports gateway and burn-in availability. Projects are stored in `./data`. Stop the app with `docker compose down`.
+Docker publishes the app on localhost. Open <http://localhost:8000>. The startup health banner reports gateway and burn-in availability. Projects are stored in `./data`. Stop the app with `docker compose down`.
 
 ### macOS with hot reload
 

@@ -11,6 +11,7 @@ from app import asr, cues, media, translate
 from app.config import Settings
 from app.gateway import AIGateway, GatewayError
 from app.jobs import JobError, JobNotRetryable, Report, Step, StepResult
+from app.project_paths import project_path
 from app.projects import ProjectStore, write_json
 
 
@@ -33,9 +34,9 @@ def steps(
     if not video["hasAudio"]:
         raise media.MediaError("This video has no audio track, so there is no speech to transcribe")
     folder = store.folder(project_id)
-    audio = folder / "audio.mp3"
-    cache = folder / "chunks"
-    checkpoint = folder / "generate-state.json"
+    audio = project_path(folder, "audio.mp3")
+    cache = project_path(folder, "chunks")
+    checkpoint = project_path(folder, "generate-state.json")
     chosen = None if params.language == "auto" else params.language
     state: dict = {}
     if resume_step in ("chunk", "transcribe", "shape", "save"):
@@ -48,13 +49,14 @@ def steps(
         state.update(fields)
         write_json(checkpoint, state)
 
-    def extract(_: Report) -> None:
-        media.extract_audio(settings.ffmpeg_bin, folder / video["file"], audio)
+    def extract(_report: Report) -> None:
+        source, _ = store.video(project_id)
+        media.extract_audio(settings.ffmpeg_bin, source, audio)
 
     def detect_silence(_: Report) -> None:
         length = media.duration(settings.ffprobe_bin, audio)
         silences = media.detect_silences(settings.ffmpeg_bin, audio, length)
-        (folder / "silences.json").write_text(json.dumps(silences), "utf-8")
+        (project_path(folder, "silences.json")).write_text(json.dumps(silences), "utf-8")
         remember(length=length, silences=silences)
 
     def chunk(_: Report) -> None:

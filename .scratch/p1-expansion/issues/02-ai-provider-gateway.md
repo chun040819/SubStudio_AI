@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec and tests:** Q19–24 T5
 
-- [ ] Default to Asr, Furen-std for Translation and Nkust for vision, semantics and planning. Keep keys server-side.
-- [ ] Probe images, JSON and native tools independently with synthetic inputs. Never infer capability from a listing.
-- [ ] Test unsupported modes and outages without silent failover or Project data disclosure.
+- [x] Default to Asr, Furen-std for Translation and Nkust for vision, semantics and planning. Keep keys server-side.
+- [x] Probe images, JSON and native tools independently with synthetic inputs. Never infer capability from a listing.
+- [x] Test unsupported modes and outages without silent failover or Project data disclosure.

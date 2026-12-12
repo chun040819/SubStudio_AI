@@ -47,7 +47,7 @@ export function Home() {
         }`}
       >
         <h2 id="video-import-title" className="text-lg font-semibold">{t('Drop a video here')}</h2>
-        <p className="text-muted-foreground text-sm">{t('MP4, MOV or WebM. Up to 2 GB and 2 hours.')}</p>
+        <p className="text-muted-foreground text-sm">{t('MP4, MOV or WebM with an audio track.')}</p>
         <GlassButton
           material="tinted"
           icon={<Upload />}

@@ -70,6 +70,7 @@ def long_video(path: Path, minutes: int) -> Path:
     """A tiny file with one frame per minute and a real container duration."""
     _ffmpeg(
         "-f", "lavfi", "-i", f"color=size=32x32:rate=1/60:duration={minutes * 60}",
+        "-f", "lavfi", "-i", "sine=duration=1",
         "-pix_fmt", "yuv420p", os.fspath(path),
     )
     return path
@@ -77,7 +78,7 @@ def long_video(path: Path, minutes: int) -> Path:
 
 def rotated(path: Path) -> Path:
     """Phone-style portrait clip: stored landscape with a 90 degree display matrix."""
-    flat = no_audio(path.with_name(f"flat-{path.name}"))
+    flat = silent(path.with_name(f"flat-{path.name}"))
     _ffmpeg("-display_rotation", "90", "-i", os.fspath(flat), "-c", "copy", os.fspath(path))
     return path
 
@@ -85,10 +86,19 @@ def rotated(path: Path) -> Path:
 def streamed_webm(path: Path) -> Path:
     """WebM written to a pipe, like a browser recorder: no duration in the header."""
     result = subprocess.run(
-        [FFMPEG, "-v", "error", *_video_source(LANDSCAPE, 2), "-c:v", "libvpx", "-f", "webm", "pipe:1"],
+        [FFMPEG, "-v", "error", *_video_source(LANDSCAPE, 2), "-f", "lavfi", "-i", "sine=duration=2",
+         "-c:v", "libvpx", "-c:a", "libopus", "-f", "webm", "pipe:1"],
         check=True, capture_output=True,
     )
     path.write_bytes(result.stdout)
+    return path
+
+
+def three_gp(path: Path) -> Path:
+    _ffmpeg(
+        *_video_source((128, 96), 1), "-f", "lavfi", "-i", "sine=duration=1",
+        "-c:v", "h263", "-c:a", "aac", os.fspath(path),
+    )
     return path
 
 

@@ -12,7 +12,8 @@ import shutil
 import threading
 from pathlib import Path
 
-from app import media, projectdb
+from app import projectdb
+from app.project_paths import project_path, source_path
 
 LEGACY = "project.json"
 DATABASE = "project.db"
@@ -34,7 +35,7 @@ def lock_for(folder: Path) -> threading.Lock:
 def migrate(folder: Path) -> bool:
     """Import the Project in `folder`. False when it already has a database."""
     with lock_for(folder):
-        if (folder / DATABASE).exists():
+        if project_path(folder, DATABASE).exists():
             return False
         try:
             document = _validated(folder)
@@ -58,7 +59,7 @@ def migrate(folder: Path) -> bool:
 
 def _validated(folder: Path) -> dict:
     try:
-        document = json.loads((folder / LEGACY).read_text("utf-8"))
+        document = json.loads(project_path(folder, LEGACY).read_text("utf-8"))
         video = document["video"]["file"]
         names = {c["id"] for c in document.get("cues") or []}
         if document["id"] != folder.name or not isinstance(document["name"], str):
@@ -68,16 +69,14 @@ def _validated(folder: Path) -> dict:
         projectdb.normalize(document)
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise MigrationError(f"This Project's {LEGACY} cannot be read ({error}); it was left unchanged") from None
-    source = folder / video
-    if source.is_symlink() or not source.is_file() or source.stat().st_size == 0:
-        raise media.MediaError(f"This Project's source video {video} is missing or empty; it was left unchanged")
+    source_path(folder, video)
     return document
 
 
 def _back_up(folder: Path) -> None:
-    backup = folder / "backup"
+    backup = project_path(folder, "backup")
     backup.mkdir(exist_ok=True)
-    partial = backup / "project.json.partial"
+    partial = project_path(backup, "project.json.partial")
     shutil.copyfile(folder / LEGACY, partial)
     partial.replace(backup / LEGACY)
 

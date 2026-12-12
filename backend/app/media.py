@@ -1,12 +1,17 @@
 """ffmpeg / ffprobe access."""
 
+import errno
 import json
+import math
 import re
 import subprocess
+from tempfile import TemporaryFile
 from array import array
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+from app.config import DEFAULT_MAX_DURATION_SEC
 
 
 class MediaError(Exception):
@@ -27,15 +32,29 @@ class VideoInfo:
 
 
 UNSUPPORTED = "Only MP4, MOV or WebM video is supported"
-# ffprobe format names for MP4/MOV and WebM. Anything else (playlists, concat
-# scripts) is refused even when it carries an accepted extension.
-_CONTAINERS = {"mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm"}
+CORRUPT = "The video could not be read; the file may be corrupt or incomplete"
+# Disable demuxers that read playlists or other files referenced by an upload.
+_SOURCE_INPUT = ("-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm")
+_CONTAINERS = {
+    ".mp4": "mov,mp4,m4a,3gp,3g2,mj2",
+    ".mov": "mov,mp4,m4a,3gp,3g2,mj2",
+    ".webm": "matroska,webm",
+}
 
 
-def probe(ffprobe_bin: str, path: Path) -> VideoInfo:
-    data = _ffprobe(ffprobe_bin, path, "-show_format", "-show_streams")
-    if data["format"]["format_name"] not in _CONTAINERS:
+def probe(ffprobe_bin: str, path: Path, max_duration_sec: int) -> VideoInfo:
+    data = _ffprobe(ffprobe_bin, path, *_SOURCE_INPUT, "-show_format", "-show_streams")
+    container = data.get("format", {})
+    if container.get("format_name") != _CONTAINERS.get(path.suffix):
         raise MediaError(UNSUPPORTED)
+    if path.suffix == ".webm":
+        if not _is_webm(path):
+            raise MediaError(UNSUPPORTED)
+    else:
+        # The MOV demuxer also reports 3GPP, 3GPP2 and Motion JPEG 2000 as MOV.
+        brand = container.get("tags", {}).get("major_brand", "").lower()
+        if brand.startswith(("3g", "mj2", "mjp2")):
+            raise MediaError(UNSUPPORTED)
     streams = data.get("streams", [])
     video = next(
         (
@@ -54,21 +73,78 @@ def probe(ffprobe_bin: str, path: Path) -> VideoInfo:
     codec = video.get("codec_name")
     if not codec:
         raise MediaError("The video uses a codec that ffmpeg does not recognise")
-    duration = data["format"].get("duration")
-    return VideoInfo(
-        duration_sec=float(duration) if duration else _last_packet_time(ffprobe_bin, path),
-        width=width,
-        height=height,
-        has_audio=any(s.get("codec_type") == "audio" for s in streams),
-        codec=codec,
-    )
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if audio is None:
+        raise MediaError("This video has no audio track. Choose a video with audio")
+    if not audio.get("codec_name"):
+        raise MediaError("The audio uses a codec that ffmpeg does not recognise")
+    reported = [_seconds(item.get("duration")) or 0.0 for item in (container, *streams)]
+    duration = max(reported)
+    if duration > max_duration_sec:
+        _check_duration(duration, max_duration_sec)
+    # Container durations can be absent or understated.
+    origin = _seconds(container.get("start_time"))
+    duration = max(duration, _packet_duration(ffprobe_bin, path, origin, max_duration_sec))
+    _check_duration(duration, max_duration_sec)
+    return VideoInfo(duration, width, height, True, codec)
+
+
+def _ebml_int(data: bytes, offset: int, *, keep_marker: bool = False) -> tuple[int, int]:
+    """Read an EBML element ID or size and return the following offset."""
+    marker = 1 << (data[offset].bit_length() - 1)
+    end = offset + 9 - marker.bit_length()
+    if end > len(data):
+        raise ValueError("Truncated EBML integer")
+    value = int.from_bytes(data[offset:end])
+    if not keep_marker:
+        value ^= 1 << (7 * (end - offset))
+    return value, end
+
+
+def _is_webm(path: Path) -> bool:
+    with path.open("rb") as file:
+        header = file.read(4096)
+    if not header.startswith(b"\x1a\x45\xdf\xa3"):
+        return False
+    try:
+        size, offset = _ebml_int(header, 4)
+        end = offset + size
+        if end > len(header):
+            return False
+        while offset < end:
+            element, offset = _ebml_int(header, offset, keep_marker=True)
+            size, offset = _ebml_int(header, offset)
+            if offset + size > end:
+                return False
+            if element == 0x4282:  # DocType
+                return header[offset:offset + size] == b"webm"
+            offset += size
+    except (IndexError, ValueError):
+        return False
+    return False
+
+
+def _seconds(value: str | None) -> float | None:
+    try:
+        seconds = float(value) if value is not None else math.nan
+    except (TypeError, ValueError):
+        return None
+    return seconds if math.isfinite(seconds) else None
+
+
+def _check_duration(duration: float, limit: int) -> None:
+    if duration > limit:
+        label = "2 hour" if limit == DEFAULT_MAX_DURATION_SEC else f"{limit:,} seconds"
+        raise MediaError(f"This video exceeds the {label} duration limit")
+    if duration <= 0:
+        raise MediaError("The video could not be read: its duration is unknown")
 
 
 def extract_audio(ffmpeg_bin: str, source: Path, target: Path) -> None:
     """16 kHz mono mp3 at 32 kbps, on the same clock as the video."""
     result = _run(
         [
-            ffmpeg_bin, "-v", "error", "-y", "-i", str(source), "-map", "0:a:0",
+            ffmpeg_bin, "-v", "error", "-y", *_SOURCE_INPUT, "-i", str(source), "-map", "0:a:0",
             # Pads a late-starting audio track so times still match the picture.
             "-af", "aresample=async=1:first_pts=0",
             "-ac", "1", "-ar", "16000", "-b:a", "32k", str(target),
@@ -203,15 +279,14 @@ def burn_in(
     if any(line.split()[:1] == ["wrap_unicode"] for line in options.stdout.splitlines()):
         graph += ":wrap_unicode=1"
     command = [
-        ffmpeg_bin, "-v", "error", "-nostats", "-y", "-i", str(source),
+        ffmpeg_bin, "-v", "error", "-nostats", "-y", *_SOURCE_INPUT, "-i", str(source),
         "-map", "0:v:0", "-map", "0:a:0?", "-vf", graph,
         "-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
         "-progress", "pipe:1", "-f", "mp4", str(target),
     ]
-    log = target.with_suffix(".log")
     try:
-        with log.open("w+", encoding="utf-8", errors="replace") as errors:
+        with TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as errors:
             process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, text=True)
             assert process.stdout is not None
             for line in process.stdout:
@@ -224,8 +299,6 @@ def burn_in(
             message = errors.read().strip()
     except OSError:
         raise ToolMissingError(f"Cannot run {ffmpeg_bin}; check FFMPEG_BIN in .env") from None
-    finally:
-        log.unlink(missing_ok=True)
     if process.returncode != 0:
         last = message.splitlines()[-1] if message else f"ffmpeg exited with code {process.returncode}"
         raise MediaError(f"The video could not be rendered: {last}")
@@ -238,24 +311,47 @@ def _rotation(stream: dict) -> int:
     return 0
 
 
-def _last_packet_time(ffprobe_bin: str, path: Path) -> float:
-    """Duration for files whose header omits it, e.g. browser-recorded WebM."""
-    data = _ffprobe(ffprobe_bin, path, "-show_entries", "packet=pts_time,duration_time")
-    ends = [
-        float(p["pts_time"]) + float(p.get("duration_time", 0))
-        for p in data.get("packets", [])
-        if "pts_time" in p
+def _packet_duration(ffprobe_bin: str, path: Path, origin: float | None, limit: int) -> float:
+    """Measure packet extent without retaining every packet in memory."""
+    command = [
+        ffprobe_bin, "-v", "error", *_SOURCE_INPUT, "-of", "compact",
+        "-show_entries", "packet=pts_time,dts_time,duration_time", str(path),
     ]
-    if not ends:
-        raise MediaError("The video could not be read: its duration is unknown")
-    return max(ends)
+    duration = 0.0
+    try:
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
+            assert process.stdout is not None
+            try:
+                for line in process.stdout:
+                    fields = dict(field.split("=", 1) for field in line.strip().split("|") if "=" in field)
+                    start = _seconds(fields.get("pts_time"))
+                    if start is None:
+                        start = _seconds(fields.get("dts_time"))
+                    if start is None:
+                        continue
+                    if origin is None:
+                        origin = start
+                    end = start - origin + (_seconds(fields.get("duration_time")) or 0.0)
+                    duration = max(duration, end)
+                    if duration > limit:
+                        _check_duration(duration, limit)
+            except BaseException:
+                process.kill()
+                raise
+            if process.wait() != 0:
+                raise MediaError(CORRUPT)
+    except OSError as error:
+        if error.errno != errno.ENOENT:
+            raise
+        raise ToolMissingError(f"Cannot run {ffprobe_bin}; check FFPROBE_BIN in .env") from None
+    return duration
 
 
 def _ffprobe(ffprobe_bin: str, path: Path, *args: str) -> dict:
     command = [ffprobe_bin, "-v", "error", "-of", "json", *args, str(path)]
     result = _run(command, "FFPROBE_BIN")
     if result.returncode != 0:
-        raise MediaError("The video could not be read; the file may be corrupt or incomplete")
+        raise MediaError(UNSUPPORTED if "not on whitelist" in result.stderr else CORRUPT)
     return json.loads(result.stdout)
 
 

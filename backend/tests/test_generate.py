@@ -9,6 +9,7 @@ from app.gateway import GatewayError, IAIGateway, get_gateway
 from app.jobs import JobRunner, get_runner
 from app.main import app
 from tests import media_fixtures as media
+from tests.legacy import legacy_project
 from tests.test_projects import upload
 
 
@@ -186,8 +187,8 @@ def test_no_speech_finishes_with_zero_cues(client, tmp_path):
     assert (job["status"], job["message"], project["cues"]) == ("done", "No speech detected", [])
 
 
-def test_generate_is_refused_without_an_audio_track(client, tmp_path):
-    project = upload(client, media.no_audio(tmp_path / "mute.mp4")).json()
+def test_generate_is_refused_without_an_audio_track(client, settings, tmp_path):
+    project = legacy_project(settings, tmp_path)
 
     response = start(client, project)
 

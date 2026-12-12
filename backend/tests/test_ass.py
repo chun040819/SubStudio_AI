@@ -3,7 +3,7 @@ from tests.test_generate import upload
 
 
 def project_with(client, tmp_path, cues, size=media.LANDSCAPE, style=None, name="talk.mp4") -> dict:
-    project = upload(client, media.no_audio(tmp_path / name, size)).json()
+    project = upload(client, media.silent(tmp_path / name, size)).json()
     edit: dict = {"cues": cues}
     if style:
         edit["style"] = {**project["style"], **style}

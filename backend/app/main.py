@@ -1,9 +1,15 @@
+import errno
+import sqlite3
+from collections.abc import AsyncGenerator
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import HTTPException, Depends, FastAPI, Request, UploadFile
+from fastapi import HTTPException, Depends, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
 from app import ass, generate, media, polish, providers, render, style, subtitles, translate
@@ -12,7 +18,7 @@ from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
 from app.gateway import AIGateway, get_gateway
 from app.jobs import JobBusy, JobNotFound, JobNotRetryable, JobRunner, Step, get_runner
 from app.migration import MigrationError
-from app.projects import ProjectNotFound, ProjectStore, ProjectUnreadable
+from app.projects import ProjectNotFound, ProjectStore, ProjectUnreadable, upload_limit_message
 from app.style import SubtitleStyle
 
 app = FastAPI(title="SubStudio AI")
@@ -102,9 +108,47 @@ def list_projects(
     return [runner.settle(store, project) for project in store.list()]
 
 
-@app.post("/api/projects", status_code=201)
-def create_project(file: UploadFile, store: ProjectStore = Depends(get_store)) -> dict:
-    return store.create(file.filename or "", file.file, file.size)
+@app.post(
+    "/api/projects",
+    status_code=201,
+    openapi_extra={"requestBody": {"required": True, "content": {"multipart/form-data": {
+        "schema": {"type": "object", "required": ["file"], "properties": {
+            "file": {"type": "string", "format": "binary"},
+        }},
+    }}}},
+)
+async def create_project(
+    request: Request, store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
+) -> dict:
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
+        raise HTTPException(422, "Choose one video to upload")
+
+    async def bounded_body() -> AsyncGenerator[bytes, None]:
+        # Allow space for the multipart envelope without relying on Content-Length.
+        remaining = settings.max_upload_bytes + 64 * 1024
+        async for chunk in request.stream():
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise MultiPartException(upload_limit_message(settings.max_upload_bytes))
+            yield chunk
+
+    parser = MultiPartParser(request.headers, bounded_body(), max_files=1, max_fields=0)
+    try:
+        form = await parser.parse()
+        try:
+            file = form.get("file")
+            if not isinstance(file, UploadFile):
+                raise HTTPException(422, "Choose one video to upload")
+            return await run_in_threadpool(store.create, file.filename or "", file.file, file.size)
+        finally:
+            await form.close()
+    except MultiPartException as error:
+        raise HTTPException(422, error.message) from None
+    except (OSError, sqlite3.OperationalError) as error:
+        if (getattr(error, "errno", None) == errno.ENOSPC
+                or getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL):
+            raise HTTPException(507, "Not enough disk space to import this video. Free up space and try again") from None
+        raise
 
 
 @app.get("/api/projects/{project_id}")

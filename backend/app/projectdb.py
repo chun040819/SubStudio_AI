@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from app.project_paths import project_path
 from app import style as styles
 
 SCHEMA_VERSION = 1
@@ -77,6 +78,8 @@ def _us(seconds: float) -> int:
 
 
 def _connect(path: Path) -> sqlite3.Connection:
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        project_path(path.parent, path.name + suffix)
     db = sqlite3.connect(path, timeout=30, isolation_level=None)
     db.execute("pragma foreign_keys = on")
     return db
