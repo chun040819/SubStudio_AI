@@ -15,7 +15,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import ass, generate, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
+from app import asr_runs, ass, generate, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
@@ -55,6 +55,8 @@ app.add_exception_handler(providers.NotProbeable, _error(422))
 app.add_exception_handler(JobBusy, _error(409))
 app.add_exception_handler(JobNotRetryable, _error(409))
 app.add_exception_handler(polish.ReviewConflict, _error(409))
+app.add_exception_handler(asr_runs.RunNotFound, _error(404))
+app.add_exception_handler(asr_runs.InvalidSelection, _error(422))
 
 
 def get_store(settings: Settings = Depends(get_settings)) -> ProjectStore:
@@ -472,6 +474,8 @@ def _merge_cues(project: dict, edits: list[CueEdit], restore_flags: bool) -> tup
             not restore_flags or edit.translationEdited is None
         ):
             cue["translationEdited"] = cue["translation"] is not None
+        if before.get("asrRunId") and any(before[key] != cue[key] for key in ("start", "end", "text")):
+            cue["asrProtected"] = True
         merged.append({**before, **cue})
     return merged, next_number
 
@@ -538,6 +542,39 @@ def review_polish(
     with runner.idle(project_id):
         expected = _expected_revision(store.read(project_id), if_match)
         return _with_etag(response, polish.review(store, project_id, decision, expected))
+
+
+@app.get("/api/projects/{project_id}/runs")
+def list_asr_runs(project_id: str, store: ProjectStore = Depends(get_store)) -> dict:
+    return asr_runs.list_runs(store, project_id)
+
+
+@app.get("/api/projects/{project_id}/runs/{run_id}/diff")
+def compare_asr_run(
+    project_id: str, run_id: str, revisionId: str, baseRunId: str | None = None,
+    store: ProjectStore = Depends(get_store),
+) -> dict:
+    return asr_runs.comparison(store, project_id, run_id, revisionId, baseRunId)
+
+
+@app.post("/api/projects/{project_id}/runs/{run_id}/apply")
+def apply_asr_run(
+    project_id: str,
+    run_id: str,
+    decision: asr_runs.Apply,
+    response: Response,
+    if_match: Annotated[str | None, Header()] = None,
+    idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
+    store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    if not idempotency_key or not idempotency_key.strip():
+        raise HTTPException(428, "Provide an Idempotency-Key for the ASR review")
+    if not if_match or not (if_match.startswith('"') and if_match.endswith('"')):
+        raise HTTPException(428, "Provide the reviewed revision in If-Match")
+    with runner.idle(project_id):
+        result = asr_runs.apply(store, project_id, run_id, if_match[1:-1], idempotency_key, decision)
+        return _with_etag(response, result)
 
 
 class ProjectJob(BaseModel):

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { isRunning, isProjectLocked, type Cue, type DraftPreview, type Project } from '@/api'
+import { ASRReview } from '@/components/ASRReview'
 import { ProjectAIPanel } from '@/components/ProjectAIPanel'
 import { DraftPanel } from '@/components/DraftPanel'
 import { CueTimeline } from '@/components/CueTimeline'
@@ -110,6 +111,7 @@ export function Workspace({ project }: { project: Project }) {
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {!hasAudio && <span className="text-muted-foreground text-xs">{t('This video has no audio track')}</span>}
           <GenerateControl project={project} />
+          <ASRReview key={`asr-${project.id}`} project={project} locked={locked} />
           <TranslateControl project={project} draft={drafts.active} loadingDraft={drafts.busy} />
           <PolishControl key={project.id} project={project} locked={locked} />
           <ExportMenu project={project} />

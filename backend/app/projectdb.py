@@ -9,6 +9,7 @@ import hashlib
 import json
 import secrets
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -82,7 +83,7 @@ def _upgrade(db: sqlite3.Connection) -> None:
 # Top-level document fields with their own home; everything else rides in project.settings.
 _MODELED = {"id", "name", "createdAt", "updatedAt", "video", "style", "displayMode", "cues"}
 _REVISION_FIELDS = {"name", "style", "displayMode", "sourceLang", "targetLang", "polishSuggestions", "cutIntervals"}
-_CUE_KEYS = {"id", "start", "end", "text", "translation", "translationStale", "translationEdited"}
+_CUE_KEYS = {"id", "start", "end", "text", "translation", "translationStale", "translationEdited", "asrRunId", "parentCueIds"}
 
 
 class ProjectUnreadable(Exception):
@@ -219,8 +220,9 @@ def _write_cues(db: sqlite3.Connection, revision: str, document: dict, cues: lis
         cue = _cue_document(raw)
         extra = {k: v for k, v in cue.items() if k not in _CUE_KEYS}
         db.execute(
-            "insert into cue values (?, ?, ?, null, '[]', ?, ?, null, ?, 1, null, null, '{}', ?)",
-            (revision, cue["id"], ordinal, _us(cue["start"]), _us(cue["end"]), cue["text"], json.dumps(extra)),
+            "insert into cue values (?, ?, ?, ?, ?, ?, ?, null, ?, 1, null, null, '{}', ?)",
+            (revision, cue["id"], ordinal, cue.get("asrRunId"), json.dumps(cue.get("parentCueIds", [])),
+             _us(cue["start"]), _us(cue["end"]), cue["text"], json.dumps(extra)),
         )
         if cue["translation"] is not None or cue["translationStale"] or cue["translationEdited"]:
             db.execute(
@@ -255,11 +257,35 @@ def _document(db: sqlite3.Connection) -> dict:
     original = db.execute("select relativePath from asset where id = ?", (ORIGINAL_ASR_ASSET,)).fetchone()
     if original:
         document["originalAsrFile"] = original[0]
+    if original or db.execute("select 1 from asset where kind = 'asr-run' limit 1").fetchone():
+        document["hasAsrRuns"] = True
+    if snapshot.get("originalAsr") == "unavailable":
+        document["originalAsr"] = "unavailable"
     # A Project that never had Cues omits the field, as the JSON store did.
     if snapshot.get("hasCues"):
         document["cues"] = _read_cues(db, head)
     return {**document, "schemaVersion": SCHEMA_VERSION, "revisionId": head,
             "canUndo": bool(undo), "canRedo": bool(redo)}
+
+
+def asr_assets(path: Path) -> list[dict]:
+    with _open(path) as db:
+        return [
+            {"id": run_id, "file": file, "createdAt": created, **json.loads(metadata)}
+            for run_id, file, created, metadata in db.execute(
+                "select id, relativePath, createdAt, media from asset "
+                "where kind in ('original-asr', 'asr-run') and state = 'ready' order by rowid"
+            )
+        ]
+
+
+def first_operation_cues(path: Path, kind: str) -> list[dict]:
+    with _open(path) as db:
+        row = db.execute(
+            "select r.id from revision r join operation o on r.operationId = o.id "
+            "where o.kind = ? order by r.sequence limit 1", (kind,),
+        ).fetchone()
+        return _read_cues(db, row[0]) if row else []
 
 
 def read_revision(path: Path, revision: str) -> dict:
@@ -269,16 +295,21 @@ def read_revision(path: Path, revision: str) -> dict:
 
 def _read_cues(db: sqlite3.Connection, revision: str) -> list[dict]:
     cues = []
-    for cue_id, start, end, text, extra, translation in db.execute(
+    for cue_id, start, end, text, extra, translation, run_id, parents in db.execute(
         "select c.cueId, c.startUs, c.endUs, c.text, c.extra, "
-        "json_array(t.text, t.stale, t.edited) from cue c "
+        "json_array(t.text, t.stale, t.edited), c.runId, c.parentCueIds from cue c "
         "left join translation t on t.revisionId = c.revisionId and t.cueId = c.cueId "
         "where c.revisionId = ? order by c.ordinal",
         (revision,),
     ):
         shown, stale, edited = json.loads(translation)
+        metadata = json.loads(extra)
+        if run_id:
+            metadata["asrRunId"] = run_id
+        if parents != "[]":
+            metadata["parentCueIds"] = json.loads(parents)
         cues.append({
-            **json.loads(extra), "id": cue_id, "start": start / 1_000_000, "end": end / 1_000_000,
+            **metadata, "id": cue_id, "start": start / 1_000_000, "end": end / 1_000_000,
             "text": text, "translation": shown,
             "translationStale": bool(stale), "translationEdited": bool(edited),
         })
@@ -360,43 +391,54 @@ def write_fields(
 ) -> None:
     """Commit one grouped edit or update only non-revision metadata."""
     with _open(path, write=True) as db:
-        project_id, head, raw = db.execute("select id, headRevision, settings from project").fetchone()
-        _require_head(head, expected)
-        settings = json.loads(raw)
-        versioned = {key: value for key, value in fields.items() if key in _REVISION_FIELDS or key == "cues"}
-        if versioned:
-            current = _document(db)
-            if "cues" in versioned and versioned["cues"] is not None:
-                versioned["cues"] = [_cue_document(cue) for cue in versioned["cues"]]
-            changes = {key: value for key, value in versioned.items() if current.get(key) != value}
-            if changes:
-                snapshot = _snapshot(db, head)
-                snapshot.update({key: value for key, value in changes.items() if key != "cues"})
-                if "cues" in changes:
-                    snapshot["hasCues"] = changes["cues"] is not None
-                revision, operation = _append_revision(db, head, snapshot, actor=actor, kind=kind)
-                if "cues" in changes:
-                    _write_cues(db, revision, {**current, **changes}, changes["cues"] or [])
-                else:
-                    _copy_cues(db, head, revision)
-                    if "targetLang" in changes:
-                        db.execute("update translation set target = ? where revisionId = ?",
-                                   (changes["targetLang"], revision))
-                undo, _ = _history(db, project_id)
-                _set_history(db, project_id, [*undo, operation], [])
-        if asset := fields.get("originalAsrAsset"):
-            db.execute(
-                "insert or ignore into asset values (?, 'original-asr', ?, ?, ?, '{}', 'ready', ?)",
-                (ORIGINAL_ASR_ASSET, *asset, _now()),
-            )
-        metadata = {key: value for key, value in fields.items()
-                    if key != "originalAsrAsset" and key not in _MODELED
-                    and key not in _REVISION_FIELDS and settings.get(key) != value}
-        if metadata:
-            db.execute(
-                "update project set settings = ?, updatedAt = ?",
-                (json.dumps({**settings, **metadata}), _now()),
-            )
+        _write_fields(db, fields, expected=expected, actor=actor, kind=kind)
+
+
+def _write_fields(
+    db: sqlite3.Connection, fields: dict, *, expected: str | None, actor: str, kind: str,
+) -> None:
+    project_id, head, raw = db.execute("select id, headRevision, settings from project").fetchone()
+    _require_head(head, expected)
+    settings = json.loads(raw)
+    versioned = {key: value for key, value in fields.items() if key in _REVISION_FIELDS or key == "cues"}
+    if versioned:
+        current = _document(db)
+        if "cues" in versioned and versioned["cues"] is not None:
+            versioned["cues"] = [_cue_document(cue) for cue in versioned["cues"]]
+        changes = {key: value for key, value in versioned.items() if current.get(key) != value}
+        if changes:
+            snapshot = _snapshot(db, head)
+            snapshot.update({key: value for key, value in changes.items() if key != "cues"})
+            if "cues" in changes:
+                snapshot["hasCues"] = changes["cues"] is not None
+            revision, operation = _append_revision(db, head, snapshot, actor=actor, kind=kind)
+            if "cues" in changes:
+                _write_cues(db, revision, {**current, **changes}, changes["cues"] or [])
+            else:
+                _copy_cues(db, head, revision)
+                if "targetLang" in changes:
+                    db.execute("update translation set target = ? where revisionId = ?",
+                               (changes["targetLang"], revision))
+            undo, _ = _history(db, project_id)
+            _set_history(db, project_id, [*undo, operation], [])
+    if run := fields.get("asrRunAsset"):
+        db.execute(
+            "insert into asset values (:id, :kind, :file, :checksum, :size, :media, 'ready', :createdAt)",
+            {**run, "media": json.dumps(run["media"]), "createdAt": _now()},
+        )
+    if asset := fields.get("originalAsrAsset"):
+        db.execute(
+            "insert or ignore into asset values (?, 'original-asr', ?, ?, ?, '{}', 'ready', ?)",
+            (ORIGINAL_ASR_ASSET, *asset, _now()),
+        )
+    metadata = {key: value for key, value in fields.items()
+                if key not in {"originalAsrAsset", "asrRunAsset"} and key not in _MODELED
+                and key not in _REVISION_FIELDS and settings.get(key) != value}
+    if metadata:
+        db.execute(
+            "update project set settings = ?, updatedAt = ?",
+            (json.dumps({**settings, **metadata}), _now()),
+        )
 
 
 def move_history(path: Path, direction: str, expected: str) -> None:
@@ -495,7 +537,7 @@ def _approval_binding(draft_id: str, version: int, base: str) -> dict:
     return {"draftId": draft_id, "draftVersion": version, "baseRevision": base}
 
 
-def _replay_draft_request(
+def _replay_request(
     db: sqlite3.Connection, route: str, request_key: str, request_hash: str,
 ) -> dict | None:
     db.execute(_REQUEST_RESULT_SCHEMA)
@@ -510,13 +552,31 @@ def _replay_draft_request(
     return None
 
 
-def _save_draft_result(
+def _save_request_result(
     db: sqlite3.Connection, route: str, request_key: str, request_hash: str, result: dict,
 ) -> None:
     db.execute(
         "insert into request_result values (?, ?, ?, ?, ?)",
         (route, request_key, request_hash, json.dumps(result), _now()),
     )
+
+
+def apply_asr_review(
+    path: Path, run_id: str, expected: str, request_key: str, decision: dict,
+    build_fields: Callable[[dict], dict],
+) -> dict:
+    route = f"runs/{run_id}/apply"
+    request_hash = hashlib.sha256(json.dumps([expected, decision], sort_keys=True).encode()).hexdigest()
+    with _open(path, write=True) as db:
+        replay = _replay_request(db, route, request_key, request_hash)
+        if replay is not None:
+            return replay
+        project = _document(db)
+        _require_head(project["revisionId"], expected)
+        _write_fields(db, build_fields(project), expected=expected, actor="user", kind="asr-apply")
+        result = _document(db)
+        _save_request_result(db, route, request_key, request_hash, result)
+        return result
 
 
 class Drafts:
@@ -759,7 +819,7 @@ class Drafts:
         with self._write() as db:
             route = f"drafts/{draft_id}/revalidate"
             request_hash = hashlib.sha256(json.dumps([version, expected]).encode()).hexdigest()
-            if (replay := _replay_draft_request(db, route, request_key, request_hash)) is not None:
+            if (replay := _replay_request(db, route, request_key, request_hash)) is not None:
                 return replay
             project = _document(db)
             _require_head(project["revisionId"], expected)
@@ -779,7 +839,7 @@ class Drafts:
                     (expected, draft_id),
                 )
             result = self._state(db)
-            _save_draft_result(db, route, request_key, request_hash, result)
+            _save_request_result(db, route, request_key, request_hash, result)
             return result
 
     def select_changes(self, draft_id: str, version: int, selection: list[str]) -> dict:
@@ -807,7 +867,7 @@ class Drafts:
         with self._write() as db:
             route = f"drafts/{draft_id}/preview"
             request_hash = hashlib.sha256(json.dumps([version, base, selection]).encode()).hexdigest()
-            if (replay := _replay_draft_request(db, route, request_key, request_hash)) is not None:
+            if (replay := _replay_request(db, route, request_key, request_hash)) is not None:
                 return replay
             project = _document(db)
             self._require_unlocked(db, draft_id)
@@ -827,7 +887,7 @@ class Drafts:
             )
             self._save_selection(db, draft_id, selection, proposal)
             result = {**preview, "identity": {**identity, "digest": digest, "approvalId": approval}}
-            _save_draft_result(db, route, request_key, request_hash, result)
+            _save_request_result(db, route, request_key, request_hash, result)
             return result
 
     def commit(self, draft_id: str, identity: dict, request_key: str) -> dict:

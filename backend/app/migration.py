@@ -88,7 +88,7 @@ def _compare(source: dict, imported: dict) -> None:
             raise projectdb.ProjectUnreadable(f"imported {key} differs from the source")
     if imported["video"] != expected["video"]:
         raise projectdb.ProjectUnreadable("imported video details differ from the source")
-    extra = set(imported) - set(expected) - {"schemaVersion", "revisionId", "canUndo", "canRedo"}
+    extra = set(imported) - set(expected) - {"schemaVersion", "revisionId", "canUndo", "canRedo", "originalAsr"}
     if extra:
         raise projectdb.ProjectUnreadable(f"imported fields not in the source: {sorted(extra)}")
 

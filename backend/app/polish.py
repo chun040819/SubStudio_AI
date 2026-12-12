@@ -48,6 +48,8 @@ def review(store: ProjectStore, project_id: str, decision: Review, expected: str
             raise ReviewConflict("The Cues or suggestions have changed. Reload the review and try again.")
         if decision.action == "accept" and cue is not None:
             cue["text"] = suggestion.text
+            if cue.get("asrRunId"):
+                cue["asrProtected"] = True
             if cue.get("translation"):
                 cue["translationStale"] = True
         del remaining[cue_id]

@@ -4,6 +4,7 @@ import {
   byStart,
   isNewCue,
   isProjectLocked,
+  type ASRApply,
   type Cue,
   type Health,
   type JobType,
@@ -40,6 +41,7 @@ type State = {
   generate: (language: SourceLanguage, target: TargetLanguage | null) => Promise<void>
   translate: (params: TranslateParams, draftId?: string) => Promise<void>
   polish: () => Promise<void>
+  applyASRRun: (runId: string, decision: ASRApply, previewRevision: string) => Promise<void>
   reviewPolish: (action: PolishAction, suggestions: PolishSuggestions) => Promise<void>
   /** Burn the subtitles of the current Display Mode into an MP4. */
   render: () => Promise<void>
@@ -269,6 +271,28 @@ export const useStore = create<State>((set, get) => ({
   generate: (language, target) => startJob(get, set, { type: 'generate', params: { language, target } }),
   translate: (params, draftId) => startJob(get, set, { type: 'translate', params, draftId }),
   polish: () => startJob(get, set, { type: 'polish' }),
+  applyASRRun: async (runId, decision, previewRevision) => {
+    const { current, startingJob } = get()
+    if (!current || isProjectLocked(current) || startingJob) return
+    set({ startingJob: true })
+    try {
+      await get().flush()
+      const open = get().current
+      if (open?.id !== current.id || open.revisionId !== previewRevision || get().saveState !== 'saved') {
+        throw new Error('Review the current Project before applying ASR changes')
+      }
+      const applied = await api.applyASRRun(open.id, runId, decision, previewRevision)
+      if (get().current?.id === open.id) {
+        latestRefresh++
+        set({ current: applied })
+      }
+    } catch (error) {
+      await get().refresh()
+      throw error
+    } finally {
+      set({ startingJob: false })
+    }
+  },
   reviewPolish: async (action, suggestions) => {
     const current = get().current
     if (!current || isProjectLocked(current) || get().startingJob) return

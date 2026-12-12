@@ -69,7 +69,13 @@ def test_history_preserves_source_and_first_asr_across_regeneration(client, sett
     assert json.loads(raw)["segments"][0]["text"] == "Original ASR"
 
     gateway.transcript = segments((0, 2, "Second ASR"))
-    _, second = generate(client, project)
+    _, staged = generate(client, project)
+    path = f"{url}/runs"
+    runs = client.get(path).json()["runs"]
+    second = client.post(
+        f"{path}/{runs[-1]['id']}/apply", headers={**match(staged), "Idempotency-Key": "replace"}, json={"mode": "full", "confirmed": True},
+    ).json()
+    assert second["cues"][0]["text"] == "Second ASR"
     restored = move(client, url, "undo", second)
     assert restored["cues"] == first["cues"]
     assert move(client, url, "redo", restored)["cues"] == second["cues"]

@@ -86,7 +86,7 @@ def test_japanese_kanji_are_left_alone(client, gateway, tmp_path):
     assert project["cues"][0]["text"] == "会社の国"
 
 
-def test_cues_have_increasing_times_and_ids_that_are_never_reused(client, gateway, tmp_path):
+def test_cues_have_increasing_times_and_new_runs_have_independent_ids(client, gateway, tmp_path):
     gateway.transcript = segments(
         (2.0, 3.0, "third"), (0.0, 1.5, "first"), (1.0, 2.0, "overlapping"), (3.0, 3.0, "instant"), (3.5, 4.0, "  ")
     )
@@ -99,7 +99,11 @@ def test_cues_have_increasing_times_and_ids_that_are_never_reused(client, gatewa
     times = [t for c in once["cues"] for t in (c["start"], c["end"])]
     assert times == sorted(times)
     assert all(c["start"] < c["end"] for c in once["cues"])
-    ids = [c["id"] for c in once["cues"] + twice["cues"]]
+    assert twice["cues"] == once["cues"]
+    path = f"/api/projects/{project['id']}/runs"
+    runs = client.get(path).json()["runs"]
+    groups = client.get(f"{path}/{runs[-1]['id']}/diff", params={"revisionId": twice["revisionId"]}).json()["groups"]
+    ids = [c["id"] for c in once["cues"]] + [c["id"] for group in groups for c in group["after"]]
     assert len(set(ids)) == len(ids)
 
 
