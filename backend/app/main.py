@@ -15,7 +15,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import ass, generate, media, polish, providers, render, style, subtitles, translate
+from app import ass, generate, media, polish, providers, render, style, subtitles, timeline, translate
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
@@ -46,6 +46,7 @@ app.add_exception_handler(HistoryUnavailable, _error(409))
 app.add_exception_handler(DraftNotFound, _error(404))
 app.add_exception_handler(DraftConflict, _error(409))
 app.add_exception_handler(InvalidDraft, _error(422))
+app.add_exception_handler(timeline.InvalidTimeline, _error(422))
 app.add_exception_handler(MigrationError, _error(500))
 app.add_exception_handler(JobNotFound, _error(404))
 app.add_exception_handler(render.RenderNotFound, _error(404))
@@ -217,6 +218,46 @@ class DraftCut(BaseModel):
     end: Seconds
 
 
+class TimelineRange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    startUs: int = Field(ge=0, le=2**53 - 1, strict=True)
+    endUs: int = Field(ge=0, le=2**53 - 1, strict=True)
+
+
+class TimelineSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ranges: list[TimelineRange] = Field(min_length=1)
+    timeBase: timeline.TimeBase = "preview"
+
+    def intervals(self) -> list[dict]:
+        return [timeline.bounds((item.startUs, item.endUs)) for item in self.ranges]
+
+
+class TimelineEdit(TimelineSelection):
+    action: timeline.Action
+
+
+@app.get("/api/projects/{project_id}/timeline")
+def read_timeline(project_id: str, response: Response, store: ProjectStore = Depends(get_store)) -> dict:
+    project = store.read(project_id)
+    return _with_etag(response, {
+        **timeline.Timeline.from_project(project).document(), "revisionId": project.get("revisionId"),
+    })
+
+
+@app.post("/api/projects/{project_id}/timeline/map")
+def map_timeline(
+    project_id: str, selection: TimelineSelection, response: Response, store: ProjectStore = Depends(get_store),
+) -> dict:
+    project = store.read(project_id)
+    edl = timeline.Timeline.from_project(project)
+    return _with_etag(response, {
+        "segments": edl.map(selection.intervals(), selection.timeBase), "revisionId": project.get("revisionId"),
+    })
+
+
 class DraftEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -224,6 +265,13 @@ class DraftEdit(BaseModel):
     name: DraftName | None = None
     retainedPauseSec: Seconds | None = None
     cutIntervals: list[DraftCut] | None = None
+    timelineEdit: TimelineEdit | None = None
+
+    @model_validator(mode="after")
+    def _one_cut_edit(self):
+        if self.timelineEdit is not None and self.cutIntervals is not None:
+            raise ValueError("Provide either cut intervals or a timeline edit")
+        return self
 
 
 class DraftChangeSelection(BaseModel):
@@ -280,9 +328,14 @@ def duplicate_draft(
 def edit_draft(
     project_id: str, draft_id: str, edit: DraftEdit, store: ProjectStore = Depends(get_store),
 ) -> dict:
-    return store.drafts(project_id).update(
-        draft_id, edit.version, edit.model_dump(exclude={"version"}, exclude_none=True),
-    )
+    changes = edit.model_dump(exclude={"version", "timelineEdit"}, exclude_none=True)
+    if edit.timelineEdit:
+        changes["timelineEdit"] = {
+            "action": edit.timelineEdit.action,
+            "ranges": edit.timelineEdit.intervals(),
+            "timeBase": edit.timelineEdit.timeBase,
+        }
+    return store.drafts(project_id).update(draft_id, edit.version, changes)
 
 
 @app.delete("/api/projects/{project_id}/drafts/{draft_id}")
