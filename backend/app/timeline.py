@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from typing import Iterator, Literal
 
+from app.media import MediaError
 from app.project_paths import project_path
 
 TimeBase = Literal["source", "preview"]
@@ -58,7 +59,10 @@ class Timeline:
         self.source_us = microseconds(source_duration)
         limit = max(source_duration, self.source_us / MICROSECONDS)
         self.cuts = merge([self._interval(cut, limit) for cut in cuts])
-        if self.cuts and self.cuts == [(0, self.source_us)]:
+        self._validate_cuts()
+
+    def _validate_cuts(self) -> None:
+        if self.cuts == [(0, self.source_us)]:
             raise InvalidTimeline("Cuts must keep part of the source video")
         self.preview_us = self.source_us - sum(end - start for start, end in self.cuts)
 
@@ -77,7 +81,7 @@ class Timeline:
         return interval
 
     def _selection(self, ranges: list[dict], time_base: TimeBase) -> list[Interval]:
-        limit = self._source_duration if time_base == "source" else self.preview_us / MICROSECONDS
+        limit = (self.source_us if time_base == "source" else self.preview_us) / MICROSECONDS
         return merge([self._interval(interval, limit) for interval in ranges])
 
     def _segments(self) -> Iterator[tuple[Interval, Interval]]:
@@ -100,7 +104,11 @@ class Timeline:
 
     @staticmethod
     def _describe(segments: Iterator[tuple[Interval, Interval]]) -> list[dict]:
-        return [{"source": bounds(source), "preview": bounds(preview)} for source, preview in segments]
+        return [
+            {"source": {"startUs": source[0], "endUs": source[1]},
+             "preview": {"startUs": preview[0], "endUs": preview[1]}}
+            for source, preview in segments
+        ]
 
     def map(self, ranges: list[dict], time_base: TimeBase) -> list[dict]:
         return self._describe(self._map(self._selection(ranges, time_base), time_base))
@@ -113,22 +121,43 @@ class Timeline:
             "segments": self._describe(self._segments()),
         }
 
-    def edit(self, action: Action, ranges: list[dict], time_base: TimeBase) -> "Timeline":
+    def plan(self, action: Action, ranges: list[dict], time_base: TimeBase) -> dict:
         selection = self._selection(ranges, time_base)
         if action == "trim" and len(ranges) != 1:
             raise InvalidTimeline("Trim requires one interval to retain")
-        if action == "restore":
-            if time_base == "source":
-                cuts = [remaining for cut in self.cuts for remaining in subtract(cut, selection)]
+        if time_base == "preview":
+            if action == "restore":
+                remaining = self._restore_preview(selection)
+                selection = [item for cut in self.cuts for item in subtract(cut, remaining)]
             else:
-                cuts = self._restore_preview(selection)
+                selection = [source for source, _ in self._map(selection, time_base)]
+        step = {"action": action, "sourceRangesUs": selection}
+        self.apply(step)
+        return step
+
+    def apply(self, step: dict) -> "Timeline":
+        selection = [tuple(item) for item in step["sourceRangesUs"]]
+        action = step["action"]
+        if action == "restore":
+            cuts = [remaining for cut in self.cuts for remaining in subtract(cut, selection)]
+        elif action == "remove":
+            cuts = [*self.cuts, *selection]
         else:
-            retained_selection = [source for source, _ in self._map(selection, time_base)]
-            cuts = (
-                [*self.cuts, *retained_selection] if action == "remove"
-                else list(subtract((0, self.source_us), retained_selection))
-            )
-        return Timeline(self._source_duration, [bounds(cut) for cut in cuts])
+            # Keep and trim both retain only the intersection with the current edit.
+            cuts = [*self.cuts, *subtract((0, self.source_us), selection)]
+        result = Timeline(self._source_duration, [])
+        result.cuts = merge(cuts)
+        result._validate_cuts()
+        return result
+
+    def uncovered(self, cut: dict) -> list[tuple[float, float]]:
+        interval = microseconds(cut["start"]), microseconds(cut["end"])
+        return [(start / MICROSECONDS, end / MICROSECONDS) for start, end in subtract(interval, self.cuts)]
+
+    def changed_ranges(self, other: "Timeline") -> list[tuple[float, float]]:
+        changed = [item for cut in self.cuts for item in subtract(cut, other.cuts)]
+        changed.extend(item for cut in other.cuts for item in subtract(cut, self.cuts))
+        return [(start / MICROSECONDS, end / MICROSECONDS) for start, end in changed]
 
     def _restore_preview(self, selection: list[Interval]) -> list[Interval]:
         cuts: list[Interval] = []
@@ -147,7 +176,9 @@ class Timeline:
         return cuts
 
 
-def cut_warnings(before: Timeline, after: Timeline, project: dict, folder: Path) -> list[str]:
+def cut_warnings(
+    before: Timeline, after: Timeline, project: dict, folder: Path, translation_ids: set[str],
+) -> list[str]:
     """Report new internal boundaries that divide timed source evidence."""
     old_edges = {edge for cut in before.cuts for edge in cut}
     edges = {edge for cut in after.cuts for edge in cut} - old_edges - {0, after.source_us}
@@ -159,25 +190,39 @@ def cut_warnings(before: Timeline, after: Timeline, project: dict, folder: Path)
         return (
             isinstance(start, (int, float)) and isinstance(end, (int, float))
             and math.isfinite(start) and math.isfinite(end)
-            and any(microseconds(start) < edge < microseconds(end) for edge in edges)
+            and any(start < edge / MICROSECONDS < end for edge in edges)
         )
 
     cues = project.get("cues", [])
     warnings = []
     if any(divides(cue) for cue in cues):
         warnings.append("CUE_BOUNDARY")
-    if any(cue.get("translation") and divides(cue) for cue in cues):
+    if any((cue.get("translation") or cue["id"] in translation_ids) and divides(cue) for cue in cues):
         warnings.append("TRANSLATION_BOUNDARY")
     if any(divides(word) for cue in cues for word in (cue.get("words") or []) if isinstance(word, dict)):
         warnings.append("WORD_BOUNDARY")
+    evidence = None
     if original := project.get("originalAsrFile"):
         try:
             evidence = json.loads(project_path(folder, original).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            evidence = None
-        segments = evidence.get("segments") if isinstance(evidence, dict) else None
-        if not isinstance(segments, list):
-            warnings.append("SPEECH_EVIDENCE_UNAVAILABLE")
-        elif any(divides(segment) for segment in segments if isinstance(segment, dict)):
+        except (OSError, ValueError, MediaError):
+            pass
+    segments = evidence.get("segments") if isinstance(evidence, dict) else None
+    if not isinstance(segments, list):
+        warnings.append("SPEECH_EVIDENCE_UNAVAILABLE")
+    else:
+        speech = [
+            segment for segment in segments if isinstance(segment, dict)
+            and isinstance(segment.get("start"), (int, float))
+            and isinstance(segment.get("end"), (int, float))
+        ]
+        if any(divides(segment) for segment in speech):
             warnings.append("SPEECH_BOUNDARY")
+        if any(
+            (start in edges or end in edges)
+            and any(segment["start"] < start / MICROSECONDS <= segment["end"] for segment in speech)
+            and any(segment["start"] <= end / MICROSECONDS < segment["end"] for segment in speech)
+            for start, end in after.cuts
+        ):
+            warnings.append("SPEECH_JOIN")
     return warnings

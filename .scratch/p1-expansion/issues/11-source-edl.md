@@ -15,6 +15,6 @@
 
 ## Comments
 
-The Project Timeline API reads, maps, previews and applies source-anchored edits. Under `/api/projects/{projectId}/timeline`, `GET` returns retained source/preview pairs, `POST /map` maps ranges, `POST /preview` returns the proposed timeline and warnings, and `POST` applies the edit in one revision. Preview and apply accept the current `If-Match` revision. Ranges use seconds and default to Preview Time. Use Source Time to restore part of a cut. A Preview Time restore selects collapsed joins inside the range or at the selected video edges.
+Read the retained Source Time and Preview Time pairs with `GET /timeline` and map ranges with `POST /timeline/map`. Stage an edit with `PATCH /drafts/{draftId}` and a `timelineEdit` object containing `action`, `ranges` and optional `timeBase`. The action is `trim`, `keep`, `remove` or `restore`. Ranges use integer `startUs` and `endUs`, with Preview Time as the default. Preview the change ID `timeline` and use the existing draft approval to commit. Draft revalidation preserves the Source Time ranges saved when the step was staged.
 
-Draft review uses the same EDL validation and duration calculation. Interactive playback, Cue synchronization and rendering are covered by later tickets.
+Use Source Time to restore part of a cut. A Preview Time restore selects collapsed joins inside the range or at selected video edges. Interactive playback, Cue synchronization and rendering are covered by later tickets.

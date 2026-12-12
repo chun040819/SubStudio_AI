@@ -28,6 +28,8 @@ Base /api. P means /api/projects/{projectId}. Use camelCase JSON. Keep existing 
 | POST /drafts/{id}/preview | expectedDraftVersion, baseRevision, selectedChangeIds | Preview object below or stale reasons |
 | POST /drafts/{id}/revalidate | expectedDraftVersion, currentRevision | Updated dependencies or 202 for recomputation |
 | POST /drafts/{id}/commit | Preview identity and UI approval | revisionId, operationId, affectedIds |
+| GET /timeline | Current Project revision | Source and Preview durations, retained segment pairs and source cuts |
+| POST /timeline/map | ranges with startUs/endUs and optional timeBase (defaults to preview) | Retained intersections in both time bases, bound to a revision |
 | GET /history and GET /revisions/{id} | Optional cursor | Grouped history or immutable snapshot |
 | POST /history/{action} | undo or redo, operationId, optional stepIds | New revision for whole action, preview draft for partial compensation |
 | GET /evidence/{id} | Project-scoped asset lookup | Frame time, observed text, region, confidence, source preview |
@@ -61,6 +63,8 @@ Use existing language and render schemas plus scope and typed parameters in [TOO
 Review steps carry stepId, kind, dependsOn, validated args, status and resultRefs. A preview change carries changeId, stepId, targetIds, type, before, after, selected, warnings and optional evidenceIds. Reject missing references and stale row hashes. Return normalized affected intervals in both time bases. Use the draft step endpoint for manual timeline and semantic edits too. The server derives risk and approval needs from the actual change set.
 
 ## Confirmation example
+
+For a manual timeline edit, set `timelineEdit` on the draft PATCH with an action (`trim`, `keep`, `remove` or `restore`), `ranges` of integer `startUs` and `endUs`, and optional `timeBase` (default `preview`). Review the change ID `timeline` using the existing draft preview and commit routes. The draft resolves and stores the ranges in Source Time so revalidation preserves the intended edit. A preview-time restore selects collapsed joins crossed by the range, including joins at selected video edges. A source-time restore can restore part of a cut.
 
 For saved source-time cuts, use `cut-0`, `cut-1` and so on in the order of the versioned draft's `cutIntervals`. Each change specifies its source interval in microseconds. The `beforeCutIntervals` and merged `cutIntervals` fields reuse the draft playback shape in seconds. Preview returns overlapping Cue IDs in `affectedIds` and `duration` with `beforeUs`, `afterUs` and `timeBase: "preview"`. Ineligible selections return a validation error. Revalidation preserves valid source-time cuts and returns the updated draft list.
 

@@ -218,14 +218,21 @@ class DraftCut(BaseModel):
     end: Seconds
 
 
+class TimelineRange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    startUs: int = Field(ge=0, le=2**53 - 1, strict=True)
+    endUs: int = Field(ge=0, le=2**53 - 1, strict=True)
+
+
 class TimelineSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    ranges: list[DraftCut] = Field(min_length=1)
+    ranges: list[TimelineRange] = Field(min_length=1)
     timeBase: timeline.TimeBase = "preview"
 
     def intervals(self) -> list[dict]:
-        return [item.model_dump() for item in self.ranges]
+        return [timeline.bounds((item.startUs, item.endUs)) for item in self.ranges]
 
 
 class TimelineEdit(TimelineSelection):
@@ -251,42 +258,6 @@ def map_timeline(
     })
 
 
-def _timeline_preview(store: ProjectStore, project: dict, edit: TimelineEdit) -> dict:
-    before = timeline.Timeline.from_project(project)
-    after = before.edit(edit.action, edit.intervals(), edit.timeBase)
-    return {
-        **after.document(),
-        "warnings": timeline.cut_warnings(before, after, project, store.folder(project["id"])),
-    }
-
-
-@app.post("/api/projects/{project_id}/timeline/preview")
-def preview_timeline(
-    project_id: str, edit: TimelineEdit, response: Response,
-    if_match: Annotated[str | None, Header()] = None, store: ProjectStore = Depends(get_store),
-) -> dict:
-    project = store.read(project_id)
-    expected = _expected_revision(project, if_match)
-    return _with_etag(response, {**_timeline_preview(store, project, edit), "revisionId": expected})
-
-
-@app.post("/api/projects/{project_id}/timeline")
-def edit_timeline(
-    project_id: str, edit: TimelineEdit, response: Response,
-    if_match: Annotated[str | None, Header()] = None, store: ProjectStore = Depends(get_store),
-    runner: JobRunner = Depends(get_runner),
-) -> dict:
-    with runner.idle(project_id):
-        project = store.read(project_id)
-        expected = _expected_revision(project, if_match)
-        preview = _timeline_preview(store, project, edit)
-        if preview["cutIntervals"] != project.get("cutIntervals", []):
-            store.update(project_id, expected=expected, actor="user", kind=f"timeline-{edit.action}",
-                         cutIntervals=preview["cutIntervals"])
-            project = store.read(project_id)
-        return _with_etag(response, {**preview, "revisionId": project["revisionId"]})
-
-
 class DraftEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -294,6 +265,13 @@ class DraftEdit(BaseModel):
     name: DraftName | None = None
     retainedPauseSec: Seconds | None = None
     cutIntervals: list[DraftCut] | None = None
+    timelineEdit: TimelineEdit | None = None
+
+    @model_validator(mode="after")
+    def _one_cut_edit(self):
+        if self.timelineEdit is not None and self.cutIntervals is not None:
+            raise ValueError("Provide either cut intervals or a timeline edit")
+        return self
 
 
 class DraftChangeSelection(BaseModel):
@@ -350,9 +328,14 @@ def duplicate_draft(
 def edit_draft(
     project_id: str, draft_id: str, edit: DraftEdit, store: ProjectStore = Depends(get_store),
 ) -> dict:
-    return store.drafts(project_id).update(
-        draft_id, edit.version, edit.model_dump(exclude={"version"}, exclude_none=True),
-    )
+    changes = edit.model_dump(exclude={"version", "timelineEdit"}, exclude_none=True)
+    if edit.timelineEdit:
+        changes["timelineEdit"] = {
+            "action": edit.timelineEdit.action,
+            "ranges": edit.timelineEdit.intervals(),
+            "timeBase": edit.timelineEdit.timeBase,
+        }
+    return store.drafts(project_id).update(draft_id, edit.version, changes)
 
 
 @app.delete("/api/projects/{project_id}/drafts/{draft_id}")
