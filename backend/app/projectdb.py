@@ -58,7 +58,7 @@ create table translation (
 
 # Top-level document fields with their own home; everything else rides in project.settings.
 _MODELED = {"id", "name", "createdAt", "updatedAt", "video", "style", "displayMode", "cues"}
-_REVISION_FIELDS = {"name", "style", "displayMode", "sourceLang", "targetLang", "polishSuggestions"}
+_REVISION_FIELDS = {"name", "style", "displayMode", "sourceLang", "targetLang", "polishSuggestions", "cutIntervals"}
 _CUE_KEYS = {"id", "start", "end", "text", "translation", "translationStale", "translationEdited"}
 
 
@@ -296,6 +296,7 @@ def _require_head(head: str, expected: str | None) -> None:
 def _append_revision(
     db: sqlite3.Connection, head: str, snapshot: dict, *,
     actor: str, kind: str, group: str | None = None, compensates: str | None = None,
+    steps: list[dict] | None = None,
 ) -> tuple[str, str]:
     revision, operation = _new_id("rev"), _new_id("op")
     now = _now()
@@ -304,8 +305,8 @@ def _append_revision(
         (revision, operation, json.dumps({**snapshot, "version": 1}), now, head),
     )
     db.execute(
-        "insert into operation values (?, ?, ?, ?, ?, ?, null, '[]', 'committed', ?, ?)",
-        (operation, group or operation, actor, kind, head, revision, compensates, now),
+        "insert into operation values (?, ?, ?, ?, ?, ?, null, ?, 'committed', ?, ?)",
+        (operation, group or operation, actor, kind, head, revision, json.dumps(steps or []), compensates, now),
     )
     db.execute("update project set headRevision = ?, updatedAt = ?", (revision, now))
     return revision, operation
@@ -417,6 +418,59 @@ create table if not exists draft_edit_plan (
 )
 """
 
+_DRAFT_APPROVAL_SCHEMA = """
+create table if not exists draft_approval (
+    id text primary key, projectId text not null, draftId text not null,
+    draftVersion integer not null, baseRevision text not null references revision(id),
+    digest text not null, selection text not null,
+    consumedAt text, requestKey text, response text,
+    unique (draftId, requestKey)
+)
+"""
+
+_REQUEST_RESULT_SCHEMA = """
+create table if not exists request_result (
+    route text not null, idempotencyKey text not null, requestHash text not null,
+    response text not null, createdAt text not null,
+    primary key (route, idempotencyKey)
+)
+"""
+
+
+def _preview_digest(project_id: str, identity: dict, preview: dict) -> str:
+    payload = json.dumps(
+        ["commit-draft", project_id, identity, preview], sort_keys=True, separators=(",", ":"),
+    )
+    return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _approval_binding(draft_id: str, version: int, base: str) -> dict:
+    return {"draftId": draft_id, "draftVersion": version, "baseRevision": base}
+
+
+def _replay_draft_request(
+    db: sqlite3.Connection, route: str, request_key: str, request_hash: str,
+) -> dict | None:
+    db.execute(_REQUEST_RESULT_SCHEMA)
+    saved = db.execute(
+        "select requestHash, response from request_result where route = ? and idempotencyKey = ?",
+        (route, request_key),
+    ).fetchone()
+    if saved:
+        if saved[0] != request_hash:
+            raise DraftConflict("Idempotency key was already used with a different request")
+        return json.loads(saved[1])
+    return None
+
+
+def _save_draft_result(
+    db: sqlite3.Connection, route: str, request_key: str, request_hash: str, result: dict,
+) -> None:
+    db.execute(
+        "insert into request_result values (?, ?, ?, ?, ?)",
+        (route, request_key, request_hash, json.dumps(result), _now()),
+    )
+
 
 class Drafts:
     """Alternative plans live beside the immutable history and share Project assets."""
@@ -523,6 +577,159 @@ class Drafts:
             db.execute("update project set activeDraftId = null where activeDraftId = ?", (draft_id,))
             db.execute("delete from draft_edit_plan where id = ?", (draft_id,))
             return self._state(db)
+
+    @staticmethod
+    def _review_draft(db: sqlite3.Connection, draft_id: str, version: int) -> tuple[str, list[dict]]:
+        row = db.execute(
+            "select baseRevisionId, version, cutIntervals from draft_edit_plan where id = ?", (draft_id,),
+        ).fetchone()
+        if row is None:
+            raise DraftNotFound("Draft not found")
+        base, current_version, cuts = row
+        if version != current_version:
+            raise DraftConflict("The draft changed. Request a fresh preview")
+        return base, json.loads(cuts)
+
+    def revalidate(self, draft_id: str, version: int, expected: str, request_key: str) -> dict:
+        with self._write() as db:
+            route = f"drafts/{draft_id}/revalidate"
+            request_hash = hashlib.sha256(json.dumps([version, expected]).encode()).hexdigest()
+            if (replay := _replay_draft_request(db, route, request_key, request_hash)) is not None:
+                return replay
+            project = _document(db)
+            _require_head(project["revisionId"], expected)
+            base, cuts = self._review_draft(db, draft_id, version)
+            # The currently supported proposals depend only on immutable source time.
+            # Preview recalculates their impact against the new head's cuts and Cues.
+            _draft_cuts(cuts, project["video"]["durationSec"])
+            if base != expected:
+                db.execute(
+                    "update draft_edit_plan set baseRevisionId = ?, version = version + 1 where id = ?",
+                    (expected, draft_id),
+                )
+            result = self._state(db)
+            _save_draft_result(db, route, request_key, request_hash, result)
+            return result
+
+    def preview(self, draft_id: str, version: int, base: str, selection: list[str], request_key: str) -> dict:
+        with self._write() as db:
+            route = f"drafts/{draft_id}/preview"
+            request_hash = hashlib.sha256(json.dumps([version, base, selection]).encode()).hexdigest()
+            if (replay := _replay_draft_request(db, route, request_key, request_hash)) is not None:
+                return replay
+            project = _document(db)
+            draft_base, cuts = self._review_draft(db, draft_id, version)
+            if base != project["revisionId"] or base != draft_base:
+                raise DraftConflict("Revalidate the draft against the current Project before previewing")
+            preview = _cut_preview(project, cuts, selection)
+            identity = _approval_binding(draft_id, version, base)
+            digest = _preview_digest(project["id"], identity, preview)
+            approval = _new_id("approval")
+            db.execute(_DRAFT_APPROVAL_SCHEMA)
+            db.execute(
+                "insert into draft_approval (id, projectId, draftId, draftVersion, baseRevision, digest, selection) "
+                "values (?, ?, ?, ?, ?, ?, ?)",
+                (approval, project["id"], draft_id, version, base, digest, json.dumps(selection)),
+            )
+            result = {**preview, "identity": {**identity, "digest": digest, "approvalId": approval}}
+            _save_draft_result(db, route, request_key, request_hash, result)
+            return result
+
+    def commit(self, draft_id: str, identity: dict, request_key: str) -> dict:
+        with self._write() as db:
+            db.execute(_DRAFT_APPROVAL_SCHEMA)
+            project_id, head = db.execute("select id, headRevision from project").fetchone()
+            approval = db.execute(
+                "select draftVersion, baseRevision, digest, selection, requestKey, response from draft_approval "
+                "where id = ? and draftId = ? and projectId = ?",
+                (identity["approvalId"], draft_id, project_id),
+            ).fetchone()
+            if (identity["draftId"] != draft_id or approval is None
+                    or approval[:3] != (identity["draftVersion"], identity["baseRevision"], identity["digest"])):
+                raise DraftConflict("Approval does not match the preview")
+            version, base, digest, selection, consumed_key, response = approval
+            if consumed_key == request_key:
+                return json.loads(response)
+            if consumed_key is not None:
+                raise DraftConflict("Approval was already used")
+            if db.execute(
+                "select 1 from draft_approval where draftId = ? and requestKey = ?", (draft_id, request_key),
+            ).fetchone():
+                raise DraftConflict("Idempotency key was already used for another preview")
+            _require_head(head, base)
+            draft_base, cuts = self._review_draft(db, draft_id, version)
+            project = _document(db)
+            preview = _cut_preview(project, cuts, json.loads(selection))
+            binding = _approval_binding(draft_id, version, base)
+            if draft_base != base or _preview_digest(project_id, binding, preview) != digest:
+                raise DraftConflict("Request a fresh preview before committing")
+
+            snapshot = {**_snapshot(db, head), "cutIntervals": preview["cutIntervals"]}
+            steps = [change for change in preview["changes"] if change["selected"]]
+            revision, operation = _append_revision(db, head, snapshot, actor="user", kind="draft-commit", steps=steps)
+            _copy_cues(db, head, revision)
+            undo, _ = _history(db, project_id)
+            _set_history(db, project_id, [*undo, operation], [])
+            db.execute("update project set activeDraftId = null where activeDraftId = ?", (draft_id,))
+            result = {"revisionId": revision, "operationId": operation, "affectedIds": preview["affectedIds"]}
+            db.execute(
+                "update draft_approval set consumedAt = ?, requestKey = ?, response = ? where id = ?",
+                (_now(), request_key, json.dumps(result), identity["approvalId"]),
+            )
+            return result
+
+
+def _cut_preview(project: dict, cuts: list[dict], selection: list[str]) -> dict:
+    candidates = {f"cut-{index}": cut for index, cut in enumerate(cuts)}
+    selected = set(selection)
+    if not selected or len(selected) != len(selection) or not selected <= candidates.keys():
+        raise InvalidDraft("Select one or more valid cut changes")
+    duration = project["video"]["durationSec"]
+    before = project.get("cutIntervals", [])
+    after = _draft_cuts([*before, *(cut for key, cut in candidates.items() if key in selected)], duration)
+    if before == after:
+        raise InvalidDraft("The selected cuts are already in the Project")
+    changes = []
+    affected: set[str] = set()
+    for key, cut in candidates.items():
+        newly_removed = _uncovered_cut_ranges(cut, before)
+        targets = [
+            cue["id"] for cue in project.get("cues", [])
+            if any(cue["start"] < end and cue["end"] > start for start, end in newly_removed)
+        ]
+        if key in selected:
+            affected.update(targets)
+        changes.append({
+            "changeId": key, "stepId": key, "targetIds": targets, "type": "cut",
+            "before": None, "after": {"startUs": _us(cut["start"]), "endUs": _us(cut["end"]), "timeBase": "source"},
+            "selected": key in selected, "warnings": ["SOURCE_TIMED_CUES"] if targets else [],
+        })
+
+    def remaining(intervals: list[dict]) -> int:
+        return _us(duration) - sum(_us(cut["end"]) - _us(cut["start"]) for cut in intervals)
+
+    return {
+        "changes": changes, "affectedIds": sorted(affected), "eligible": True,
+        "warnings": ["SOURCE_TIMED_CUES"] if affected else [],
+        "beforeCutIntervals": before, "cutIntervals": after,
+        "duration": {"beforeUs": remaining(before), "afterUs": remaining(after), "timeBase": "preview"},
+    }
+
+
+def _uncovered_cut_ranges(cut: dict, existing: list[dict]) -> list[tuple[float, float]]:
+    start, end = cut["start"], cut["end"]
+    ranges = []
+    for previous in existing:
+        if previous["end"] <= start:
+            continue
+        if previous["start"] >= end:
+            break
+        if previous["start"] > start:
+            ranges.append((start, previous["start"]))
+        start = previous["end"]
+    if start < end:
+        ranges.append((start, end))
+    return ranges
 
 
 def _draft_cuts(cuts: list[dict], duration: float) -> list[dict]:

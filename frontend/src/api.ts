@@ -103,6 +103,7 @@ export type Project = {
   /** 0 while the Project is still a legacy JSON one; 1 once it lives in SQLite. */
   schemaVersion?: number
   revisionId?: string
+  cutIntervals?: CutInterval[]
   canUndo?: boolean
   canRedo?: boolean
   /** Set on a list entry whose Project cannot be read; it carries only an ID and name. */
@@ -125,6 +126,24 @@ export type Draft = {
 
 export type DraftState = { activeDraftId: string | null; drafts: Draft[] }
 export type DraftEdit = Pick<Draft, 'name' | 'version' | 'retainedPauseSec' | 'cutIntervals'>
+
+type DraftApproval = {
+  draftId: string
+  draftVersion: number
+  baseRevision: string
+  digest: string
+  approvalId: string
+}
+
+export type DraftPreview = {
+  identity: DraftApproval
+  beforeCutIntervals: CutInterval[]
+  cutIntervals: CutInterval[]
+  duration: { beforeUs: number; afterUs: number; timeBase: 'preview' }
+  affectedIds: string[]
+  eligible: boolean
+  warnings: string[]
+}
 
 type Check = { ok: boolean; message: string }
 export type Health = { ffmpeg: Check; apiKey: Check }
@@ -185,6 +204,34 @@ export const api = {
   selectDraft: (id: string, draftId: string | null) => draftRequest(id, '/active', 'PUT', { draftId }),
   editDraft: (id: string, draftId: string, edit: DraftEdit) => draftRequest(id, `/${draftId}`, 'PATCH', edit),
   discardDraft: (id: string, draftId: string) => draftRequest(id, `/${draftId}`, 'DELETE'),
+  revalidateDraft: async (id: string, draft: Draft, currentRevision: string): Promise<DraftState> =>
+    (await request(`/api/projects/${id}/drafts/${draft.id}/revalidate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': `${draft.version}:${currentRevision}`,
+      },
+      body: JSON.stringify({ expectedDraftVersion: draft.version, currentRevision }),
+    })).json(),
+  previewDraft: async (id: string, draft: Draft, selectedChangeIds: string[]): Promise<DraftPreview> =>
+    (await request(`/api/projects/${id}/drafts/${draft.id}/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+      body: JSON.stringify({
+        expectedDraftVersion: draft.version, baseRevision: draft.baseRevisionId, selectedChangeIds,
+      }),
+    })).json(),
+  commitDraft: async (id: string, approval: DraftApproval): Promise<void> => {
+    await request(`/api/projects/${id}/drafts/${approval.draftId}/commit`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'If-Match': `"${approval.baseRevision}"`,
+        'Idempotency-Key': approval.approvalId,
+      },
+      body: JSON.stringify(approval),
+    })
+  },
   /** Imports a legacy Project into SQLite on first open, then returns it. */
   openProject: async (id: string): Promise<Project> =>
     (await request(`/api/projects/${id}/open`, { method: 'POST' })).json(),

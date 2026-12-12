@@ -15,12 +15,13 @@ export function useDrafts(projectId: string) {
     return () => { mounted = false }
   }, [projectId])
 
-  const run = async (action: () => Promise<DraftState>) => {
+  const run = async (action: () => Promise<DraftState | void>) => {
     if (busy) return false
     setBusy(true)
     setError(null)
     try {
-      setState(await action())
+      const next = await action()
+      if (next) setState(next)
       return true
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))

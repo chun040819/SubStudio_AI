@@ -222,6 +222,31 @@ class DraftEdit(BaseModel):
     cutIntervals: list[DraftCut] | None = None
 
 
+class DraftPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expectedDraftVersion: int = Field(ge=1)
+    baseRevision: str
+    selectedChangeIds: list[str]
+
+
+class DraftRevalidation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expectedDraftVersion: int = Field(ge=1)
+    currentRevision: str
+
+
+class DraftApproval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    draftId: str
+    draftVersion: int = Field(ge=1)
+    baseRevision: str
+    digest: str
+    approvalId: str
+
+
 @app.get("/api/projects/{project_id}/drafts")
 def read_drafts(project_id: str, store: ProjectStore = Depends(get_store)) -> dict:
     return store.drafts(project_id).read()
@@ -256,6 +281,45 @@ def edit_draft(
 @app.delete("/api/projects/{project_id}/drafts/{draft_id}")
 def discard_draft(project_id: str, draft_id: str, store: ProjectStore = Depends(get_store)) -> dict:
     return store.drafts(project_id).discard(draft_id)
+
+
+@app.post("/api/projects/{project_id}/drafts/{draft_id}/preview")
+def preview_draft(
+    project_id: str, draft_id: str, preview: DraftPreviewRequest, store: ProjectStore = Depends(get_store),
+    idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
+) -> dict:
+    return store.drafts(project_id).preview(
+        draft_id, preview.expectedDraftVersion, preview.baseRevision, preview.selectedChangeIds,
+        _draft_request_key(idempotency_key),
+    )
+
+
+def _draft_request_key(key: str | None) -> str:
+    if not key or not key.strip():
+        raise HTTPException(428, "Provide an Idempotency-Key for the draft request")
+    return key
+
+
+@app.post("/api/projects/{project_id}/drafts/{draft_id}/revalidate")
+def revalidate_draft(
+    project_id: str, draft_id: str, review: DraftRevalidation, store: ProjectStore = Depends(get_store),
+    idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
+) -> dict:
+    return store.drafts(project_id).revalidate(
+        draft_id, review.expectedDraftVersion, review.currentRevision, _draft_request_key(idempotency_key),
+    )
+
+
+@app.post("/api/projects/{project_id}/drafts/{draft_id}/commit")
+def commit_draft(
+    project_id: str, draft_id: str, approval: DraftApproval,
+    if_match: Annotated[str | None, Header()] = None,
+    idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
+    store: ProjectStore = Depends(get_store),
+) -> dict:
+    key = _draft_request_key(idempotency_key)
+    _expected_revision({"revisionId": approval.baseRevision}, if_match)
+    return store.drafts(project_id).commit(draft_id, approval.model_dump(), key)
 
 
 class CueEdit(BaseModel):
