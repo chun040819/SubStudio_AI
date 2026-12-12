@@ -10,7 +10,7 @@ from pathlib import Path
 
 from app import cues, media
 from app.config import Settings
-from app.gateway import AIGateway, GatewayError, IAIGateway
+from app.gateway import AIGateway, GatewayError
 from app.project_paths import project_path
 
 _CONCURRENT = 4
@@ -46,8 +46,7 @@ def transcribe(
         saved = project_path(cache, f"{name}-{re.sub(r'[^A-Za-z0-9]', '_', settings.asr_model)}.json")
         if saved.is_file():
             result = json.loads(saved.read_text("utf-8"))
-            if isinstance(gateway, IAIGateway):
-                gateway.record_asr_cache_hit()
+            gateway.record_cache_hit("asr")
             return result
         if failed.is_set():
             return None
@@ -60,6 +59,8 @@ def transcribe(
             raise
         finally:
             piece.unlink(missing_ok=True)
+        if response is None:
+            return None
         partial = project_path(cache, saved.with_suffix(".tmp").name)
         partial.write_text(json.dumps(response, ensure_ascii=False), "utf-8")
         partial.replace(saved)
@@ -103,9 +104,11 @@ def transcribe(
 def _request(
     gateway: AIGateway, piece: Path, language: str | None, delay: float, failed: threading.Event,
     check: Callable[[], None], duration: float,
-) -> dict:
+) -> dict | None:
     for attempt in range(_RETRIES + 1):
         check()
+        if failed.is_set():
+            return None
         try:
             return gateway.transcribe(piece, language, duration=duration)
         except GatewayError as error:

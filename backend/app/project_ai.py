@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -58,28 +58,44 @@ class ProjectAI:
             "usage": projectdb.ai_usage(self.database),
         }
 
-    def require(self, task: str, destination: Destination, *kinds: DataType) -> None:
-        current = Destination(self.settings.api_base_url, providers.ProviderRegistry(self.settings).model(task))
-        if current != destination:
-            raise GatewayError("The AI destination changed; check this Project's AI permissions and start a new Job")
-        granted = projectdb.ai_grants(self.database).get(destination.id, [])
-        for kind in kinds:
-            if kind not in granted:
-                raise GatewayError(f"Allow {kind} for {destination.model} in this Project's AI permissions")
+    def set_grant(self, destination_id: str, kind: DataType, allowed: bool) -> bool:
+        with providers.assignment_lock:
+            if not any(item.id == destination_id for item in self.destinations()):
+                return False
+            projectdb.set_ai_grant(self.database, destination_id, kind, allowed)
+            return True
+
+    def _require(self, task: str, destination: Destination, kinds: tuple[DataType, ...]) -> None:
+        with providers.assignment_lock:
+            current = Destination(self.settings.api_base_url, providers.ProviderRegistry(self.settings).model(task))
+            if current != destination:
+                raise GatewayError("The AI destination changed; check this Project's AI permissions and start a new Job")
+            granted = projectdb.ai_grants(self.database).get(destination.id, [])
+            for kind in kinds:
+                if kind not in granted:
+                    raise GatewayError(f"Allow {kind} for {destination.model} in this Project's AI permissions")
 
     @contextmanager
     def request(
-        self, task: str, destination: Destination, *kinds: DataType,
+        self, task: str, destination: Destination, kind: DataType, *other_kinds: DataType,
         audio_seconds: float = 0, frames: int = 0,
-    ) -> Iterator[dict]:
-        self.require(task, destination, *kinds)
-        counters: dict = {"calls": 1, "audioSeconds": audio_seconds, "frames": frames}
-        started = time.monotonic()
+    ) -> Iterator[tuple[Callable[[], None], dict]]:
+        """Authorize at transport handoff. Admitted requests may finish after revocation."""
+        counters: dict = {"calls": 1}
+        started = None
+
+        def admit() -> None:
+            nonlocal started
+            self._require(task, destination, (kind, *other_kinds))
+            started = time.monotonic()
+
         try:
-            yield counters
+            yield admit, counters
+            counters.update(audioSeconds=audio_seconds, frames=frames)
         finally:
-            counters["inferenceSeconds"] = time.monotonic() - started
-            self.record(destination, counters)
+            if started is not None:
+                counters["inferenceSeconds"] = time.monotonic() - started
+                self.record(destination, counters)
 
     def record(self, destination: Destination, counters: dict) -> None:
         try:

@@ -108,18 +108,18 @@ def _us(seconds: float) -> int:
     return round(seconds * 1_000_000)
 
 
-def _connect(path: Path) -> sqlite3.Connection:
+def _connect(path: Path, timeout: float = 30) -> sqlite3.Connection:
     for suffix in ("", "-journal", "-wal", "-shm"):
         project_path(path.parent, path.name + suffix)
-    db = sqlite3.connect(path, timeout=30, isolation_level=None)
+    db = sqlite3.connect(path, timeout=timeout, isolation_level=None)
     db.execute("pragma foreign_keys = on")
     return db
 
 
 @contextmanager
-def _open(path: Path, write: bool = False) -> Iterator[sqlite3.Connection]:
+def _open(path: Path, write: bool = False, *, timeout: float = 30) -> Iterator[sqlite3.Connection]:
     try:
-        with closing(_connect(path)) as db:
+        with closing(_connect(path, timeout)) as db:
             version = db.execute("pragma user_version").fetchone()[0]
             if version > SCHEMA_VERSION:
                 raise ProjectUnreadable("This Project was saved by a newer version of SubStudio AI")
@@ -977,7 +977,7 @@ def set_ai_grant(path: Path, destination: str, kind: str, allowed: bool) -> None
 
 
 def record_ai_usage(path: Path, destination: str, model: str, endpoint: str, counters: dict) -> None:
-    with _open(path, write=True) as db:
+    with _open(path, write=True, timeout=0.1) as db:
         db.execute("insert into ai_usage values (?, ?, ?, ?)", (destination, model, endpoint, json.dumps(counters)))
 
 

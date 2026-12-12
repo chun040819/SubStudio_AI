@@ -15,7 +15,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import ass, generate, media, polish, project_ai, projectdb, providers, render, style, subtitles, translate
+from app import ass, generate, media, polish, project_ai, providers, render, style, subtitles, translate
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
@@ -121,9 +121,8 @@ def set_project_ai_grant(
     store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
 ) -> dict:
     scope = project_ai.ProjectAI(store.ai_database(project_id), settings)
-    if not any(item.id == destination_id for item in scope.destinations()):
+    if not scope.set_grant(destination_id, kind, grant.allowed):
         raise HTTPException(409, "The AI destination changed; reload AI permissions")
-    projectdb.set_ai_grant(scope.database, destination_id, kind, grant.allowed)
     return scope.describe()
 
 

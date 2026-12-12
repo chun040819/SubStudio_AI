@@ -109,6 +109,7 @@ def suggest_text(
         saved = report.saved(key)
         if isinstance(saved, dict) and saved.keys() == set(batch):
             results.update(saved)
+            gateway.record_cache_hit("translation")
             continue
         # The whole batch once more, then each Cue still missing on its own.
         if not request(batch) and not request(batch):
@@ -121,6 +122,10 @@ def suggest_text(
         else:
             report(progress, message)
     return results, unanswered
+
+
+def _unanswered_error(unanswered: list[str]) -> str:
+    return f"The LLM gave no usable translation for Cue {', '.join(unanswered)}; try again"
 
 
 def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: TranslateParams) -> list[Step]:
@@ -150,8 +155,10 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: Tran
         except GatewayError as error:
             raise JobError(str(error)) from None
         latest = [dict(cue) for cue in project.get("cues") or []]
+        if unanswered and retargeted and any(cue.get("translation") for cue in latest):
+            return StepResult({}, error=_unanswered_error(unanswered))
         for cue in latest:
-            if cue["id"] in found:
+            if cue["id"] in found and not (unanswered and cue.get("translation")):
                 text = found[cue["id"]].strip()
                 cue.update(
                     translation=to_taiwan(text) if params.target == "zh-TW" else text,
@@ -162,7 +169,7 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: Tran
                 cue["translationStale"] = True
         fields = {"cues": latest, "targetLang": params.target}
         if unanswered:
-            return StepResult(fields, error=f"The LLM gave no usable translation for Cue {', '.join(unanswered)}; try again")
+            return StepResult(fields, error=_unanswered_error(unanswered))
         # With no Cues at all, Generate has already said there was no speech.
         return StepResult(fields, "Nothing to translate" if ordered and not chosen else None)
 

@@ -2,21 +2,24 @@ import json
 from dataclasses import replace
 
 import httpx2
-from openai import OpenAI
+import pytest
 
 from app.config import get_settings
-from app.gateway import IAIGateway, get_gateway
+from app.gateway import GatewayError
 from app.main import app
-from tests.project_api import set_ai_grant, update_project
+from app.project_ai import Destination, ProjectAI
+from app.projects import ProjectStore
+from tests.project_api import mock_ai_provider, set_ai_grant, update_project
 from tests.test_generate import finish, generate, new_project, retry
 from tests.test_chunking import THREE_CHUNKS, project_with
+from tests.test_translate import translate, with_cues
 
 
 def test_project_audio_is_denied_until_its_destination_is_granted(client, settings, tmp_path, monkeypatch):
     def unexpected_request(request):
         raise AssertionError("Unauthorized audio reached the provider")
 
-    _mock_provider(settings, monkeypatch, unexpected_request)
+    mock_ai_provider(settings, monkeypatch, unexpected_request)
     project = new_project(client, tmp_path)
     path = f"/api/projects/{project['id']}/ai"
     result = client.get(path)
@@ -27,14 +30,6 @@ def test_project_audio_is_denied_until_its_destination_is_granted(client, settin
     assert job["status"] == "failed"
     assert "audio" in job["error"]
     assert client.get(path).json()["usage"] == []
-
-
-def _mock_provider(settings, monkeypatch, respond):
-    monkeypatch.setattr(IAIGateway, "_client", lambda *_args, **_kwargs: OpenAI(
-        api_key=settings.api_key, base_url=settings.api_base_url, max_retries=0,
-        http_client=httpx2.Client(transport=httpx2.MockTransport(respond)),
-    ))
-    app.dependency_overrides[get_gateway] = lambda: IAIGateway(settings)
 
 
 def test_usage_keeps_high_counters_and_missing_costs_without_blocking(client, settings, tmp_path, monkeypatch):
@@ -55,7 +50,7 @@ def test_usage_keeps_high_counters_and_missing_costs_without_blocking(client, se
             "usage": usage,
         })
 
-    _mock_provider(settings, monkeypatch, reply)
+    mock_ai_provider(settings, monkeypatch, reply)
     project = new_project(client, tmp_path)
     url = f"/api/projects/{project['id']}"
     path = f"{url}/ai"
@@ -87,14 +82,14 @@ def test_revocation_blocks_a_transient_retry_and_does_not_revoke_other_types(cli
         assert next(item for item in result["destinations"] if "asr" in item["tasks"])["grants"] == ["ocrText"]
         return httpx2.Response(503, json={"error": {"message": "busy"}})
 
-    _mock_provider(settings, monkeypatch, failing_request)
+    mock_ai_provider(settings, monkeypatch, failing_request)
     job, _ = generate(client, project)
     assert job["status"] == "failed"
     assert "Allow audio" in job["error"]
     assert calls == ["http://gateway.invalid/v1/audio/transcriptions"]
     usage, = client.get(path).json()["usage"]
     assert usage["calls"] == 1
-    assert 6 <= usage["audioSeconds"] < 6.3
+    assert usage["audioSeconds"] == 0
     assert usage["inputTokens"] is None
 
 
@@ -105,7 +100,7 @@ def test_a_project_grant_cannot_follow_a_new_model_endpoint_or_project(client, s
         sent.append(str(request.url))
         return httpx2.Response(200, json={"duration": 6, "language": "en", "segments": []})
 
-    _mock_provider(settings, monkeypatch, reply)
+    mock_ai_provider(settings, monkeypatch, reply)
     project = new_project(client, tmp_path)
     path = f"/api/projects/{project['id']}/ai"
     set_ai_grant(client, path, "asr", "images")
@@ -120,7 +115,7 @@ def test_a_project_grant_cannot_follow_a_new_model_endpoint_or_project(client, s
 
     changed = replace(settings, api_base_url="http://other.invalid/v1")
     app.dependency_overrides[get_settings] = lambda: changed
-    _mock_provider(changed, monkeypatch, reply)
+    mock_ai_provider(changed, monkeypatch, reply)
     assert generate(client, project)[0]["status"] == "failed"
     assert sent == ["http://gateway.invalid/v1/audio/transcriptions"]
 
@@ -138,7 +133,7 @@ def test_provider_rate_limit_can_resume_with_cached_audio(client, settings, tmp_
             "segments": [{"start": 1, "end": 2, "text": "Caption."}],
         })
 
-    _mock_provider(settings, monkeypatch, reply)
+    mock_ai_provider(settings, monkeypatch, reply)
     project = project_with(client, tmp_path, THREE_CHUNKS)
     path = f"/api/projects/{project['id']}/ai"
     set_ai_grant(client, path, "asr", "audio")
@@ -155,3 +150,85 @@ def test_provider_rate_limit_can_resume_with_cached_audio(client, settings, tmp_
     usage, = client.get(path).json()["usage"]
     assert (usage["cacheHits"], usage["calls"]) == (1, calls)
     assert usage["frames"] == 0
+
+@pytest.mark.parametrize("change", ["revoke", "reassign"])
+def test_revocation_or_reassignment_before_transport_prevents_disclosure(
+    client, settings, tmp_path, monkeypatch, change,
+):
+    project = new_project(client, tmp_path)
+    path = f"/api/projects/{project['id']}/ai"
+    set_ai_grant(client, path, "asr", "audio")
+
+    def change_settings(request):
+        if change == "revoke":
+            set_ai_grant(client, path, "asr", "audio", False)
+        else:
+            assert client.put("/api/providers/asr", json={"model": "Other"}).status_code == 200
+
+    def unexpected_request(request):
+        pytest.fail("Authorization changed before dispatch, but the provider received audio")
+
+    mock_ai_provider(settings, monkeypatch, unexpected_request, before_admission=change_settings)
+    job, _ = generate(client, project)
+    assert job["status"] == "failed"
+    assert ("Allow audio" if change == "revoke" else "destination changed") in job["error"]
+    assert client.get(path).json()["usage"] == []
+
+
+def test_image_consent_blocks_the_shared_dispatch_boundary(client, settings, tmp_path):
+    project = new_project(client, tmp_path)
+    database = ProjectStore(settings).ai_database(project["id"])
+    scope = ProjectAI(database, settings)
+    destination = Destination(settings.api_base_url, settings.vision_model)
+    path = f"/api/projects/{project['id']}/ai"
+    set_ai_grant(client, path, "vision", "ocrText")
+
+    sent = []
+
+    def respond(request):
+        sent.append(request.content)
+        return httpx2.Response(200)
+
+    def send_frame():
+        with scope.request("vision", destination, "images", frames=1) as (admit, _):
+            with httpx2.Client(
+                transport=httpx2.MockTransport(respond), event_hooks={"request": [lambda request: admit()]},
+            ) as provider:
+                provider.post(destination.endpoint, content=b"synthetic frame").raise_for_status()
+
+    with pytest.raises(GatewayError, match="Allow images"):
+        send_frame()
+    assert sent == []
+    assert client.get(path).json()["usage"] == []
+
+    set_ai_grant(client, path, "vision", "images")
+    send_frame()
+    assert sent == [b"synthetic frame"]
+    usage, = client.get(path).json()["usage"]
+    assert (usage["calls"], usage["frames"]) == (1, 1)
+
+def test_translation_retry_records_a_checkpoint_hit(client, settings, tmp_path, monkeypatch):
+    batches = []
+
+    def reply(request):
+        payload = json.loads(json.loads(request.content)["messages"][1]["content"])
+        items = payload["items"]
+        batches.append(len(items))
+        if batches == [40, 1]:
+            return httpx2.Response(429, json={"error": {"message": "rate limit"}})
+        translated = [{"id": item["id"], "text": "translated"} for item in items]
+        return httpx2.Response(200, json={"choices": [
+            {"message": {"content": json.dumps({"items": translated})}},
+        ]})
+
+    mock_ai_provider(settings, monkeypatch, reply)
+    project = with_cues(client, tmp_path, count=41)
+    path = f"/api/projects/{project['id']}/ai"
+    set_ai_grant(client, path, "translation", "subtitleText")
+    failed, _ = translate(client, project)
+    assert failed["status"] == "failed"
+    assert retry(client, failed["id"]).status_code == 202
+    assert finish(client, failed["id"])["status"] == "done"
+    assert batches == [40, 1, 1]
+    usage, = client.get(path).json()["usage"]
+    assert (usage["calls"], usage["cacheHits"]) == (3, 1)

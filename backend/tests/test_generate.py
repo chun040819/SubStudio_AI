@@ -3,11 +3,9 @@ import time
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
-from openai import OpenAI
 
-from app.gateway import GatewayError, IAIGateway, get_gateway
-from app.main import app
-from tests.project_api import set_ai_grant, update_project
+from app.gateway import GatewayError
+from tests.project_api import mock_ai_provider, set_ai_grant, update_project
 from tests import media_fixtures as media
 from tests.legacy import legacy_project
 from tests.test_projects import upload
@@ -148,16 +146,7 @@ def test_a_gateway_failure_fails_the_job_with_its_reason(
             raise httpx2.ConnectError("test network failure", request=request)
         return httpx2.Response(http_status, json={"error": {"message": "test gateway failure"}})
 
-    def sdk(*_args, **_kwargs):
-        return OpenAI(
-            api_key=settings.api_key,
-            base_url=settings.api_base_url,
-            max_retries=0,
-            http_client=httpx2.Client(transport=httpx2.MockTransport(respond)),
-        )
-
-    monkeypatch.setattr(IAIGateway, "_client", sdk)
-    app.dependency_overrides[get_gateway] = lambda: IAIGateway(settings)
+    mock_ai_provider(settings, monkeypatch, respond)
     project = new_project(client, tmp_path)
     path = f"/api/projects/{project['id']}/ai"
     set_ai_grant(client, path, "asr", "audio")

@@ -6,12 +6,9 @@ import time
 
 import httpx2
 import pytest
-from openai import OpenAI
 
-from app.gateway import IAIGateway, get_gateway
-from app.main import app
 
-from tests.project_api import set_ai_grant, update_project
+from tests.project_api import mock_ai_provider, set_ai_grant, update_project
 from tests.test_translate import with_cues
 
 
@@ -261,10 +258,7 @@ def test_pause_stops_transient_llm_retries(client, settings, tmp_path, monkeypat
         assert release.wait(10)
         return httpx2.Response(503, json={"error": {"message": "Test outage"}})
 
-    sdk = OpenAI(api_key=settings.api_key, base_url=settings.api_base_url, max_retries=0,
-                 http_client=httpx2.Client(transport=httpx2.MockTransport(respond)))
-    monkeypatch.setattr(IAIGateway, "_client", lambda *_args, **_kwargs: sdk)
-    app.dependency_overrides[get_gateway] = lambda: IAIGateway(settings)
+    mock_ai_provider(settings, monkeypatch, respond)
     response = client.post(f"/api/projects/{project['id']}/jobs",
                            json={"type": "translate", "params": {"target": "en"}})
     assert response.status_code == 202

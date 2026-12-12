@@ -6,6 +6,7 @@ A probe touches exactly one model: there is no failover to another provider."""
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 
 from app.config import Settings
 from app.gateway import AIGateway, GatewayError
@@ -13,6 +14,7 @@ from app.gateway import AIGateway, GatewayError
 TASKS = ("asr", "translation", "vision", "semantics", "planning")
 CAPABILITIES = ("images", "json", "tools")
 UNKNOWN = {"status": "unknown", "reason": "Not probed yet"}
+assignment_lock = Lock()
 
 
 class UnknownTask(Exception):
@@ -65,11 +67,12 @@ class ProviderRegistry:
         return chosen if isinstance(chosen, str) and chosen else _defaults(self.settings)[task]
 
     def assign(self, task: str, model: str) -> dict:
-        self.model(task)
-        stored = self._read(self._assignments_file)
-        stored[task] = model.strip()
-        self._write(self._assignments_file, stored)
-        return self.describe(task)
+        with assignment_lock:
+            self.model(task)
+            stored = self._read(self._assignments_file)
+            stored[task] = model.strip()
+            self._write(self._assignments_file, stored)
+            return self.describe(task)
 
     def describe(self, task: str) -> dict:
         model = self.model(task)
