@@ -113,7 +113,8 @@ def plan(
             add(us, "scene")
     by_id = {cue["id"]: cue for cue in project.get("cues") or []}
     for cue_id in params.cueIds:
-        cue = by_id[cue_id]
+        if (cue := by_id.get(cue_id)) is None:  # edited away since the request was checked
+            continue
         first, last = round(cue["start"] * 1_000_000), round(cue["end"] * 1_000_000)
         for us in (first - params.supplementalWindowUs, first, last, last + params.supplementalWindowUs):
             add(us, "suspect", cue_id)
