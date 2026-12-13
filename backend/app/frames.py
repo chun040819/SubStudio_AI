@@ -15,9 +15,10 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import media, migration
+from app import evidence, media, migration, providers
 from app.config import Settings
-from app.jobs import Report, Step, StepResult
+from app.gateway import AIGateway
+from app.jobs import JobError, Report, Step, StepResult
 from app.projects import HistoryUnavailable, ProjectNotFound, ProjectStore
 from app.project_paths import project_path, source_path
 
@@ -36,6 +37,7 @@ _SCHEMA = (
         id text primary key, sourceUs integer not null unique, reasons text not null,
         cueIds text not null, slideId text not null references slide(id)
     )""",
+    *evidence.SCHEMA,
 )
 
 
@@ -48,6 +50,8 @@ class FrameParams(BaseModel):
     supplementalWindowUs: Annotated[int, Field(ge=0, le=30_000_000)] = DEFAULT_WINDOW_US
     cueIds: list[str] = []
     """Cues to check closely; frames are added just before, at and after each."""
+    observe: bool = False
+    """Also have the vision model read each distinct slide (sends images; needs the Project's consent)."""
 
     @model_validator(mode="after")
     def _ordered(self) -> "FrameParams":
@@ -127,7 +131,9 @@ def _check_cues(project: dict, params: FrameParams) -> None:
         raise InvalidFrameRequest(f"Unknown Cue {', '.join(missing)}")
 
 
-def steps(settings: Settings, store: ProjectStore, project_id: str, params: FrameParams) -> list[Step]:
+def steps(
+    settings: Settings, store: ProjectStore, gateway: AIGateway, project_id: str, params: FrameParams,
+) -> list[Step]:
     project = store.read(project_id)
     _check_cues(project, params)
     folder = store.folder(project_id)
@@ -159,7 +165,31 @@ def steps(settings: Settings, store: ProjectStore, project_id: str, params: Fram
                 report.checkpoint(key, True, progress=done / len(batches), message=f"Frames ({done}/{len(batches)} batches)")
         return StepResult({}, f"{len(times)} frames")
 
-    return [Step("plan", "Planning frames", plan_step), Step("extract", "Extracting frames", extract_step)]
+    def observe_step(report: Report) -> StepResult:
+        registry = providers.ProviderRegistry(settings)
+        model = registry.model("vision")
+        verified = registry.describe("vision")["capabilities"].get("images", {}).get("status")
+        skipped = f"{model} is verified not to accept images" if verified == "unsupported" else ""
+        with closing(_connect(database)) as db:
+            todo = evidence.pending(db, params.startUs, params.endUs or 2**62)
+            failures: list[str] = []
+            for done, (slide_id, image_name) in enumerate(todo, start=1):
+                report.check()
+                record = evidence.observe(
+                    gateway, project_path(project_path(folder, "frames"), image_name), model, report.check,
+                    vision=not skipped, skipped=skipped,
+                )
+                report.check()  # nothing is published once the Job is cancelled or paused
+                evidence.save(db, slide_id, record)
+                if record["status"] == "failed":
+                    failures.append(record["error"])
+                report(done / len(todo), f"Reading slides ({done}/{len(todo)})")
+        if todo and len(failures) == len(todo):
+            raise JobError(failures[0])
+        return StepResult({}, f"{len(todo) - len(failures)} of {len(todo)} slides read")
+
+    found = [Step("plan", "Planning frames", plan_step), Step("extract", "Extracting frames", extract_step)]
+    return [*found, Step("observe", "Reading slides", observe_step)] if params.observe else found
 
 
 def _store_batch(
@@ -248,7 +278,8 @@ def browse(store: ProjectStore, project_id: str, start_us: int | None, end_us: i
     slides: dict[str, dict] = {}
     for item in items:
         slide = slides.setdefault(item["slideId"], {
-            "id": item["slideId"], "imageUrl": item["imageUrl"], "occurrences": [],
+            "id": item["slideId"], "evidenceId": evidence.evidence_id(item["slideId"]),
+            "imageUrl": item["imageUrl"], "occurrences": [],
         })
         slide["occurrences"].append({"frameId": item["id"], "sourceUs": item["sourceUs"], "playback": item["playback"]})
     return {"items": items, "slides": list(slides.values())}
@@ -266,3 +297,29 @@ def image(store: ProjectStore, project_id: str, frame_id: str) -> Path:
     if not path.is_file():
         raise FrameNotFound(f"The image for frame {frame_id} is missing")
     return path
+
+
+def read_evidence(settings: Settings, store: ProjectStore, project_id: str, evidence_id: str) -> dict:
+    """What was read from one slide, every time it was shown, and how far to trust the reading."""
+    slide_id = evidence.slide_of(evidence_id)
+    database = _database(store, project_id)
+    with closing(_connect(database)) as db:
+        observation = evidence.read(db, slide_id) if slide_id else None
+        rows = db.execute(
+            "select id, sourceUs from frame where slideId = ? order by sourceUs", (slide_id,),
+        ).fetchall() if observation else []
+    if observation is None:
+        raise FrameNotFound(f"No evidence {evidence_id}")
+    base = f"/api/projects/{project_id}"
+    images = providers.ProviderRegistry(settings).describe("vision")["capabilities"].get("images", providers.UNKNOWN)
+    return {
+        "id": evidence_id, "slideId": slide_id, **observation,
+        "texts": [
+            {**item, "regionStatus": "reported" if item["region"] else "unavailable"} for item in observation["texts"]
+        ],
+        "visionImages": images,
+        "imageUrl": f"{base}/frames/{rows[0][0]}/image",
+        "occurrences": [
+            {"frameId": frame_id, "sourceUs": us, "playback": _link(project_id, us)} for frame_id, us in rows
+        ],
+    }

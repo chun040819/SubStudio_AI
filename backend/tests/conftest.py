@@ -47,6 +47,13 @@ class FakeGateway:
         self.align_reply: dict | None = None
         self.align_error: Exception | None = None
         self.align_requests: list[tuple[str, str | None, float]] = []
+        # Vision: scripted replies (or errors) used in order, else `vision_default` for every image.
+        self.vision_script: list[str | Exception] = []
+        self.vision_default: str | Exception = '{"texts": [], "context": null}'
+        self.vision_requests: list[tuple[bytes, str, str]] = []
+        # OCR: None means unavailable, like the real gateway without an OCR service.
+        self.ocr_reply: str | Exception | None = None
+        self.ocr_requests: list[bytes] = []
 
     def check_key(self) -> KeyStatus:
         return self.key_status
@@ -87,6 +94,23 @@ class FakeGateway:
 
     def record_cache_hit(self, task: str) -> None:
         pass
+
+    def describe_image(self, image: Path, system: str, user: str, before_request: Callable[[], None]) -> str:
+        before_request()
+        self.vision_requests.append((image.read_bytes(), system, user))
+        reply = self.vision_script.pop(0) if self.vision_script else self.vision_default
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    def ocr_image(self, image: Path, before_request: Callable[[], None]) -> str:
+        before_request()
+        self.ocr_requests.append(image.read_bytes())
+        if self.ocr_reply is None:
+            raise GatewayError("No OCR service is configured")
+        if isinstance(self.ocr_reply, Exception):
+            raise self.ocr_reply
+        return self.ocr_reply
 
     def transcribe(self, audio: Path, language: str | None, *, duration: float = 0) -> dict:
         assert audio.stat().st_size > 0

@@ -17,7 +17,7 @@ Base /api. P means /api/projects/{projectId}. Use camelCase JSON. Keep existing 
 | GET /diagnostics | Optional sanitized export flag | Component states, schema, storage totals, recent failures |
 | GET /usage and GET /consents | Optional provider filter | Usage totals or grants |
 | PUT /consents | providerId, dataType, allowed | Updated decision. UI only |
-| POST /jobs | type, params, baseRevision, optional draftId and expectedDraftVersion | Job accepted. Extend existing generate, translate, polish, render with analyzeVisual (frame extraction only until observations land; params `startUs`, `endUs`, `samplingIntervalUs`, `supplementalWindowUs`, `cueIds`), correct, align, semantics, detectCuts, proxy and agent |
+| POST /jobs | type, params, baseRevision, optional draftId and expectedDraftVersion | Job accepted. Extend existing generate, translate, polish, render with analyzeVisual (params `startUs`, `endUs`, `samplingIntervalUs`, `supplementalWindowUs`, `cueIds`, and opt-in `observe` to have Nkust read each distinct slide), correct, align, semantics, detectCuts, proxy and agent |
 | GET /api/jobs/{jobId} | Existing polling | id, type, status, step, progress, message, error, checkpoint, resultRefs and owner |
 | POST /api/jobs/{jobId}/{action} | pause, resume, cancel or retry | 202, existing retry semantics extended for resumable work |
 | GET /runs and GET /runs/{id}/diff | For diff supply revisionId | Runs or matched groups with text, timing and boundary changes |
@@ -34,7 +34,7 @@ Base /api. P means /api/projects/{projectId}. Use camelCase JSON. Keep existing 
 | GET /history and GET /revisions/{id} | Optional cursor | Grouped history or immutable snapshot |
 | POST /history/{action} | undo or redo, operationId, optional stepIds | New revision for whole action, preview draft for partial compensation |
 | GET /frames and GET /frames/{id}/image | Optional `startUs` and `endUs` (Source Time, half-open) | Frames with `sourceUs`, `reasons` (`sample`, `scene`, `suspect`), `cueIds`, `slideId`, `imageUrl` and a `playback` link (`url`, `startUs`, `fragment`), plus `slides` listing every occurrence of each deduplicated slide, or the JPEG |
-| GET /evidence/{id} | Project-scoped asset lookup | Frame time, observed text, region, confidence, source preview |
+| GET /evidence/{id} | Project-scoped; `id` is a slide's `evidenceId` from GET /frames | `status` (`observed`, `fallback`, `failed`), `source` (`vision`, `ocr`), `model`, verbatim `texts` (`region` as normalized x/y/width/height and `confidence`, each null with `regionStatus` `unavailable` unless genuinely reported), separate `context`, `error`, `visionImages` capability status, every `occurrence` time with playback link, `imageUrl` |
 | GET /candidates | grade, type, interval, status filters | Candidates with original, proposed, evidence and reason |
 | POST /candidates/review | draftId, expectedDraftVersion, decisions with candidateId, accept/reject/edit and optional replacement | Updated review draft |
 | GET /glossary and PUT /glossary | Read or replace validated entries, CSV or JSON | Entries or field errors |
