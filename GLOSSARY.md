@@ -29,6 +29,9 @@ A proposed change to a specific passage of spoken text, with evidence that speec
 **Semantic Highlight**:
 Visual emphasis on a specific occurrence of meaningful text in a **Cue**. It leaves the wording unchanged.
 
+**Protected Text**:
+One exact occurrence of text inside a **Cue**, bound to its position and content, that corrections and rewrites must leave unchanged. Other occurrences of the same words stay editable. When an edit makes its position ambiguous it is flagged and protects nothing until the user unlocks it.
+
 ### Timeline
 
 **Source Time**:

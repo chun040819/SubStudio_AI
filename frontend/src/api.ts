@@ -35,6 +35,20 @@ export type Cue = {
   translationStale?: boolean
   /** Owned by the server: set when the Translation is changed by hand. */
   translationEdited?: boolean
+  /** Owned by the server: exact text occurrences that corrections must not change. */
+  protectedRanges?: ProtectedRange[]
+}
+
+/** `start`/`end` are Unicode scalar offsets; `flagged` means the text changed ambiguously and no longer protects. */
+export type ProtectedRange = {
+  id: string
+  cueId: string
+  row: number
+  start: number
+  end: number
+  text: string
+  hash: string
+  flagged: boolean
 }
 
 /** Prefix of an ID the editor gives a Cue before the server mints a real one. */
@@ -389,6 +403,18 @@ export const api = {
   moveHistory: async (id: string, direction: 'undo' | 'redo', revisionId: string): Promise<Project> =>
     (await request(`/api/projects/${id}/history/${direction}`, {
       method: 'POST',
+      headers: { 'If-Match': `"${revisionId}"` },
+    })).json(),
+  /** `start`/`end` are the browser's UTF-16 selection offsets in `text`, the Cue text the user saw. */
+  protectText: async (id: string, cueId: string, revisionId: string, selection: { start: number; end: number; text: string }): Promise<Project> =>
+    (await request(`/api/projects/${id}/cues/${cueId}/protections`, {
+      method: 'POST',
+      headers: { 'If-Match': `"${revisionId}"`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(selection),
+    })).json(),
+  unlockText: async (id: string, cueId: string, protectionId: string, revisionId: string): Promise<Project> =>
+    (await request(`/api/projects/${id}/cues/${cueId}/protections/${protectionId}`, {
+      method: 'DELETE',
       headers: { 'If-Match': `"${revisionId}"` },
     })).json(),
   activeJob: async (): Promise<{ projectId: string; job: Job } | null> =>
