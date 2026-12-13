@@ -27,6 +27,7 @@ class Settings:
     vision_model: str = "Nkust"
     semantic_model: str = "Nkust"
     planning_model: str = "Nkust"
+    alignment_model: str = "Aligner"
     max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES
     max_duration_sec: int = DEFAULT_MAX_DURATION_SEC
 
@@ -63,6 +64,7 @@ def load_settings() -> Settings:
         vision_model=value("VISION_MODEL", "Nkust"),
         semantic_model=value("SEMANTIC_MODEL", "Nkust"),
         planning_model=value("PLANNING_MODEL", "Nkust"),
+        alignment_model=value("ALIGNMENT_MODEL", "Aligner"),
         ffmpeg_bin=value("FFMPEG_BIN", _default_bin("ffmpeg")),
         ffprobe_bin=value("FFPROBE_BIN", _default_bin("ffprobe")),
         data_dir=data_dir if data_dir.is_absolute() else REPO_ROOT / data_dir,

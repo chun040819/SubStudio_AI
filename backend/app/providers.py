@@ -11,8 +11,9 @@ from threading import Lock
 from app.config import Settings
 from app.gateway import AIGateway, GatewayError
 
-TASKS = ("asr", "translation", "vision", "semantics", "planning")
+TASKS = ("asr", "translation", "vision", "semantics", "planning", "alignment")
 CAPABILITIES = ("images", "json", "tools")
+UNPROBED = ("asr", "alignment")
 UNKNOWN = {"status": "unknown", "reason": "Not probed yet"}
 assignment_lock = Lock()
 
@@ -32,6 +33,7 @@ def _defaults(settings: Settings) -> dict[str, str]:
         "vision": settings.vision_model,
         "semantics": settings.semantic_model,
         "planning": settings.planning_model,
+        "alignment": settings.alignment_model,
     }
 
 
@@ -77,7 +79,7 @@ class ProviderRegistry:
     def describe(self, task: str) -> dict:
         model = self.model(task)
         known = self._read(self._capabilities_file).get(model, {})
-        capabilities = {} if task == "asr" else {name: known.get(name, UNKNOWN) for name in CAPABILITIES}
+        capabilities = {} if task in UNPROBED else {name: known.get(name, UNKNOWN) for name in CAPABILITIES}
         return {"task": task, "model": model, "default": _defaults(self.settings)[task], "capabilities": capabilities}
 
     def describe_all(self) -> list[dict]:
@@ -85,8 +87,8 @@ class ProviderRegistry:
 
     def probe(self, task: str, gateway: AIGateway) -> dict:
         model = self.model(task)
-        if task == "asr":
-            raise NotProbeable("Transcription has no probeable capabilities")
+        if task in UNPROBED:
+            raise NotProbeable("This task has no probeable capabilities")
         before = self._read(self._capabilities_file).get(model, {})
         results: dict[str, dict] = {}
         for capability in CAPABILITIES:

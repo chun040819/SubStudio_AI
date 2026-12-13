@@ -16,7 +16,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import analysis, asr_runs, ass, generate, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
+from app import alignment, analysis, asr_runs, ass, generate, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
 from app import protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
@@ -216,6 +216,7 @@ def read_analysis(
     project = store.read(project_id)
     target = project.get("targetLang")
     envs = {"translation": translate.environment(_job_settings(settings, gateway).llm_model, target)} if target else {}
+    envs["alignment"] = alignment.environment(providers.ProviderRegistry(settings).model("alignment"))
     return analysis.assess(project.get("cues") or [], envs, present={"translation": "translation"})
 
 
@@ -596,6 +597,54 @@ def unlock_text(
 
     return _protect(project_id, cue_id, if_match, store, runner, remove, response)
 
+
+class AlignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: Literal["zh", "en", "ja", "ko"] | None = None
+
+
+@app.get("/api/projects/{project_id}/alignment")
+def read_alignment(
+    project_id: str, store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
+) -> dict:
+    """Per Cue: aligned, fallback or stale, and whether fine cuts may rely on it."""
+    cues = store.read(project_id).get("cues") or []
+    return {"cues": alignment.states(cues, providers.ProviderRegistry(settings).model("alignment"))}
+
+
+@app.post("/api/projects/{project_id}/cues/{cue_id}/alignment")
+def align_cue(
+    project_id: str,
+    cue_id: str,
+    request: AlignmentRequest,
+    if_match: Annotated[str | None, Header()] = None,
+    settings: Settings = Depends(get_settings),
+    store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+    gateway: AIGateway = Depends(get_gateway),
+) -> dict:
+    """Ask for word times. A refusal, failure or unreliable reply leaves the
+    static-only fallback: no word timing, and no automatic fine cuts."""
+    project = store.read(project_id)
+    _expected_revision(project, if_match)
+    cue = next((c for c in project.get("cues") or [] if c["id"] == cue_id), None)
+    if cue is None:
+        raise HTTPException(404, "Cue not found")
+    if not project["video"]["hasAudio"]:
+        raise HTTPException(422, "This video has no audio track to align")
+    model = providers.ProviderRegistry(settings).model("alignment")
+    scoped = gateway.for_project(project_ai.ProjectAI(store.ai_database(project_id), settings)) \
+        if isinstance(gateway, IAIGateway) else gateway
+    result = alignment.request(settings, store, scoped, project_id, cue, request.language)
+    if "error" in result:  # nothing was learned about this text; keep what is stored
+        return alignment.fallback(result["error"])
+    with runner.idle(project_id):
+        current = store.read(project_id)
+        expected = _expected_revision(current, if_match)
+        cues = alignment.apply(current.get("cues") or [], cue_id, result, model)
+        store.update(project_id, expected=expected, actor="system", kind="alignment", cues=cues)
+    return result
 
 @app.post("/api/projects/{project_id}/history/{direction}")
 def move_history(

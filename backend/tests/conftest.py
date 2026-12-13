@@ -43,6 +43,10 @@ class FakeGateway:
         self.probes: list[tuple[str, str]] = []
         self.probe_results: dict[tuple[str, str], ProbeOutcome] = {}
         self.probe_errors: dict[tuple[str, str], GatewayError] = {}
+        # Forced alignment: a scripted reply or error, else evenly spread words.
+        self.align_reply: dict | None = None
+        self.align_error: Exception | None = None
+        self.align_requests: list[tuple[str, str | None, float]] = []
 
     def check_key(self) -> KeyStatus:
         return self.key_status
@@ -69,6 +73,17 @@ class FakeGateway:
             for item in request["items"]
         ]
         return json.dumps({"items": items})
+
+    def align(self, audio: Path, text: str, language: str | None, *, duration: float = 0) -> dict:
+        assert audio.stat().st_size > 0
+        self.align_requests.append((text, language, duration))
+        if self.align_error:
+            raise self.align_error
+        if self.align_reply is not None:
+            return self.align_reply
+        words = text.split()
+        step = duration / max(len(words), 1)
+        return {"words": [{"word": w, "start": i * step, "end": (i + 1) * step, "confidence": 0.9} for i, w in enumerate(words)]}
 
     def record_cache_hit(self, task: str) -> None:
         pass
