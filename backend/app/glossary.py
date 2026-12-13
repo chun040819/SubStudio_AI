@@ -21,6 +21,7 @@ from app.projects import HistoryUnavailable, ProjectStore
 from app.project_paths import project_path
 
 COLUMNS = ("canonical", "aliases", "variants", "language", "domain", "note")
+LIST_COLUMNS = ("aliases", "variants")
 MAX_ENTRIES = 5000
 MAX_LIST = 50
 MAX_BYTES = 2_000_000
@@ -67,12 +68,12 @@ def _clean(value: Any, path: str, limit: int, errors: list[dict], *, required: b
     if not isinstance(value, str):
         errors.append({"path": path, "message": "Must be text"})
         return ""
-    text = unicodedata.normalize("NFC", value).strip()
+    text = unicodedata.normalize("NFC", value.replace("\r\n", "\n").replace("\r", "\n")).strip()
     if required and not text:
         errors.append({"path": path, "message": "Required"})
     elif len(text) > limit:
         errors.append({"path": path, "message": f"At most {limit} characters"})
-    elif any(unicodedata.category(c) == "Cc" and c not in "\n" for c in text):
+    elif any(unicodedata.category(c) == "Cc" and c not in "\n\t" for c in text):
         errors.append({"path": path, "message": "Control characters are not allowed"})
     return text
 
@@ -154,7 +155,7 @@ def parse_csv(text: str) -> list[dict]:
             if len(row) != len(names):
                 raise InvalidGlossary([{"path": f"entries[{len(entries)}]", "message": f"Expected {len(names)} columns, got {len(row)}"}])
             cells = dict(zip(names, row))
-            for key in ("aliases", "variants"):
+            for key in LIST_COLUMNS:
                 if key in cells:
                     cells[key] = [item for item in cells[key].replace("\r\n", "\n").split("\n") if item.strip()]
             entries.append(cells)
@@ -169,7 +170,7 @@ def to_csv(entries: list[dict]) -> str:
     writer.writerow(COLUMNS)
     for entry in entries:
         writer.writerow(
-            ["\n".join(entry[c]) if c in ("aliases", "variants") else entry[c] for c in COLUMNS]
+            ["\n".join(entry[c]) if c in LIST_COLUMNS else entry[c] for c in COLUMNS]
         )
     return out.getvalue()
 
@@ -192,7 +193,7 @@ def _read(db: sqlite3.Connection) -> dict:
 
 
 def replace(store: ProjectStore, project_id: str, entries: Any, expected_version: int | None = None) -> dict:
-    """Swap in a fresh copy of `entries`; ids are always minted here, never imported."""
+    """Swap in a fresh copy of `entries`. Ids of this Project's own terms are kept; any other id is replaced."""
     clean = validate(entries)
     with closing(_connect(_database(store, project_id))) as db:
         db.execute("begin immediate")
@@ -200,11 +201,15 @@ def replace(store: ProjectStore, project_id: str, entries: Any, expected_version
             version = db.execute("select version from glossary_meta").fetchone()[0]
             if expected_version is not None and expected_version != version:
                 raise GlossaryConflict("The glossary changed. Reload it before saving")
+            known = {row[0] for row in db.execute("select id from glossary_term")}
             db.execute("delete from glossary_term")
-            for ordinal, entry in enumerate(clean):
+            for ordinal, (entry, given) in enumerate(zip(clean, entries)):
+                # A term keeps its id across edits; ids from elsewhere are never adopted.
+                term_id = given.get("id") if given.get("id") in known else f"g_{secrets.token_hex(6)}"
+                known.discard(term_id)
                 db.execute(
                     "insert into glossary_term values (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (f"g_{secrets.token_hex(6)}", ordinal, entry["canonical"], json.dumps(entry["aliases"], ensure_ascii=False),
+                    (term_id, ordinal, entry["canonical"], json.dumps(entry["aliases"], ensure_ascii=False),
                      json.dumps(entry["variants"], ensure_ascii=False), entry["language"], entry["domain"], entry["note"]),
                 )
             db.execute("update glossary_meta set version = ?", (version + 1,))

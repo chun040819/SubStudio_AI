@@ -20,7 +20,7 @@ First field is the primary key unless a tuple is shown. IDs are opaque strings, 
 | annotation | id, revisionId, cueId, row, range, category, priority, reason, wordRefs, origin, overrides, lockedProperties, validity |
 | edl_interval | (revisionId, ordinal), startUs, endUs, originOperationId. Ordered retained source intervals |
 | evidence | id, frameAssetId, sourceUs, sceneId, region nullable, observedText, context, confidence nullable, provider, dependencyKey |
-| glossary_term | id, canonical, variants, aliases, language, domain, note, version |
+| glossary_term | id, ordinal, canonical, variants, aliases, language, domain, note. The glossary version lives in one-row glossary_meta |
 | candidate | id, baseRevision, cueId, range, proposedText, type, grade, reason, evidenceIds, dependencyKey, status, reviewOperationId nullable |
 | draft | id, name, baseRevision, version, state, steps, selection, changes, previewDigest nullable, updatedAt |
 | approval | id, draftId, draftVersion, baseRevision, digest, purpose, consumedAt nullable |

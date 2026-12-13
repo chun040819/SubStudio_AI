@@ -128,9 +128,35 @@ def test_importing_never_rewrites_cues(client, tmp_path):
     assert after.headers["ETag"] == before.headers["ETag"]
 
 
-def test_ids_are_minted_not_imported(client, tmp_path):
+def test_ids_are_stable_for_own_terms_and_never_imported(client, tmp_path):
+    url = make_project(client, tmp_path, "a")
+    other = make_project(client, tmp_path, "b")
+
+    first = put(client, url, entries=[{"id": "g_mine", **ENTRY}]).json()["items"][0]
+    assert first["id"] != "g_mine"
+    again = put(client, url, entries=[{**first, "note": "edited"}]).json()["items"][0]
+    assert again["id"] == first["id"]
+    assert put(client, other, entries=[first]).json()["items"][0]["id"] != first["id"]
+
+
+def test_notes_may_hold_tabs_and_windows_line_endings(client, tmp_path):
     url = make_project(client, tmp_path, "a")
 
-    reply = put(client, url, entries=[{"id": "g_mine", **ENTRY}]).json()
+    csv_text = 'canonical,note\r\nLoRA,"a\tb\r\nc"\r\n'
+    assert put(client, url, csv=csv_text).json()["items"][0]["note"] == "a\tb\nc"
 
-    assert reply["items"][0]["id"] != "g_mine"
+
+def test_csv_copy_edits_leave_the_source_alone(client, tmp_path):
+    source = make_project(client, tmp_path, "a")
+    other = make_project(client, tmp_path, "b")
+    put(client, source, entries=[ENTRY])
+    before = client.get(f"{source}/glossary").json()
+
+    put(client, other, csv=client.get(f"{source}/glossary", params={"format": "csv"}).text)
+    put(client, other, entries=[])
+
+    assert client.get(f"{source}/glossary").json() == before
+
+
+def test_unknown_project_is_not_found(client):
+    assert client.get("/api/projects/nope/glossary").status_code == 404
