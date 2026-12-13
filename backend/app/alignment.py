@@ -9,7 +9,6 @@ cuts: estimated timing is never a basis for cutting inside a Cue.
 
 import math
 import tempfile
-import unicodedata
 from pathlib import Path
 
 from app import analysis, media, protection
@@ -18,8 +17,7 @@ from app.gateway import AIGateway, GatewayError
 from app.projects import ProjectStore
 
 MIN_CONFIDENCE = 0.5
-TOLERANCE = 0.05
-"""Seconds a word may overrun the audio or overlap its neighbour."""
+TOLERANCE = analysis.WORD_TOLERANCE
 MAX_WORDS = 1000
 VERSION = 1
 
@@ -30,11 +28,6 @@ class Rejected(ValueError):
 
 def environment(model: str) -> dict[str, str]:
     return {"model": model, "settings": f"v{VERSION}:{MIN_CONFIDENCE}:{TOLERANCE}"}
-
-
-def _skippable(char: str) -> bool:
-    """Whitespace and punctuation: aligners often leave them out of word text."""
-    return unicodedata.category(char)[0] in "ZPC"
 
 
 def _number(value: object) -> float:
@@ -59,7 +52,7 @@ def validate(text: str, words: object, duration: float, offset: float) -> list[d
             raise Rejected("The alignment holds an interval outside the audio")
         if start < previous_end - TOLERANCE:
             raise Rejected("The alignment holds overlapping or unordered words")
-        while position < len(text) and _skippable(text[position]):
+        while position < len(text) and analysis.skippable(text[position]):
             position += 1
         if not text.startswith(spelled, position):
             raise Rejected("The aligned words differ from the Cue text")
@@ -78,7 +71,7 @@ def validate(text: str, words: object, duration: float, offset: float) -> list[d
         result.append(entry)
         position += len(spelled)
         previous_end = end
-    if not all(_skippable(char) for char in text[position:]):
+    if not all(analysis.skippable(char) for char in text[position:]):
         raise Rejected("The aligned words do not cover the Cue text")
     if weakest < MIN_CONFIDENCE:
         raise Rejected("The alignment timings are not reliable")
