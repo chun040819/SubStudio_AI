@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app import protection
 from app.gateway import AIGateway, GatewayError
 from app.jobs import JobError, Report, Step, StepResult
 from app.projects import ProjectStore
@@ -47,6 +48,13 @@ def review(store: ProjectStore, project_id: str, decision: Review, expected: str
         ):
             raise ReviewConflict("The Cues or suggestions have changed. Reload the review and try again.")
         if decision.action == "accept" and cue is not None:
+            kept = protection.preserved(
+                cue.get("protectedRanges", []), cue["text"], suggestion.text, row=cues.index(cue),
+            )
+            if kept is None:
+                raise ReviewConflict("A suggestion changes protected text. Unlock it first or skip the suggestion.")
+            if kept:
+                cue["protectedRanges"] = kept
             cue["text"] = suggestion.text
             if cue.get("asrRunId"):
                 cue["asrProtected"] = True
@@ -65,6 +73,7 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str) -> list[Step
         project = store.read(project_id)
         cues = sorted(project.get("cues") or [], key=lambda cue: cue["start"])
         originals = {cue["id"]: cue["text"] for cue in cues if cue["text"].strip()}
+        guarded = {cue["id"]: cue.get("protectedRanges", []) for cue in cues}
 
         try:
             found, unanswered = suggest_text(
@@ -78,6 +87,7 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str) -> list[Step
             cue_id: {"original": originals[cue_id], "text": text}
             for cue_id, text in found.items()
             if text != originals[cue_id]
+            and protection.preserved(guarded[cue_id], originals[cue_id], text, row=0) is not None
         }
         message = None if suggestions else "No changes suggested"
         return StepResult({"polishSuggestions": suggestions}, message)

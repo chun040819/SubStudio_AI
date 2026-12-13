@@ -120,3 +120,77 @@ def test_rejects_stale_text_overlap_and_blank(client, settings, tmp_path):
     saved = protect(client, url, project, 0, 4).json()
     assert protect(client, url, saved, 2, 6).status_code == 422
     assert protect(client, url, saved, 0, 4, cue="c_9999").status_code == 404
+
+
+def test_row_follows_cue_order_after_cues_are_reordered(client, settings, tmp_path):
+    url, project = opened(client, settings, tmp_path)
+    saved = protect(client, url, project, 0, 4).json()
+    assert ranges(saved)[0]["row"] == 0
+    later = {**saved["cues"][0], "start": 3.0, "end": 3.5}
+    kept = client.put(url, headers=match(saved), json={"cues": [later, saved["cues"][1]]})
+    assert kept.status_code == 200
+    moved = next(c for c in kept.json()["cues"] if c["id"] == "c_0001")
+    assert moved["protectedRanges"][0]["row"] == 1
+
+
+def _suggest(client, gateway, url, project, text):
+    from tests.test_generate import finish
+    from tests.test_translate import reply
+
+    gateway.llm_script = [reply(("c_0001", text), ("c_0003", "world"))]
+    started = client.post(f"{url}/jobs", json={"type": "polish"})
+    assert finish(client, started.json()["jobId"])["status"] == "done"
+    return client.get(url).json()
+
+
+def test_polish_never_suggests_changes_to_protected_text(client, gateway, settings, tmp_path):
+    url, project = opened(client, settings, tmp_path)
+    saved = protect(client, url, project, 0, 4).json()
+    assert _suggest(client, gateway, url, saved, TEXT.replace("LoRA", "Lora", 1))["polishSuggestions"] == {}
+    # Changes elsewhere in the Cue are still offered and keep the protection in place.
+    suggested = _suggest(client, gateway, url, saved, TEXT + "!")
+    proposals = suggested["polishSuggestions"]
+    assert list(proposals) == ["c_0001"]
+    accepted = client.post(f"{url}/polish/review", headers=match(suggested),
+                           json={"action": "accept", "suggestions": proposals})
+    assert accepted.status_code == 200, accepted.text
+    assert ranges(accepted.json())[0]["text"] == "LoRA" and not ranges(accepted.json())[0]["flagged"]
+
+
+def test_polish_accept_rejects_a_suggestion_that_became_protected_after_it_was_made(client, gateway, settings, tmp_path):
+    url, project = opened(client, settings, tmp_path)
+    suggested = _suggest(client, gateway, url, project, TEXT.replace("LoRA", "Lora", 1))
+    proposals = suggested["polishSuggestions"]
+    locked = protect(client, url, suggested, 0, 4).json()
+    response = client.post(f"{url}/polish/review", headers=match(locked),
+                           json={"action": "accept", "suggestions": proposals})
+    assert response.status_code == 409
+
+
+def test_asr_replacement_keeps_protected_text_that_survives(client, gateway, tmp_path):
+    from uuid import uuid4
+
+    from tests.test_generate import generate, new_project, segments
+
+    gateway.transcript = segments((0, 2, "Train the LoRA model"))
+    _, first = generate(client, new_project(client, tmp_path))
+    url = f"/api/projects/{first['id']}"
+    text = first["cues"][0]["text"]
+    start = text.index("LoRA")
+    cue = first["cues"][0]["id"]
+    body = {"start": start, "end": start + 4, "text": text}
+    protected = client.post(f"{url}/cues/{cue}/protections", headers=match(first), json=body).json()
+
+    def apply_run(transcript):
+        gateway.transcript = segments((0, 2, transcript))
+        _, current = generate(client, protected)
+        runs = client.get(f"{url}/runs").json()["runs"]
+        return client.post(
+            f"{url}/runs/{runs[-1]['id']}/apply",
+            headers={**match(current), "Idempotency-Key": uuid4().hex}, json={"mode": "full", "confirmed": True},
+        )
+
+    kept = apply_run("Train the LoRA models")
+    assert kept.status_code == 200, kept.text
+    (item,) = kept.json()["cues"][0]["protectedRanges"]
+    assert item["text"] == "LoRA" and not item["flagged"]

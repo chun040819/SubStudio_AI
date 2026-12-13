@@ -66,6 +66,8 @@ export function CueList({ cues, locked, sourceLang, targetLang }: ListProps) {
   const canUndo = useStore((s) => !!s.current?.canUndo || s.saveState === 'saving')
   const canRedo = useStore((s) => !!s.current?.canRedo && s.saveState === 'saved')
   const translate = useStore((s) => s.translate)
+  const protectText = useStore((s) => s.protectText)
+  const unlockText = useStore((s) => s.unlockText)
   const time = usePlayhead()
   const active = cues.find((cue) => time >= cue.start && time < cue.end)?.id
   const overlaps = overlapping(cues)
@@ -148,6 +150,8 @@ export function CueList({ cues, locked, sourceLang, targetLang }: ListProps) {
               targetLang={targetLang}
               onRetranslate={targetLang ? () => void translate({ target: targetLang, ids: [cue.id] }) : undefined}
               onChange={(fields) => change(cue, fields)}
+              onProtect={(selection) => void protectText(cue.id, selection)}
+              onUnlock={(protectionId) => void unlockText(cue.id, protectionId)}
               onSplit={round(time) > cue.start && round(time) < cue.end ? (cursor) => split(cue, cursor) : undefined}
               onMerge={index + 1 < cues.length ? () => merge(cue, cues[index + 1]) : undefined}
               onDelete={() => edit({ cues: cues.filter((other) => other.id !== cue.id) }, true)}
@@ -169,14 +173,18 @@ type RowProps = {
   onSplit?: (cursor?: number) => void
   onMerge?: () => void
   onDelete: () => void
+  onProtect: (selection: { start: number; end: number; text: string }) => void
+  onUnlock: (protectionId: string) => void
   /** Absent until the Project has a target language. */
   onRetranslate?: () => void
 }
 
-function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onMerge, onDelete, onRetranslate }: RowProps) {
+function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onMerge, onDelete, onProtect, onUnlock, onRetranslate }: RowProps) {
   const { t } = useI18n()
   const translation = cue.translation ?? ''
   const selection = useRef<{ text: string; cursor: number } | null>(null)
+  // UTF-16 offsets as the browser reports them; the server widens them to whole graphemes.
+  const [range, setRange] = useState<{ start: number; end: number } | null>(null)
   const [timeError, setTimeError] = useState<Message | null>(null)
 
   const setTime = (field: 'start' | 'end', value: number) => {
@@ -211,7 +219,8 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
         onChange={(event) => onChange({ text: event.target.value })}
         onFocus={seek}
         onSelect={(event) => {
-          const { selectionStart, value } = event.currentTarget
+          const { selectionStart, selectionEnd, value } = event.currentTarget
+          setRange(selectionEnd > selectionStart ? { start: selectionStart, end: selectionEnd } : null)
           selection.current = selectionStart > 0 && selectionStart < value.length
             ? { text: value, cursor: selectionStart }
             : null
@@ -261,7 +270,27 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
           {t('Split at playhead')}
         </Button>
         <Button size="sm" variant="ghost" disabled={!onMerge} onClick={onMerge}>{t('Merge with next')}</Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!range || isNewCue(cue)}
+          onClick={() => range && onProtect({ ...range, text: cue.text })}
+        >
+          {t('Protect selection')}
+        </Button>
       </div>
+      {cue.protectedRanges?.map((item) => (
+        <div key={item.id} className="flex items-center gap-2 text-xs" onClick={(event) => event.stopPropagation()}>
+          <span className={`rounded px-1.5 py-0.5 ${item.flagged ? 'bg-amber-100 text-amber-800' : 'bg-accent'}`}
+            title={item.flagged ? t('Changed ambiguously: not protected') : t('Protected text')}>
+            {item.text}
+          </span>
+          {item.flagged && <span role="status" className="text-amber-700">{t('Changed ambiguously: not protected')}</span>}
+          <Button size="sm" variant="outline" className="ml-auto" disabled={isNewCue(cue)} onClick={() => onUnlock(item.id)}>
+            {t('Unlock')}
+          </Button>
+        </div>
+      ))}
       {timeError && <p className="text-destructive text-xs">{t(timeError)}</p>}
       {overlaps && !timeError && <p className="text-xs text-amber-600">{t('Overlaps a neighbouring Cue')}</p>}
     </li>

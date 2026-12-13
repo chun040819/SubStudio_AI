@@ -52,6 +52,9 @@ type State = {
   edit: (fields: ProjectEdit, separate?: boolean) => void
   undo: () => void
   redo: () => void
+  /** Protect (or unlock) exact text in a Cue; `selection` holds the browser's UTF-16 offsets. */
+  protectText: (cueId: string, selection: { start: number; end: number; text: string }) => Promise<void>
+  unlockText: (cueId: string, protectionId: string) => Promise<void>
   /** Save pending edits now. */
   flush: () => Promise<void>
   /** Fetch the open Project and, while its Job runs, its progress. */
@@ -126,6 +129,28 @@ async function moveHistory(get: Get, set: Set, direction: 'undo' | 'redo') {
   }
 }
 
+async function changeProtection(
+  get: Get, set: Set, request: (id: string, revisionId: string) => Promise<Project>,
+) {
+  const { current, startingJob } = get()
+  if (!current || isProjectLocked(current) || startingJob) return
+  set({ startingJob: true, error: null })
+  try {
+    await get().flush()
+    const open = get().current
+    if (open?.id !== current.id || !open.revisionId || get().saveState !== 'saved') return
+    const updated = await request(open.id, open.revisionId)
+    if (get().current?.id === open.id) {
+      latestRefresh++
+      set({ current: updated })
+    }
+  } catch (error) {
+    if (get().current?.id === current.id) set({ error: message(error) })
+  } finally {
+    set({ startingJob: false })
+  }
+}
+
 async function submitJob(
   get: Get,
   set: Set,
@@ -179,6 +204,10 @@ export const useStore = create<State>((set, get) => ({
   },
   undo: () => void moveHistory(get, set, 'undo'),
   redo: () => void moveHistory(get, set, 'redo'),
+  protectText: (cueId, selection) =>
+    changeProtection(get, set, (id, revision) => api.protectText(id, cueId, revision, selection)),
+  unlockText: (cueId, protectionId) =>
+    changeProtection(get, set, (id, revision) => api.unlockText(id, cueId, protectionId, revision)),
   flush: async () => {
     window.clearTimeout(saveTimer)
     saveTimer = undefined

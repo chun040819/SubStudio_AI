@@ -219,6 +219,9 @@ def _write_cues(db: sqlite3.Connection, revision: str, document: dict, cues: lis
     for ordinal, raw in enumerate(cues):
         cue = _cue_document(raw)
         extra = {k: v for k, v in cue.items() if k not in _CUE_KEYS}
+        if extra.get("protectedRanges"):
+            # A protection names the row it sits in, so every write keeps that current.
+            extra["protectedRanges"] = [{**p, "row": ordinal} for p in extra["protectedRanges"]]
         db.execute(
             "insert into cue values (?, ?, ?, ?, ?, ?, ?, null, ?, 1, null, null, '{}', ?)",
             (revision, cue["id"], ordinal, cue.get("asrRunId"), json.dumps(cue.get("parentCueIds", [])),
