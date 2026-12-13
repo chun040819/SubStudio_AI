@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from app.gateway import AIGateway, GatewayError
+from app.gateway import AIGateway, ConsentDenied, GatewayError
 
 SCHEMA = (
     """create table if not exists observation (
@@ -109,7 +109,8 @@ def parse(raw: str) -> tuple[list[dict], str | None]:
             continue
         entry = item if isinstance(item, dict) else {}
         texts.append({
-            "text": spelled, "region": _region(entry.get("box", entry.get("region"))),
+            "text": spelled, "region": (region := _region(entry.get("box", entry.get("region")))),
+            "regionSource": "model" if region else None,
             "confidence": _confidence(entry.get("confidence")),
         })
     context = reply.get("context")
@@ -129,6 +130,7 @@ def _supplement(gateway: AIGateway, image: Path, texts: list[dict], before: Call
         match = by_text.get(item["text"])
         if item["region"] is None and match:
             item["region"] = match["region"]
+            item["regionSource"] = "ocr"
             if item["confidence"] is None:
                 item["confidence"] = match["confidence"]
 
@@ -142,6 +144,8 @@ def observe(
     if vision:
         try:
             texts, context = parse(gateway.describe_image(image, SYSTEM, USER, before))
+        except ConsentDenied as error:  # a denial for images must not be sidestepped through another service
+            return {"status": "failed", "source": None, "model": model, "texts": [], "context": None, "error": str(error)}
         except (GatewayError, Rejected) as error:
             failure = str(error)
         else:
@@ -151,6 +155,8 @@ def observe(
         texts, _ = parse(gateway.ocr_image(image, before))
     except (GatewayError, Rejected) as error:
         return {"status": "failed", "source": None, "model": model, "texts": [], "context": None, "error": failure or str(error)}
+    for item in texts:
+        item["regionSource"] = "ocr" if item["region"] else None
     # OCR reads text only: it offers no interpretation, and the fallback is said plainly.
     return {
         "status": "fallback", "source": "ocr", "model": model, "texts": texts, "context": None,

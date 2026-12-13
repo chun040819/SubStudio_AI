@@ -42,7 +42,7 @@ def test_a_known_term_is_read_once_per_slide_and_linked_to_every_time_shown(clie
     assert red["status"] == "observed" and red["source"] == "vision" and red["model"] == "Nkust"
     assert red["texts"] == [{
         "text": "LoRA", "region": {"x": 0.1, "y": 0.2, "width": 0.3, "height": 0.1},
-        "confidence": 0.93, "regionStatus": "reported",
+        "confidence": 0.93, "regionStatus": "reported", "regionSource": "model",
     }]
     assert red["context"] == "A title slide about fine-tuning."
     assert seconds(red["occurrences"]) == [0, 5, 12, 15]
@@ -79,6 +79,7 @@ def test_ocr_supplements_a_missing_region_but_never_invents_one(client, gateway,
 
     texts = evidence(client, url)[0]["texts"]
     assert texts[0]["region"] == {"x": 0.0, "y": 0.0, "width": 0.5, "height": 0.5} and texts[0]["confidence"] == 0.8
+    assert texts[0]["regionSource"] == "ocr"
     assert texts[1]["region"] is None and texts[1]["regionStatus"] == "unavailable"
 
 
@@ -107,7 +108,7 @@ def test_vision_failure_falls_back_to_ocr_text_and_says_so(client, gateway, tmp_
 
     item = evidence(client, url)[0]
     assert (item["status"], item["source"], item["context"]) == ("fallback", "ocr", None)
-    assert item["texts"][0]["text"] == "LoRA"
+    assert item["texts"][0]["text"] == "LoRA" and item["texts"][0]["regionSource"] == "ocr"
     assert "Cannot reach the iAI gateway" in item["error"]
 
 
@@ -218,3 +219,49 @@ def test_denied_images_never_reach_the_provider_and_granting_them_does(client, s
     assert {item["status"] for item in evidence(client, url)} == {"observed"}
     usage, = client.get(f"{url}/ai").json()["usage"]
     assert (usage["model"], usage["calls"], usage["frames"]) == ("Nkust", 2, 2)
+
+
+def test_transient_failures_retry_at_most_twice_then_report(client, settings, tmp_path, monkeypatch):
+    calls = []
+
+    def reply(request):
+        calls.append(request)
+        return httpx2.Response(503) if len(calls) <= 2 else _chat(TERM)
+
+    mock_ai_provider(settings, monkeypatch, reply)
+    url = project_with_slides(client, tmp_path)
+    set_ai_grant(client, f"{url}/ai", "vision", "images")
+
+    observe(client, url, endUs=1_000_000)  # one slide: 503, 503, then success
+
+    assert len(calls) == 3
+    assert evidence(client, url)[0]["status"] == "observed"
+
+    calls.clear()
+    monkeypatch.setattr("tests.test_evidence._chat", lambda c: httpx2.Response(503))
+    job = failed(client, url, startUs=6_000_000, endUs=7_000_000)  # the blue slide: 503 every time
+
+    assert len(calls) == 3 and job["error"] == "The iAI gateway returned HTTP 503"
+
+
+def test_nothing_is_published_after_cancellation(client, gateway, tmp_path):
+    import threading
+
+    gateway.vision_default = TERM
+    url = project_with_slides(client, tmp_path)
+    entered, release = threading.Event(), threading.Event()
+    original = gateway.describe_image
+
+    def slow(*args):
+        entered.set()
+        assert release.wait(10)
+        return original(*args)
+
+    gateway.describe_image = slow
+    job = client.post(f"{url}/jobs", json={"type": "analyzeVisual", "params": {"observe": True}}).json()["jobId"]
+    assert entered.wait(10)
+    assert client.post(f"/api/jobs/{job}/cancel").status_code == 200
+    release.set()
+    wait_for_job(client, f"/api/jobs/{job}", "cancelled")
+
+    assert all(client.get(f"{url}/evidence/{s['evidenceId']}").status_code == 404 for s in listed(client, url)["slides"])

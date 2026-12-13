@@ -30,6 +30,10 @@ class GatewayError(Exception):
         """True when the same request may well succeed a moment later."""
 
 
+class ConsentDenied(GatewayError):
+    """The Project has not allowed this data type to go to this destination."""
+
+
 _REJECTED = "The iAI gateway rejected the API key"
 _UNREACHABLE = "Cannot reach the iAI gateway; check the network and API_BASE_URL"
 _NO_KEY = "API_KEY is not set in .env"
