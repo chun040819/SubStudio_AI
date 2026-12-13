@@ -150,6 +150,10 @@ class Timeline:
         result._validate_cuts()
         return result
 
+    def preview_at(self, source_us: int) -> int:
+        """Preview Time of a Source Time; a time inside a cut collapses onto its join."""
+        return source_us - sum(min(end, source_us) - start for start, end in self.cuts if start < source_us)
+
     def uncovered(self, cut: dict) -> list[tuple[float, float]]:
         interval = microseconds(cut["start"]), microseconds(cut["end"])
         return [(start / MICROSECONDS, end / MICROSECONDS) for start, end in subtract(interval, self.cuts)]

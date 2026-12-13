@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from app import timeline
+from app import cuesync, timeline
 from app.project_paths import project_path
 from app import style as styles
 
@@ -934,6 +934,12 @@ class Drafts:
                     for cue in project["cues"]
                 ]
                 _write_cues(db, revision, {**project, "targetLang": translated["targetLang"]}, cues)
+            elif stale := {
+                entry["cueId"] for entry in preview["cueSync"] if entry["segmentationChanged"] and entry["translation"]
+            }:
+                # Resegmented text no longer matches its Translation: flag it, never replace it.
+                cues = [{**cue, "translationStale": True} if cue["id"] in stale else cue for cue in project["cues"]]
+                _write_cues(db, revision, project, cues)
             else:
                 _copy_cues(db, head, revision)
             undo, _ = _history(db, project_id)
@@ -1042,10 +1048,13 @@ def _draft_preview(
         proposal and "translations" in selected
     ) else set()
     warnings.extend(timeline.cut_warnings(before_edl, after_edl, project, folder, translation_ids))
+    cue_sync = cuesync.changed_entries(project.get("cues", []), before_edl, after_edl)
+    if any(entry["review"] for entry in cue_sync):
+        warnings.append("CUE_REVIEW_REQUIRED")
 
     return {
         "changes": changes, "affectedIds": sorted(affected), "eligible": True,
-        "warnings": warnings,
+        "warnings": warnings, "cueSync": cue_sync,
         **({"translationProposal": proposal} if "translations" in selected else {}),
         "beforeCutIntervals": before, "cutIntervals": after,
         "duration": {"beforeUs": before_edl.preview_us, "afterUs": after_edl.preview_us, "timeBase": "preview"},
