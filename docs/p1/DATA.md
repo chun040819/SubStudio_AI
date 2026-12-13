@@ -21,7 +21,7 @@ First field is the primary key unless a tuple is shown. IDs are opaque strings, 
 | edl_interval | (revisionId, ordinal), startUs, endUs, originOperationId. Ordered retained source intervals |
 | evidence | id, frameAssetId, sourceUs, sceneId, region nullable, observedText, context, confidence nullable, provider, dependencyKey |
 | glossary_term | id, ordinal, canonical, variants, aliases, language, domain, note. The glossary version lives in one-row glossary_meta |
-| candidate | id, baseRevision, cueId, range, proposedText, type, grade, reason, evidenceIds, dependencyKey, status, reviewOperationId nullable |
+| candidate | id, cueId, start, end (scalar offsets into the Cue text), original, replacement, type, grade, reasons, sources (timed frame, glossary, neighbour or accepted references), baseHash (of the Cue text it was proposed against), status, createdAt. Status follows grade: Strong and Moderate `pending`, Weak `inspect` (not acceptable), Rejected `blocked`; review adds `accepted` and `rejected` |
 | draft | id, name, baseRevision, version, state, steps, selection, changes, previewDigest nullable, updatedAt |
 | approval | id, draftId, draftVersion, baseRevision, digest, purpose, consumedAt nullable |
 | job | id, type, draftId nullable, draftVersion nullable, baseRevision, status, progress, step, params, error, updatedAt |

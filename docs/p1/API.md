@@ -35,7 +35,7 @@ Base /api. P means /api/projects/{projectId}. Use camelCase JSON. Keep existing 
 | POST /history/{action} | undo or redo, operationId, optional stepIds | New revision for whole action, preview draft for partial compensation |
 | GET /frames and GET /frames/{id}/image | Optional `startUs` and `endUs` (Source Time, half-open) | Frames with `sourceUs`, `reasons` (`sample`, `scene`, `suspect`), `cueIds`, `slideId`, `imageUrl` and a `playback` link (`url`, `startUs`, `fragment`), plus `slides` listing every occurrence of each deduplicated slide, or the JPEG |
 | GET /evidence/{id} | Project-scoped; `id` is a slide's `evidenceId` from GET /frames | `status` (`observed`, `fallback`, `failed`), `source` (`vision`, `ocr`), `model`, verbatim `texts` (`region` as normalized x/y/width/height and `confidence`, each null with `regionStatus` `unavailable` unless genuinely reported), separate `context`, `error`, `visionImages` capability status, every `occurrence` time with playback link, `imageUrl` |
-| GET /candidates | grade, type, interval, status filters | Candidates with original, proposed, evidence and reason |
+| GET /candidates | Optional `grade` (`Strong`, `Moderate`, `Weak`, `Rejected`), `type`, `status` (`pending`, `inspect`, `blocked`, `accepted`, `rejected`) and `startUs`/`endUs` overlapping the Cue | `items` in Cue order: `cueId`, `range` (`start`/`end` scalar offsets into the Cue text), `original`, `replacement`, `proposedText` (null when `stale`), `type`, `grade`, `reasons`, timed `sources` (frame with `playback`, `region`, `sameScene`; glossary; neighbour; accepted), `status`, `stale`. Weak candidates are `inspect` and Rejected are `blocked`; neither can be accepted. Suggestions never edit Cues |
 | POST /candidates/review | draftId, expectedDraftVersion, decisions with candidateId, accept/reject/edit and optional replacement | Updated review draft |
 | GET /glossary and PUT /glossary | GET takes optional `format=csv`. PUT sends exactly one of `entries` or `csv` (columns `canonical,aliases,variants,language,domain,note`, one list item per line) and optional `expectedVersion` | `{version, items}`, each item with a server-minted `id`, or 422 with `errors` (`path`, `message`) per field |
 | GET /conversations and POST /conversations | Optional title on create | List or new conversation |
@@ -56,7 +56,8 @@ Use existing language and render schemas plus scope and typed parameters in [TOO
 |---|---|---|
 | generate | Existing language and optional target, correct and semantics toggles | runId and revisionId on first save or comparison reference on repeat |
 | translate / polish | Existing inputs, optional scope | Translation revision or staged proposal, polish suggestions respectively |
-| analyzeVisual / correct | scope, samplingIntervalUs, supplementalWindowUs, glossaryVersion | evidenceIds or candidateIds |
+| analyzeVisual | scope, samplingIntervalUs, supplementalWindowUs | evidenceIds |
+| correct | `cueIds` (default every Cue with text), `neighbourCues` (3), `windowUs` (15 s) | Candidates, read through GET /candidates |
 | align / semantics | scope, row, optional includeBoundaries for semantics | alignmentId or annotationIds and proposed boundary changes |
 | detectCuts | analyze_audio args with scope | candidate IDs and source intervals |
 | proxy / render | draft digest or approved export identity, settings, optional preview interval for proxy | proxy asset reference or exportId |

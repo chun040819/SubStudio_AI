@@ -1,0 +1,243 @@
+"""Evidence-based Correction Candidates (p1-expansion #20)."""
+
+import json
+
+from tests.test_frames import SLIDES, listed, project_with_slides, run, seconds  # noqa: F401
+from tests.test_job_checkpoints import wait_for_job
+
+LORA = {"texts": [{"text": "LoRA fine-tuning", "box": [0.1, 0.1, 0.5, 0.2]}], "context": "A slide about LoRA."}
+CHART = {"texts": [{"text": "Quarterly chart"}], "context": "A sales chart."}
+SUMMARY = json.dumps({"summary": "A talk about fine-tuning models."})
+
+
+def reply(**corrections):
+    """An LLM reply proposing corrections per Cue id: {cue_id: [(original, replacement, reason)]}."""
+    return json.dumps({"items": [
+        {"id": cue_id, "corrections": [
+            {"original": o, "replacement": r, "type": "term", "reason": why} for o, r, why in found
+        ]}
+        for cue_id, found in corrections.items()
+    ]})
+
+
+def cue_ids(client, url):
+    return [cue["id"] for cue in client.get(url).json()["cues"]]
+
+
+def observed(client, gateway, url, *slides):
+    gateway.vision_script = [json.dumps(s) for s in slides]
+    run(client, url, observe=True)
+
+
+def correct(client, url, **params):
+    response = client.post(f"{url}/jobs", json={"type": "correct", "params": params})
+    assert response.status_code == 202, response.text
+    return wait_for_job(client, f"/api/jobs/{response.json()['jobId']}", "done")
+
+
+def candidates(client, url, **query):
+    response = client.get(f"{url}/candidates", params=query)
+    assert response.status_code == 200, response.text
+    return response.json()["items"]
+
+
+def propose(client, gateway, url, found, **params):
+    gateway.llm_script = [SUMMARY, reply(**found)]
+    correct(client, url, **params)
+    return candidates(client, url)
+
+
+def test_phonetic_match_with_independent_slide_text_is_strong_and_never_edits_the_cue(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(1, 3, "we fine tune with Laura today")])
+    cue_id = cue_ids(client, url)[0]
+    before = client.get(url).json()["cues"]
+    observed(client, gateway, url, LORA, CHART)
+
+    [item] = propose(client, gateway, url, {cue_id: [("Laura", "LoRA", "The slide spells it LoRA")]})
+
+    assert item["grade"] == "Strong" and item["status"] == "pending" and item["type"] == "term"
+    assert (item["original"], item["replacement"], item["range"]) == ("Laura", "LoRA", {"start": 18, "end": 23})
+    assert item["proposedText"] == "we fine tune with LoRA today"
+    assert item["reasons"][0] == "The slide spells it LoRA"
+    near = [s for s in item["sources"] if s["kind"] == "frame" and s["sameScene"]]
+    assert [round(s["sourceUs"] / 1e6) for s in near] == [0, 5]
+    assert near[0]["playback"]["fragment"] == "t=0" and near[0]["region"] == {"x": 0.1, "y": 0.1, "width": 0.5, "height": 0.2}
+    assert client.get(url).json()["cues"] == before  # suggestions only
+
+
+def test_one_slide_counts_as_one_source_however_often_it_is_shown(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(1, 3, "we use Laura")])
+    cue_id = cue_ids(client, url)[0]
+    observed(client, gateway, url, {**LORA, "texts": [{"text": "LoRA"}, {"text": "More LoRA notes"}]}, CHART)
+
+    [item] = propose(client, gateway, url, {cue_id: [("Laura", "LoRA", "")]})
+
+    counted = [s for s in item["sources"] if s["kind"] == "frame" and s["sameScene"] and s.get("counted", True)]
+    assert len(counted) == 1 and counted[0]["slideId"] == item["sources"][0]["slideId"]
+    assert len({s["frameId"] for s in item["sources"] if s["kind"] == "frame"}) == len(
+        [s for s in item["sources"] if s["kind"] == "frame"]
+    )
+
+
+def test_text_only_fallback_uses_glossary_then_neighbours_and_otherwise_stays_weak(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[
+        (0, 1, "LoRA is cheap"), (1, 2, "we use Laura here"), (2, 3, "Laura again"), (3, 4, "nothing relevant"),
+    ])
+    ids = cue_ids(client, url)
+    found = {ids[1]: [("Laura", "LoRA", "")], ids[2]: [("Laura", "LoRA", "")], ids[3]: [("relevant", "relevance", "")]}
+
+    moderate = propose(client, gateway, url, found)  # no frames exist
+
+    assert [(i["cueId"], i["grade"]) for i in moderate] == [(ids[1], "Moderate"), (ids[2], "Moderate"), (ids[3], "Weak")]
+    assert [s["kind"] for s in moderate[0]["sources"]] == ["neighbour"]
+    assert moderate[2]["reasons"][-1] == "No evidence supports the replacement"
+
+    entry = {"canonical": "LoRA", "aliases": [], "variants": ["Laura"], "language": "en", "domain": "ml", "note": ""}
+    assert client.put(f"{url}/glossary", json={"entries": [entry]}).status_code == 200
+    strong = propose(client, gateway, url, {ids[1]: [("Laura", "LoRA", "")]})
+    [first] = [i for i in strong if i["cueId"] == ids[1]]  # the rerun replaced only this Cue's candidate
+    assert first["grade"] == "Strong" and len(strong) == 3
+    assert any(s["kind"] == "glossary" for s in first["sources"])
+
+
+def test_an_unrelated_slide_cannot_justify_a_replacement(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(7, 9, "an unrelated spoken sentence")])
+    cue_id = cue_ids(client, url)[0]
+    observed(client, gateway, url, LORA, CHART)  # the red LoRA slide is the earlier scene
+
+    [item] = propose(client, gateway, url, {cue_id: [("sentence", "LoRA", "Seen on a slide")]})
+
+    assert item["grade"] == "Rejected" and item["status"] == "blocked" and item["sources"] == []
+    assert "does not sound like" in item["reasons"][-1]
+
+
+def test_cross_scene_evidence_for_a_plausible_word_is_downweighted_to_weak(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(7, 9, "we adapt with Laura")])
+    cue_id = cue_ids(client, url)[0]
+    observed(client, gateway, url, LORA, CHART)
+
+    [item] = propose(client, gateway, url, {cue_id: [("Laura", "LoRA", "")]})
+
+    assert item["grade"] == "Weak" and item["status"] == "inspect"  # inspect only, never acceptable
+    assert item["reasons"][-1] == "The only evidence is from another scene"
+    assert all(s["sameScene"] is False for s in item["sources"])
+
+
+def test_conflicting_ocr_is_weak(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(1, 3, "we use Laura")])
+    cue_id = cue_ids(client, url)[0]
+    observed(client, gateway, url, {"texts": [{"text": "LoRA"}, {"text": "LoRAX"}], "context": None}, CHART)
+
+    [item] = propose(client, gateway, url, {cue_id: [("Laura", "LoRA", "")]})
+
+    assert item["grade"] == "Weak" and any("conflicts" in reason for reason in item["reasons"])
+
+
+def test_protected_text_is_rejected(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(1, 3, "we use Laura")])
+    cue_id = cue_ids(client, url)[0]
+    cue = client.get(url).json()["cues"][0]
+    protect = client.post(f"{url}/cues/{cue_id}/protections", json={"start": 7, "end": 12, "text": "we use Laura"}, headers={"If-Match": client.get(url).headers["ETag"]})
+    assert protect.status_code in (200, 201), protect.text
+    observed(client, gateway, url, LORA, CHART)
+
+    [item] = propose(client, gateway, url, {cue_id: [("Laura", "LoRA", "")]})
+
+    assert item["grade"] == "Rejected" and "protected" in item["reasons"][0]
+    assert cue["text"] == client.get(url).json()["cues"][0]["text"]
+
+
+def test_request_carries_neighbours_nearby_evidence_and_declares_ocr_data(client, gateway, tmp_path):
+    texts = [(i * 1.5, i * 1.5 + 1, f"cue number {i}") for i in range(9)]
+    url = project_with_slides(client, tmp_path, cues=texts)
+    ids = cue_ids(client, url)
+    observed(client, gateway, url, LORA, CHART)
+    gateway.llm_requests.clear()
+    gateway.llm_data.clear()
+
+    propose(client, gateway, url, {}, cueIds=[ids[4]])
+
+    summary, request = gateway.llm_requests
+    assert summary["items"] and request["summary"] == "A talk about fine-tuning models."
+    [item] = request["items"]
+    assert [c["text"] for c in item["before"]] == ["cue number 1", "cue number 2", "cue number 3"]
+    assert [c["text"] for c in item["after"]] == ["cue number 5", "cue number 6", "cue number 7"]
+    assert item["evidence"][0]["otherScene"] is False and item["evidence"][0]["texts"] == ["Quarterly chart"]
+    assert gateway.llm_data == [(), ("ocrText",)]
+
+    gateway.llm_requests.clear()
+    gateway.llm_script = [SUMMARY, reply()]
+    correct(client, url, cueIds=[ids[2]], windowUs=500_000)
+    assert "evidence" not in gateway.llm_requests[-1]["items"][0]
+
+
+def test_filters_and_rerun_replace_pending_candidates(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(1, 3, "we use Laura"), (7, 9, "an unrelated sentence")])
+    ids = cue_ids(client, url)
+    observed(client, gateway, url, LORA, CHART)
+    found = {ids[0]: [("Laura", "LoRA", "")], ids[1]: [("sentence", "LoRA", "")]}
+
+    both = propose(client, gateway, url, found)
+    assert sorted(i["grade"] for i in both) == ["Rejected", "Strong"]
+    assert [i["cueId"] for i in candidates(client, url, grade="Strong")] == [ids[0]]
+    assert [i["cueId"] for i in candidates(client, url, status="blocked")] == [ids[1]]
+    assert [i["cueId"] for i in candidates(client, url, startUs=6_000_000, endUs=10_000_000)] == [ids[1]]
+    assert candidates(client, url, type="name") == []
+    assert client.get(f"{url}/candidates", params={"grade": "Great"}).status_code == 422
+
+    again = propose(client, gateway, url, {ids[0]: [("Laura", "LoRA", "")]}, cueIds=[ids[0]])
+    assert len(again) == 2  # the rerun replaced Cue 0's candidate and left Cue 1's alone
+
+
+def test_a_candidate_goes_stale_when_its_cue_changes(client, gateway, tmp_path):
+    from tests.project_api import update_project
+
+    url = project_with_slides(client, tmp_path, cues=[(1, 3, "we use Laura")])
+    cue_id = cue_ids(client, url)[0]
+    [item] = propose(client, gateway, url, {cue_id: [("Laura", "LoRA", "")]})
+    assert item["stale"] is False
+    update_project(client, url, json={"cues": [{**client.get(url).json()["cues"][0], "text": "we use Laura now"}]})
+
+    [item] = candidates(client, url)
+    assert item["stale"] is True and item["proposedText"] is None
+
+
+def test_unknown_cues_are_rejected_and_unlocatable_or_malformed_proposals_dropped(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(1, 3, "we use Laura")])
+    cue_id = cue_ids(client, url)[0]
+    bad = client.post(f"{url}/jobs", json={"type": "correct", "params": {"cueIds": ["c_missing"]}})
+    assert bad.status_code == 422
+
+    gateway.llm_script = [SUMMARY, json.dumps({"items": [
+        {"id": cue_id, "corrections": [
+            {"original": "absent", "replacement": "x"}, {"original": "Laura", "replacement": "Laura"},
+            "junk", {"original": 3, "replacement": "y"},
+        ]},
+        {"id": "c_other", "corrections": [{"original": "a", "replacement": "b"}]},
+    ]})]
+    correct(client, url)
+    assert candidates(client, url) == []
+
+
+def test_generation_can_offer_correction_and_skipping_it_changes_nothing(client, gateway, tmp_path):
+    from tests.media_fixtures import speech
+    from tests.test_projects import upload
+
+    gateway.transcript = {"language": "en", "segments": [{"start": 0, "end": 2, "text": "we use Laura"}]}
+    project = upload(client, speech(tmp_path / "a.mp4")).json()
+    url = f"/api/projects/{project['id']}"
+    gateway.llm_script = [SUMMARY, ]
+    skipped = client.post(f"{url}/jobs", json={"type": "generate", "params": {}})
+    wait_for_job(client, f"/api/jobs/{skipped.json()['jobId']}", "done")
+    assert candidates(client, url) == [] and gateway.llm_requests == []
+
+
+def test_a_glossary_variant_alone_is_not_independent_corroboration(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(1, 3, "我們用蘿拉微調")])
+    cue_id = cue_ids(client, url)[0]
+    entry = {"canonical": "LoRA", "aliases": [], "variants": ["蘿拉"], "language": "zh", "domain": "ml", "note": ""}
+    assert client.put(f"{url}/glossary", json={"entries": [entry]}).status_code == 200
+
+    [item] = propose(client, gateway, url, {cue_id: [("蘿拉", "LoRA", "")]})
+
+    assert item["grade"] == "Moderate" and item["sources"][0]["kind"] == "glossary"

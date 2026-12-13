@@ -39,6 +39,7 @@ class FakeGateway:
         # comes back translated as `<target>:<text>`.
         self.llm_script: list[str | Exception] = []
         self.llm_requests: list[dict] = []
+        self.llm_data: list[tuple[str, ...]] = []
         # Capability probes: (model, capability) pairs seen, with scripted answers.
         self.probes: list[tuple[str, str]] = []
         self.probe_results: dict[tuple[str, str], ProbeOutcome] = {}
@@ -65,8 +66,11 @@ class FakeGateway:
             raise self.probe_errors[key]
         return self.probe_results.get(key, ProbeOutcome("verified", f"{capability} probe passed"))
 
-    def complete_json(self, system: str, user: str, before_request: Callable[[], None]) -> str:
+    def complete_json(
+        self, system: str, user: str, before_request: Callable[[], None], data: tuple[str, ...] = (),
+    ) -> str:
         before_request()
+        self.llm_data.append(data)
         request = json.loads(user)
         self.llm_requests.append(request)
         if self.llm_script:

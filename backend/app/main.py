@@ -16,7 +16,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import alignment, analysis, asr_runs, ass, frames, generate, glossary, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
+from app import alignment, analysis, asr_runs, ass, corrections, frames, generate, glossary, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
 from app import cuesync, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
@@ -61,6 +61,7 @@ app.add_exception_handler(asr_runs.RunNotFound, _error(404))
 app.add_exception_handler(asr_runs.InvalidSelection, _error(422))
 app.add_exception_handler(frames.InvalidFrameRequest, _error(422))
 app.add_exception_handler(frames.FrameNotFound, _error(404))
+app.add_exception_handler(corrections.InvalidCorrectionRequest, _error(422))
 app.add_exception_handler(glossary.GlossaryConflict, _error(409))
 
 
@@ -768,7 +769,12 @@ class AnalyzeVisualJob(ProjectJob):
     params: frames.FrameParams = frames.FrameParams()
 
 
-JobRequest = Annotated[GenerateJob | TranslateJob | RenderJob | PolishJob | AnalyzeVisualJob, Field(discriminator="type")]
+class CorrectJob(ProjectJob):
+    type: Literal["correct"]
+    params: corrections.CorrectParams = corrections.CorrectParams()
+
+
+JobRequest = Annotated[GenerateJob | TranslateJob | RenderJob | PolishJob | AnalyzeVisualJob | CorrectJob, Field(discriminator="type")]
 _JOB_REQUEST = TypeAdapter(JobRequest)
 
 
@@ -781,6 +787,8 @@ def _job_steps(
         gateway = gateway.for_project(project_ai.ProjectAI(store.ai_database(project_id), settings))
     if isinstance(request, AnalyzeVisualJob):
         return frames.steps(settings, store, gateway, project_id, request.params)
+    if isinstance(request, CorrectJob):
+        return corrections.steps(store, gateway, project_id, request.params)
     if isinstance(request, GenerateJob):
         return generate.steps(settings, store, gateway, project_id, request.params, resume_step, scope)
     if isinstance(request, TranslateJob):
@@ -796,8 +804,8 @@ def _job_dependency(request: JobRequest, settings: Settings) -> str:
         dependencies.extend((settings.api_base_url, settings.asr_model))
     if isinstance(request, AnalyzeVisualJob) and request.params.observe:
         dependencies.extend((settings.api_base_url, settings.vision_model))
-    if isinstance(request, (TranslateJob, PolishJob)) or (
-        isinstance(request, GenerateJob) and request.params.target
+    if isinstance(request, (TranslateJob, PolishJob, CorrectJob)) or (
+        isinstance(request, GenerateJob) and (request.params.target or request.params.correct)
     ):
         dependencies.extend((settings.api_base_url, settings.llm_model))
     return hashlib.sha256(json.dumps(dependencies).encode()).hexdigest()
@@ -884,6 +892,22 @@ def browse_frames(
 ) -> dict:
     """Frames in the half-open Source Time range, with their slides and playback links."""
     return frames.browse(store, project_id, startUs, endUs)
+
+
+@app.get("/api/projects/{project_id}/candidates")
+def list_candidates(
+    project_id: str,
+    grade: Literal["Strong", "Moderate", "Weak", "Rejected"] | None = None,
+    type: Literal["term", "name", "homophone", "number", "other"] | None = None,
+    status: Literal["pending", "inspect", "accepted", "rejected", "blocked"] | None = None,
+    startUs: Annotated[int | None, Query(ge=0)] = None,
+    endUs: Annotated[int | None, Query(ge=0)] = None,
+    store: ProjectStore = Depends(get_store),
+) -> dict:
+    """Correction Candidates for review. They are suggestions only; no Cue is changed."""
+    return corrections.list_candidates(
+        store, project_id, grade=grade, type=type, status=status, start_us=startUs, end_us=endUs,
+    )
 
 
 class GlossaryBody(BaseModel):

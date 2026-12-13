@@ -186,7 +186,7 @@ class JobRunner:
             for index, step in enumerate(steps):
                 if step.name == job["step"]:
                     if not job.get("draftId") and action == "retry" and job.get("_revision") != project.get("revisionId"):
-                        if step.name not in ("translate", "polish", "render"):
+                        if step.name not in ("translate", "polish", "render", "correct_summary", "correct"):
                             raise JobNotRetryable("The Project changed since this Job started. Start a new Job.")
                         job.pop("_checkpoints", None)
                     if not job.get("draftId"):

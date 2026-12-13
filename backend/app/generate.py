@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app import asr, asr_runs, cues, media, projectdb, translate
+from app import asr, asr_runs, corrections, cues, media, projectdb, translate
 from app.config import Settings
 from app.gateway import AIGateway, GatewayError
 from app.jobs import JobError, JobNotRetryable, Report, Step, StepResult
@@ -20,6 +20,8 @@ class GenerateParams(BaseModel):
     language: Literal["auto", "zh", "en", "ja", "ko"] = "auto"
     # Set, the new Cues are translated into it in the same Job.
     target: translate.Target | None = None
+    # Set, correction candidates are proposed for the new Cues in the same Job. Cues are never edited.
+    correct: bool = False
 
 
 def steps(
@@ -122,6 +124,11 @@ def steps(
         if params.target and (initial or resume_step == "translate")
         else []
     )
+    correcting = (
+        corrections.steps(store, gateway, project_id, corrections.CorrectParams())
+        if params.correct and (initial or resume_step in ("correct_summary", "correct"))
+        else []
+    )
     return [
         _step("extract", "Extracting audio", extract),
         _step("detect_silence", "Detecting silence", detect_silence),
@@ -130,6 +137,7 @@ def steps(
         _step("shape", "Shaping Cues", shape),
         _step("save", "Saving Cues", save),
         *translating,
+        *correcting,
     ]
 
 
