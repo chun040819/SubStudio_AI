@@ -16,7 +16,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import alignment, analysis, asr_runs, ass, frames, generate, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
+from app import alignment, analysis, asr_runs, ass, frames, generate, glossary, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
 from app import cuesync, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
@@ -61,6 +61,12 @@ app.add_exception_handler(asr_runs.RunNotFound, _error(404))
 app.add_exception_handler(asr_runs.InvalidSelection, _error(422))
 app.add_exception_handler(frames.InvalidFrameRequest, _error(422))
 app.add_exception_handler(frames.FrameNotFound, _error(404))
+app.add_exception_handler(glossary.GlossaryConflict, _error(409))
+
+
+@app.exception_handler(glossary.InvalidGlossary)
+def _invalid_glossary(_: Request, error: glossary.InvalidGlossary) -> JSONResponse:
+    return JSONResponse({"detail": str(error), "errors": error.errors}, status_code=422)
 
 
 def get_store(settings: Settings = Depends(get_settings)) -> ProjectStore:
@@ -878,6 +884,36 @@ def browse_frames(
 ) -> dict:
     """Frames in the half-open Source Time range, with their slides and playback links."""
     return frames.browse(store, project_id, startUs, endUs)
+
+
+class GlossaryBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entries: list | None = None
+    csv: str | None = None
+    expectedVersion: int | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "GlossaryBody":
+        if (self.entries is None) == (self.csv is None):
+            raise ValueError("Send exactly one of entries or csv")
+        return self
+
+
+@app.get("/api/projects/{project_id}/glossary")
+def read_glossary(
+    project_id: str, format: Literal["json", "csv"] = "json", store: ProjectStore = Depends(get_store),
+):
+    document = glossary.read(store, project_id)
+    if format == "csv":
+        return Response(glossary.to_csv(document["items"]), media_type="text/csv; charset=utf-8")
+    return document
+
+
+@app.put("/api/projects/{project_id}/glossary")
+def replace_glossary(project_id: str, body: GlossaryBody, store: ProjectStore = Depends(get_store)) -> dict:
+    entries = glossary.parse_csv(body.csv) if body.csv is not None else body.entries
+    return glossary.replace(store, project_id, entries, body.expectedVersion)
 
 
 @app.get("/api/projects/{project_id}/frames/{frame_id}/image")
