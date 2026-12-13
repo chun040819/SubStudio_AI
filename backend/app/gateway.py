@@ -131,8 +131,12 @@ class AIGateway(Protocol):
         """Dedicated OCR of one JPEG as `{"texts": [...]}`; raises GatewayError when no OCR service is available."""
         ...
 
-    def complete_json(self, system: str, user: str, before_request: Callable[[], None]) -> str:
-        """The LLM's reply, asked for as a JSON object; not checked to be one."""
+    def complete_json(
+        self, system: str, user: str, before_request: Callable[[], None], data: tuple[str, ...] = (),
+    ) -> str:
+        """The LLM's reply, asked for as a JSON object; not checked to be one.
+
+        `data` names further data types in the request beyond subtitle text (e.g. "ocrText")."""
         ...
 
 
@@ -221,7 +225,9 @@ class IAIGateway:
         model = self.asr_model if task == "asr" else self.translation_model
         self._scope().record(Destination(self._settings.api_base_url, model), {"cacheHits": 1})
 
-    def complete_json(self, system: str, user: str, before_request: Callable[[], None]) -> str:
+    def complete_json(
+        self, system: str, user: str, before_request: Callable[[], None], data: tuple[str, ...] = (),
+    ) -> str:
         from app.project_ai import Destination, record_tokens
 
         if not self._settings.api_key:
@@ -231,7 +237,7 @@ class IAIGateway:
         for attempt in range(3):
             before_request()
             try:
-                with scope.request("translation", destination, "subtitleText") as (admit, usage):
+                with scope.request("translation", destination, "subtitleText", *data) as (admit, usage):
                     with self._client(timeout=120, max_retries=0, admit=admit) as client:
                         response = client.chat.completions.create(
                             model=self.translation_model,
