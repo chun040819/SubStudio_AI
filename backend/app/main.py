@@ -8,7 +8,7 @@ from dataclasses import replace
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import HTTPException, Depends, FastAPI, Header, Request
+from fastapi import HTTPException, Depends, FastAPI, Header, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -16,7 +16,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import alignment, analysis, asr_runs, ass, generate, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
+from app import alignment, analysis, asr_runs, ass, frames, generate, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
 from app import cuesync, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
@@ -59,6 +59,8 @@ app.add_exception_handler(JobNotRetryable, _error(409))
 app.add_exception_handler(polish.ReviewConflict, _error(409))
 app.add_exception_handler(asr_runs.RunNotFound, _error(404))
 app.add_exception_handler(asr_runs.InvalidSelection, _error(422))
+app.add_exception_handler(frames.InvalidFrameRequest, _error(422))
+app.add_exception_handler(frames.FrameNotFound, _error(404))
 
 
 def get_store(settings: Settings = Depends(get_settings)) -> ProjectStore:
@@ -755,7 +757,12 @@ class PolishJob(ProjectJob):
     params: PolishParams = PolishParams()
 
 
-JobRequest = Annotated[GenerateJob | TranslateJob | RenderJob | PolishJob, Field(discriminator="type")]
+class AnalyzeVisualJob(ProjectJob):
+    type: Literal["analyzeVisual"]
+    params: frames.FrameParams = frames.FrameParams()
+
+
+JobRequest = Annotated[GenerateJob | TranslateJob | RenderJob | PolishJob | AnalyzeVisualJob, Field(discriminator="type")]
 _JOB_REQUEST = TypeAdapter(JobRequest)
 
 
@@ -764,6 +771,8 @@ def _job_steps(
     resume_step: str | None = None,
     scope: str | None = None,
 ) -> list[Step]:
+    if isinstance(request, AnalyzeVisualJob):
+        return frames.steps(settings, store, project_id, request.params)
     if not isinstance(request, RenderJob) and isinstance(gateway, IAIGateway):
         gateway = gateway.for_project(project_ai.ProjectAI(store.ai_database(project_id), settings))
     if isinstance(request, GenerateJob):
@@ -851,6 +860,22 @@ def read_job(
     runner: JobRunner = Depends(get_runner),
 ) -> dict:
     return runner.find(store, job_id)
+
+
+@app.get("/api/projects/{project_id}/frames")
+def browse_frames(
+    project_id: str,
+    startUs: Annotated[int | None, Query(ge=0)] = None,
+    endUs: Annotated[int | None, Query(ge=0)] = None,
+    store: ProjectStore = Depends(get_store),
+) -> dict:
+    """Frames in the half-open Source Time range, with their slides and playback links."""
+    return frames.browse(store, project_id, startUs, endUs)
+
+
+@app.get("/api/projects/{project_id}/frames/{frame_id}/image")
+def frame_image(project_id: str, frame_id: str, store: ProjectStore = Depends(get_store)) -> FileResponse:
+    return FileResponse(frames.image(store, project_id, frame_id), media_type="image/jpeg")
 
 
 @app.get("/api/projects/{project_id}/video")

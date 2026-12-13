@@ -243,6 +243,56 @@ def _quietest(ffmpeg_bin: str, audio: Path, start: float, end: float) -> float:
     return start + (quietest + _FRAME / 2) / _SAMPLE_RATE
 
 
+SCENE_THRESHOLD = 0.3
+SIGNATURE_SIDE = 8
+
+
+def scene_changes(ffmpeg_bin: str, source: Path, start: float, end: float) -> list[float]:
+    """Times in `source` where the picture cuts to something else, within [start, end)."""
+    result = _run(
+        [
+            ffmpeg_bin, "-hide_banner", "-nostats", *_SOURCE_INPUT, "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
+            "-i", str(source), "-an", "-vf", f"select='gt(scene,{SCENE_THRESHOLD})',showinfo", "-f", "null", "-",
+        ],
+        "FFMPEG_BIN",
+    )
+    if result.returncode != 0:
+        raise MediaError("The video could not be scanned for scene changes")
+    return [start + float(value) for value in re.findall(r"pts_time:(-?[\d.]+)", result.stderr)]
+
+
+def _frame_command(ffmpeg_bin: str, source: Path, at: float, *args: str) -> list[str]:
+    return [
+        ffmpeg_bin, "-v", "error", "-y", *_SOURCE_INPUT, "-ss", f"{at:.3f}", "-i", str(source),
+        "-map", "0:v:0", "-frames:v", "1", *args,
+    ]
+
+
+def frame_signature(ffmpeg_bin: str, source: Path, at: float) -> bytes:
+    """The frame at `at` shrunk to 8x8 RGB: a compact fingerprint for telling slides apart."""
+    command = _frame_command(
+        ffmpeg_bin, source, at, "-vf", f"scale={SIGNATURE_SIDE}:{SIGNATURE_SIDE}:flags=area,format=rgb24",
+        "-f", "rawvideo", "pipe:1",
+    )
+    try:
+        result = subprocess.run(command, capture_output=True)
+    except OSError:
+        raise ToolMissingError(f"Cannot run {ffmpeg_bin}; check FFMPEG_BIN in .env") from None
+    if result.returncode != 0 or len(result.stdout) != SIGNATURE_SIDE * SIGNATURE_SIDE * 3:
+        raise MediaError(f"The video frame at {at:.1f} s could not be read")
+    return result.stdout
+
+
+def save_frame(ffmpeg_bin: str, source: Path, at: float, target: Path) -> None:
+    """The frame at `at` as a JPEG at most 640 px wide."""
+    result = _run(
+        _frame_command(ffmpeg_bin, source, at, "-vf", "scale='min(640,iw)':-2", "-q:v", "4", "-f", "image2", str(target)),
+        "FFMPEG_BIN",
+    )
+    if result.returncode != 0 or not target.is_file() or target.stat().st_size == 0:
+        raise MediaError(f"The video frame at {at:.1f} s could not be saved")
+
+
 NO_LIBASS = "ffmpeg was built without libass, so it cannot burn in subtitles; install ffmpeg-full and set FFMPEG_BIN"
 
 
