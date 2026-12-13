@@ -160,7 +160,8 @@ def steps(
             # Unclear scope rebuilds everything; otherwise only what went stale or never had one.
             stale = set(verdict["staleIds"].get("translation", []))
             if verdict["scope"] != "full":
-                chosen = [i for i in chosen if i in stale or not next(c for c in ordered if c["id"] == i).get("translation")]
+                holding = {c["id"] for c in ordered if c.get("translation")}
+                chosen = [i for i in chosen if i in stale or i not in holding]
         # Translations kept in another language no longer match the target.
         retargeted = project.get("targetLang") not in (None, params.target)
 
