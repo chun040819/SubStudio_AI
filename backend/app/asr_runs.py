@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import projectdb
+from app import projectdb, protection
 from app.cues import mint_cue_id
 from app.project_paths import project_path
 from app.projects import ProjectStore
@@ -213,8 +213,10 @@ def _apply_fields(project: dict, language: str | None, cues: list[dict], decisio
             continue
         if len(before) == len(after) == 1:
             cue = before[0]
+            ranges = protection.reanchor(cue.get("protectedRanges", []), cue["text"], after[0]["text"], row=0)
             updated.append({
-                **after[0], "id": cue["id"], "translation": cue.get("translation"),
+                **after[0], "id": cue["id"],
+                **({"protectedRanges": ranges} if ranges else {}), "translation": cue.get("translation"),
                 "translationStale": cue.get("translationStale", False)
                 or bool(cue.get("translation") and cue["text"] != after[0]["text"]),
                 "translationEdited": cue.get("translationEdited", False),

@@ -90,3 +90,10 @@ def reanchor(protections: list[dict], before: str, after: str, *, row: int) -> l
         else:
             result.append({**protection, "row": row, "flagged": True})
     return result
+
+
+def preserved(protections: list[dict], before: str, after: str, *, row: int) -> list[dict] | None:
+    """The reanchored protections, or None when the edit would break one that holds."""
+    result = reanchor(protections, before, after, row=row)
+    broke = any(new["flagged"] and not old["flagged"] for old, new in zip(protections, result))
+    return None if broke else result
