@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from typing import Iterator, Literal
 
+from app import analysis
 from app.media import MediaError
 from app.project_paths import project_path
 
@@ -203,7 +204,7 @@ def cut_warnings(
         warnings.append("CUE_BOUNDARY")
     if any((cue.get("translation") or cue["id"] in translation_ids) and divides(cue) for cue in cues):
         warnings.append("TRANSLATION_BOUNDARY")
-    if any(divides(word) for cue in cues for word in (cue.get("words") or []) if isinstance(word, dict)):
+    if any(divides(word) for cue in cues for word in (analysis.timed_words(cue) or []) if isinstance(word, dict)):
         warnings.append("WORD_BOUNDARY")
     evidence = None
     if original := project.get("originalAsrFile"):

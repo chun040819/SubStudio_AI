@@ -8,6 +8,7 @@ Restyling touches no dependency, so it never invalidates anything.
 
 import hashlib
 import json
+import unicodedata
 
 # Neighbouring Cues on each side that a context-aware result read.
 CONTEXT = 5
@@ -19,6 +20,13 @@ DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "semantic": ("text", "context", "source", "model", "prompt", "settings"),
 }
 _VERSION = 1
+WORD_TOLERANCE = 0.05
+"""Seconds an aligned word may overrun its audio or overlap its neighbour."""
+
+
+def skippable(char: str) -> bool:
+    """Whitespace and punctuation: aligners often leave them out of word text."""
+    return unicodedata.category(char)[0] in "ZPC"
 
 
 def digest(*parts: object) -> str:
@@ -59,6 +67,27 @@ def _readable(kind: str, stored: object) -> dict[str, str] | None:
     if not isinstance(deps, dict) or set(deps) != set(names) or not all(isinstance(v, str) for v in deps.values()):
         return None
     return deps
+
+
+def timed_words(cue: dict) -> list | None:
+    """The word times a projection across cuts may rely on, or None.
+
+    A Cue's forced alignment counts only while the text, audio and time range it
+    was computed from are unchanged; another model being configured since does
+    not move the speech. A Cue that was never aligned offers whatever words it
+    was stored with.
+    """
+    held = cue.get("alignment")
+    if not isinstance(held, dict):
+        return cue.get("words")
+    records = cue.get("analysis")
+    recorded = _readable("alignment", records.get("alignment")) if isinstance(records, dict) else None
+    if held.get("status") != "aligned" or recorded is None:
+        return None
+    now = fingerprint([cue], cue["id"], "alignment")
+    if any(recorded[name] != now[name] for name in ("text", "source", "range")):
+        return None
+    return held.get("words")
 
 
 def assess(cues: list[dict], envs: dict[str, dict[str, str]] | None = None, *, present: dict[str, str] | None = None) -> dict:

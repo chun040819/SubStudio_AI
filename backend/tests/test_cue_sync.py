@@ -50,9 +50,11 @@ def test_cuts_before_inside_and_across_cues(client, settings, tmp_path):
     # Text with no word times is ambiguous: review it and leave it untouched.
     assert result["d"]["review"] and result["d"]["reasons"] == ["AMBIGUOUS_TEXT"]
     assert result["d"]["text"] == "straddles an edge"
-    # Removing a middle word would split the Cue, which needs review.
-    assert result["b"]["review"] and result["b"]["reasons"] == ["SPLIT_REQUIRED"]
-    assert client.get(url).json()["cues"] == project["cues"]
+    # Removing a middle word splits the Cue around it.
+    assert result["b"]["status"] == "split" and result["b"]["text"] == "alpha beta delta"
+    # Only the split Cue's Translation is flagged; no text or time is rewritten.
+    stale = [{**c, "translationStale": True} if c["id"] == "b" else c for c in project["cues"]]
+    assert client.get(url).json()["cues"] == stale
 
 
 def test_trimmed_edge_keeps_surviving_speech_and_marks_translation_stale(client, settings, tmp_path):
