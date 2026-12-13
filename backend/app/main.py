@@ -1,8 +1,9 @@
 import errno
 import hashlib
 import json
+import secrets
 import sqlite3
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import replace
 from typing import Annotated, Literal
 from urllib.parse import quote
@@ -16,6 +17,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
 from app import asr_runs, ass, generate, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
+from app import protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
@@ -477,6 +479,10 @@ def _merge_cues(project: dict, edits: list[CueEdit], restore_flags: bool) -> tup
         if before.get("asrRunId") and any(before[key] != cue[key] for key in ("start", "end", "text")):
             cue["asrProtected"] = True
         merged.append({**before, **cue})
+        if before.get("protectedRanges"):
+            merged[-1]["protectedRanges"] = protection.reanchor(
+                before["protectedRanges"], before["text"], cue["text"], row=len(merged) - 1,
+            )
     return merged, next_number
 
 
@@ -504,6 +510,77 @@ def save_project(
             fields["style"] = style.normalized(edit.style)
         store.update(project_id, expected=expected, actor="user", **fields)
         return _with_etag(response, store.read(project_id))
+
+
+class ProtectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Browser selection offsets (UTF-16 code units) in the Cue text the user saw.
+    start: int
+    end: int
+    text: str
+
+
+def _protect(project_id: str, cue_id: str, if_match: str | None, store: ProjectStore, runner: JobRunner,
+             change: Callable[[dict, int], list[dict]], response: Response) -> dict:
+    with runner.idle(project_id):
+        project = store.read(project_id)
+        expected = _expected_revision(project, if_match)
+        cues = project.get("cues") or []
+        row = next((i for i, c in enumerate(cues) if c["id"] == cue_id), None)
+        if row is None:
+            raise HTTPException(404, "Cue not found")
+        try:
+            ranges = change(cues[row], row)
+        except protection.ProtectionError as error:
+            raise HTTPException(422, str(error)) from None
+        cues = [{**c, "protectedRanges": ranges} if i == row else c for i, c in enumerate(cues)]
+        store.update(project_id, expected=expected, actor="user", cues=cues)
+        return _with_etag(response, store.read(project_id))
+
+
+@app.post("/api/projects/{project_id}/cues/{cue_id}/protections", status_code=201)
+def protect_text(
+    project_id: str,
+    cue_id: str,
+    request: ProtectionRequest,
+    response: Response,
+    if_match: Annotated[str | None, Header()] = None,
+    store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    def add(cue: dict, row: int) -> list[dict]:
+        if cue["text"] != request.text:
+            raise protection.ProtectionError("The Cue text changed. Select the text again")
+        existing = cue.get("protectedRanges", [])
+        if len(existing) >= protection.MAX_PROTECTIONS:
+            raise protection.ProtectionError("This Cue has too many protected ranges")
+        start, end = protection.from_utf16(cue["text"], request.start, request.end)
+        if protection.overlaps(existing, start, end):
+            raise protection.ProtectionError("The selection overlaps text that is already protected")
+        made = protection.make(cue["id"], row, cue["text"], start, end, f"p_{secrets.token_hex(4)}")
+        return sorted([*existing, made], key=lambda p: p["start"])
+
+    return _protect(project_id, cue_id, if_match, store, runner, add, response)
+
+
+@app.delete("/api/projects/{project_id}/cues/{cue_id}/protections/{protection_id}")
+def unlock_text(
+    project_id: str,
+    cue_id: str,
+    protection_id: str,
+    response: Response,
+    if_match: Annotated[str | None, Header()] = None,
+    store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    def remove(cue: dict, row: int) -> list[dict]:
+        existing = cue.get("protectedRanges", [])
+        if all(p["id"] != protection_id for p in existing):
+            raise HTTPException(404, "Protection not found")
+        return [p for p in existing if p["id"] != protection_id]
+
+    return _protect(project_id, cue_id, if_match, store, runner, remove, response)
 
 
 @app.post("/api/projects/{project_id}/history/{direction}")

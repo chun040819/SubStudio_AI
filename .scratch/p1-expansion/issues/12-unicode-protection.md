@@ -4,10 +4,10 @@
 
 **Blocked by:** 04 Persist Project Revisions and Undo/Redo
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec and tests:** Q31 Q40 T7
 
-- [ ] Bind row, Cue, Unicode scalar range, substring and hash. Convert browser offsets without splitting graphemes.
-- [ ] Reanchor unchanged protected text only when unique. Flag ambiguous changes and offer unlock.
-- [ ] Test two LoRA occurrences beside emoji and combining marks, preceding edits, reload and Undo.
+- [x] Bind row, Cue, Unicode scalar range, substring and hash. Convert browser offsets without splitting graphemes.
+- [x] Reanchor unchanged protected text only when unique. Flag ambiguous changes and offer unlock.
+- [x] Test two LoRA occurrences beside emoji and combining marks, preceding edits, reload and Undo.
