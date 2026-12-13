@@ -116,7 +116,9 @@ def steps(
         return StepResult(fields, message)
 
     translating = (
-        translate.steps(store, gateway, project_id, translate.TranslateParams(target=params.target))
+        translate.steps(
+            store, gateway, project_id, translate.TranslateParams(target=params.target), settings.llm_model,
+        )
         if params.target and (initial or resume_step == "translate")
         else []
     )

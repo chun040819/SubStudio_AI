@@ -16,7 +16,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import asr_runs, ass, generate, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
+from app import analysis, asr_runs, ass, generate, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
 from app import protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
@@ -203,6 +203,20 @@ def _expected_revision(project: dict, if_match: str | None) -> str:
     if if_match != f'"{revision}"':
         raise RevisionConflict("The Project changed. Reopen it before trying again")
     return revision
+
+
+@app.get("/api/projects/{project_id}/analysis")
+def read_analysis(
+    project_id: str,
+    settings: Settings = Depends(get_settings),
+    store: ProjectStore = Depends(get_store),
+    gateway: AIGateway = Depends(get_gateway),
+) -> dict:
+    """Which derived results still match what they were computed from."""
+    project = store.read(project_id)
+    target = project.get("targetLang")
+    envs = {"translation": translate.environment(_job_settings(settings, gateway).llm_model, target)} if target else {}
+    return analysis.assess(project.get("cues") or [], envs, present={"translation": "translation"})
 
 
 @app.get("/api/projects/{project_id}")
@@ -697,7 +711,7 @@ def _job_steps(
     if isinstance(request, GenerateJob):
         return generate.steps(settings, store, gateway, project_id, request.params, resume_step, scope)
     if isinstance(request, TranslateJob):
-        return translate.steps(store, gateway, project_id, request.params)
+        return translate.steps(store, gateway, project_id, request.params, settings.llm_model)
     if isinstance(request, PolishJob):
         return polish.steps(store, gateway, project_id)
     return render.steps(settings, store, project_id, request.params)
