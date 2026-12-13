@@ -18,6 +18,7 @@ def test_tasks_default_to_asr_furen_and_nkust(client):
         "vision": "Nkust",
         "semantics": "Nkust",
         "planning": "Nkust",
+        "alignment": "Aligner",
     }
 
 

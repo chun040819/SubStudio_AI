@@ -111,6 +111,12 @@ class AIGateway(Protocol):
         """`verbose_json` for one audio file; `language` None means detect."""
         ...
 
+    def align(self, audio: Path, text: str, language: str | None, *, duration: float = 0) -> dict:
+        """`{"words": [{"word", "start", "end", "confidence"?}]}`, times from the audio's start.
+
+        The reply is untrusted; callers validate it against `text`."""
+        ...
+
     def record_cache_hit(self, task: Literal["asr", "translation"]) -> None: ...
 
     def complete_json(self, system: str, user: str, before_request: Callable[[], None]) -> str:
@@ -131,6 +137,7 @@ class IAIGateway:
         registry = ProviderRegistry(settings)
         self.asr_model = registry.model("asr")
         self.translation_model = registry.model("translation")
+        self.alignment_model = registry.model("alignment")
 
     def check_key(self) -> KeyStatus:
         if not self._settings.api_key:
@@ -175,6 +182,25 @@ class IAIGateway:
                 return transcript
         except APIError as error:
             raise _failure(error) from None
+
+    def align(self, audio: Path, text: str, language: str | None, *, duration: float = 0) -> dict:
+        from app.project_ai import Destination
+
+        if not self._settings.api_key:
+            raise GatewayError(_NO_KEY)
+        scope = self._scope()
+        destination = Destination(self._settings.api_base_url, self.alignment_model)
+        body = {"model": self.alignment_model, "text": text, **({"language": language} if language else {})}
+        try:
+            with scope.request("alignment", destination, "audio", "subtitleText", audio_seconds=duration) as (admit, _):
+                with audio.open("rb") as handle, self._client(timeout=60, max_retries=0, admit=admit) as client:
+                    reply = client.post(
+                        "/audio/alignments", cast_to=object, body=body, files={"file": handle},
+                        options={"headers": {"Content-Type": "multipart/form-data"}},
+                    )
+        except APIError as error:
+            raise _failure(error) from None
+        return reply if isinstance(reply, dict) else {}
 
     def record_cache_hit(self, task: Literal["asr", "translation"]) -> None:
         from app.project_ai import Destination
