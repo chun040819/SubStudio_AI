@@ -17,7 +17,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
 from app import alignment, analysis, asr_runs, ass, generate, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
-from app import protection
+from app import cuesync, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
@@ -296,6 +296,15 @@ def map_timeline(
     edl = timeline.Timeline.from_project(project)
     return _with_etag(response, {
         "segments": edl.map(selection.intervals(), selection.timeBase), "revisionId": project.get("revisionId"),
+    })
+
+
+@app.get("/api/projects/{project_id}/timeline/cues")
+def read_timeline_cues(project_id: str, response: Response, store: ProjectStore = Depends(get_store)) -> dict:
+    project = store.read(project_id)
+    edl = timeline.Timeline.from_project(project)
+    return _with_etag(response, {
+        "cues": cuesync.sync(project.get("cues") or [], edl), "revisionId": project.get("revisionId"),
     })
 
 

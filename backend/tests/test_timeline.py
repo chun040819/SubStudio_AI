@@ -123,7 +123,7 @@ def test_typed_and_legacy_draft_previews_share_cut_boundaries(client, tmp_path):
     assert manual["cutIntervals"] == reviewed["cutIntervals"] == cuts
     assert manual["duration"] == reviewed["duration"]
     assert manual["warnings"] == reviewed["warnings"] == [
-        "SOURCE_TIMED_CUES", "CUE_BOUNDARY", "TRANSLATION_BOUNDARY", "SPEECH_EVIDENCE_UNAVAILABLE",
+        "SOURCE_TIMED_CUES", "CUE_BOUNDARY", "TRANSLATION_BOUNDARY", "SPEECH_EVIDENCE_UNAVAILABLE", "CUE_REVIEW_REQUIRED",
     ]
 
     result = commit(client, plan, reviewed["identity"])
