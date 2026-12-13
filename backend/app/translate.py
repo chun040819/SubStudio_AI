@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app import analysis
 from app.cues import to_taiwan
 from app.gateway import AIGateway, GatewayError
 from app.jobs import JobError, Report, Step, StepResult
@@ -20,7 +21,7 @@ _NAMES = {
     "ko": "Korean",
 }
 _BATCH = 40
-_CONTEXT = 5
+_CONTEXT = analysis.CONTEXT
 
 
 class TranslateParams(BaseModel):
@@ -29,6 +30,8 @@ class TranslateParams(BaseModel):
     ids: list[str] | None = None
     # A batch run leaves manually edited Translations alone unless told otherwise.
     overwriteEdited: bool = False
+    # Only Cues whose Translation no longer matches what it was made from.
+    staleOnly: bool = False
 
 
 def _system(target: Target) -> str:
@@ -128,7 +131,14 @@ def _unanswered_error(unanswered: list[str]) -> str:
     return f"The LLM gave no usable translation for Cue {', '.join(unanswered)}; try again"
 
 
-def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: TranslateParams) -> list[Step]:
+def environment(model: str, target: str) -> dict[str, str]:
+    """What a Translation into `target` depends on besides the Cues."""
+    return {"model": model, "prompt": _system(target), "settings": target}
+
+
+def steps(
+    store: ProjectStore, gateway: AIGateway, project_id: str, params: TranslateParams, model: str = "",
+) -> list[Step]:
     store.read(project_id)
 
     def wanted(cue: dict) -> bool:
@@ -144,6 +154,13 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: Tran
         project = {**report.project(), **report.fields}
         ordered = sorted(project.get("cues") or [], key=lambda c: c["start"])
         chosen = [c["id"] for c in ordered if wanted(c)]
+        env = environment(model, params.target)
+        if params.staleOnly:
+            verdict = analysis.assess(ordered, {"translation": env}, present={"translation": "translation"})
+            # Unclear scope rebuilds everything; otherwise only what went stale or never had one.
+            stale = set(verdict["staleIds"].get("translation", []))
+            if verdict["scope"] != "full":
+                chosen = [i for i in chosen if i in stale or not next(c for c in ordered if c["id"] == i).get("translation")]
         # Translations kept in another language no longer match the target.
         retargeted = project.get("targetLang") not in (None, params.target)
 
@@ -167,6 +184,9 @@ def steps(store: ProjectStore, gateway: AIGateway, project_id: str, params: Tran
                 )
             elif retargeted and cue.get("translation") and cue["id"] not in unanswered:
                 cue["translationStale"] = True
+        for index, cue in enumerate(latest):
+            if cue["id"] in found and not (unanswered and cue.get("translation")):
+                latest[index] = analysis.record(cue, "translation", analysis.fingerprint(latest, cue["id"], "translation", env))
         fields = {"cues": latest, "targetLang": params.target}
         if unanswered:
             return StepResult(fields, error=_unanswered_error(unanswered))

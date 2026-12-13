@@ -203,6 +203,8 @@ def test_retry_preserves_saved_cues_when_only_translation_failed(client, gateway
     assert response.status_code == 202
     assert response.json()["jobId"] == job_id
     assert finish(client, job_id)["status"] == "done"
-    assert client.get(path).json()["cues"] == [{**cue, "translation": "ja:Hello."}]
+    saved = client.get(path).json()["cues"]
+    assert [{k: v for k, v in c.items() if k != "analysis"} for c in saved] == [{**cue, "translation": "ja:Hello."}]
+    assert "translation" in saved[0]["analysis"]
     assert len(gateway.requests) == 1
     assert retry(client, job_id).status_code == 409
