@@ -37,7 +37,7 @@ Base /api. P means /api/projects/{projectId}. Use camelCase JSON. Keep existing 
 | GET /evidence/{id} | Project-scoped; `id` is a slide's `evidenceId` from GET /frames | `status` (`observed`, `fallback`, `failed`), `source` (`vision`, `ocr`), `model`, verbatim `texts` (`region` as normalized x/y/width/height and `confidence`, each null with `regionStatus` `unavailable` unless genuinely reported), separate `context`, `error`, `visionImages` capability status, every `occurrence` time with playback link, `imageUrl` |
 | GET /candidates | grade, type, interval, status filters | Candidates with original, proposed, evidence and reason |
 | POST /candidates/review | draftId, expectedDraftVersion, decisions with candidateId, accept/reject/edit and optional replacement | Updated review draft |
-| GET /glossary and PUT /glossary | Read or replace validated entries, CSV or JSON | Entries or field errors |
+| GET /glossary and PUT /glossary | GET takes optional `format=csv`. PUT sends exactly one of `entries` or `csv` (columns `canonical,aliases,variants,language,domain,note`, one list item per line) and optional `expectedVersion` | `{version, items}`, each item with a server-minted `id`, or 422 with `errors` (`path`, `message`) per field |
 | GET /conversations and POST /conversations | Optional title on create | List or new conversation |
 | GET /conversations/{id}/messages and POST /conversations/{id}/messages | On send include text, revisionId, optional draftId, scope and playheadUs | Messages or Agent Job |
 | DELETE /conversations/{id} | UI confirmation | Remove conversation, retain operations |

@@ -8,6 +8,6 @@
 
 **Spec and tests:** Q28 T6
 
-- [ ] Edit terms, aliases, common errors, language, domain and notes.
-- [ ] Round-trip CSV and JSON with validation and independent copies.
-- [ ] Test mixed language imports and verify no global replacements.
+- [x] Edit terms, aliases, common errors, language, domain and notes.
+- [x] Round-trip CSV and JSON with validation and independent copies.
+- [x] Test mixed language imports and verify no global replacements.
