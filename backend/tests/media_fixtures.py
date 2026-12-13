@@ -52,6 +52,22 @@ def tones(path: Path, *parts: tuple[float, float]) -> Path:
     return path
 
 
+def slides(path: Path, *parts: tuple[str, float]) -> Path:
+    """Video of solid-colour slides, each shown for (colour, seconds), with audio."""
+    total = sum(seconds for _, seconds in parts)
+    inputs = [
+        arg for colour, seconds in parts
+        for arg in ("-f", "lavfi", "-i", f"color=c={colour}:size={LANDSCAPE[0]}x{LANDSCAPE[1]}:rate=10:duration={seconds}")
+    ]
+    joined = "".join(f"[{i}:v]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=1:a=0[v]"
+    _ffmpeg(
+        *inputs, "-f", "lavfi", "-i", f"sine=duration={total}",
+        "-filter_complex", joined, "-map", "[v]", "-map", f"{len(parts)}:a",
+        "-pix_fmt", "yuv420p", os.fspath(path),
+    )
+    return path
+
+
 def silent(path: Path, size: tuple[int, int] = LANDSCAPE) -> Path:
     """Video with an audio track that contains only silence."""
     _ffmpeg(
