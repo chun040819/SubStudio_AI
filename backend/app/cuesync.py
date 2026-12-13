@@ -115,7 +115,6 @@ def _part(edl: Timeline, text: str, words: list[Word], start: int, end: int) -> 
 def _entry(cue: dict, edl: Timeline, status: str, start: int, end: int, *, text: str | None,
            reasons: list[str], ranges: list[dict], parts: list[dict] | None = None, changed: bool = False) -> dict:
     hidden = status == "removed"
-    has_translation = cue.get("translation") is not None
     return {
         "cueId": cue["id"], "status": status, "hidden": hidden,
         "review": status == "review", "reasons": reasons,
@@ -124,7 +123,7 @@ def _entry(cue: dict, edl: Timeline, status: str, start: int, end: int, *, text:
         "text": None if hidden else text,
         "parts": parts or [],
         "translation": cue.get("translation"),
-        "translationStale": bool(cue.get("translationStale")) or (changed and has_translation),
+        "translationStale": bool(cue.get("translationStale")),
         "segmentationChanged": changed,
         "protectedRanges": [] if hidden else ranges,
     }
@@ -217,5 +216,9 @@ def resegmented(cues: list[dict], before: Timeline, after: Timeline) -> set[str]
 
 
 def changed_entries(cues: list[dict], before: Timeline, after: Timeline) -> list[dict]:
-    """Entries whose result differs once `after` replaces `before`."""
-    return [entry for entry, old in zip(sync(cues, after), sync(cues, before)) if entry != old]
+    """Entries whose result differs once `after` replaces `before`, flagging the Translations it would stale."""
+    stale = resegmented([cue for cue in cues if cue.get("translation") is not None], before, after)
+    return [
+        {**entry, "translationStale": True} if entry["cueId"] in stale else entry
+        for entry, old in zip(sync(cues, after), sync(cues, before)) if entry != old
+    ]

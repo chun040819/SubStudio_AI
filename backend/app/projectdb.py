@@ -927,16 +927,16 @@ class Drafts:
                 snapshot["targetLang"] = translated["targetLang"]
             steps = [change for change in preview["changes"] if change["selected"]]
             revision, operation = _append_revision(db, head, snapshot, actor="user", kind="draft-commit", steps=steps)
+            cues = project.get("cues", [])
             if translated:
                 translations = {cue["id"]: cue for cue in translated["cues"]}
-                cues = [
-                    {**cue, **{key: translations[cue["id"]][key] for key in _TRANSLATION_FIELDS}}
-                    for cue in project["cues"]
-                ]
+                cues = [{**cue, **{key: translations[cue["id"]][key] for key in _TRANSLATION_FIELDS}} for cue in cues]
+            # Resegmented text no longer matches its Translation: flag it, never replace it.
+            stale = _resegmented_translations(cues, project["video"]["durationSec"], preview)
+            cues = [{**cue, "translationStale": True} if cue["id"] in stale else cue for cue in cues]
+            if translated:
                 _write_cues(db, revision, {**project, "targetLang": translated["targetLang"]}, cues)
-            elif stale := _resegmented_translations(project, preview):
-                # Resegmented text no longer matches its Translation: flag it, never replace it.
-                cues = [{**cue, "translationStale": True} if cue["id"] in stale else cue for cue in project["cues"]]
+            elif stale:
                 _write_cues(db, revision, project, cues)
             else:
                 _copy_cues(db, head, revision)
@@ -955,10 +955,9 @@ class Drafts:
 _TRANSLATION_FIELDS = ("translation", "translationEdited", "translationStale")
 
 
-def _resegmented_translations(project: dict, preview: dict) -> set[str]:
-    duration = project["video"]["durationSec"]
+def _resegmented_translations(cues: list[dict], duration: float, preview: dict) -> set[str]:
     before, after = (timeline.Timeline(duration, preview[key]) for key in ("beforeCutIntervals", "cutIntervals"))
-    translated = [cue for cue in project.get("cues", []) if cue.get("translation") is not None]
+    translated = [cue for cue in cues if cue.get("translation") is not None]
     return cuesync.resegmented(translated, before, after)
 
 

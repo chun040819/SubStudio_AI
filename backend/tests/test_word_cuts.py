@@ -6,9 +6,11 @@ from random import Random
 from app import cuesync, timeline
 from tests.media_fixtures import long_video
 from tests.project_api import update_project
+from tests.test_draft_commit import commit, preview
+from tests.test_job_checkpoints import wait_for_job
 from tests.test_cue_sync import TEXT as STORED_TEXT, WORDS, cue as stored_cue, project_with, synced
 from tests.test_projects import upload
-from tests.test_timeline import apply, micros, undo
+from tests.test_timeline import apply, micros, stage, undo
 
 TEXT = "alpha beta gamma delta"
 
@@ -174,3 +176,17 @@ def test_an_unrelated_cut_leaves_a_fixed_translation_fresh(client, gateway, tmp_
     apply(client, url, "remove", [micros(0, 5)], timeBase="source")
 
     assert client.get(url).json()["cues"][0]["translationStale"] is False
+    assert synced(client, url)[cue["id"]]["translationStale"] is False
+
+
+def test_a_translation_committed_with_the_cut_that_trims_its_cue_is_stale(client, gateway, tmp_path):
+    url, cue_id = aligned_project(client, gateway, tmp_path)
+    plan, draft = stage(client, url, "remove", [micros(23, 24)], timeBase="source")
+    job = client.post(f"{url}/jobs", json={"type": "translate", "params": {"target": "ja"}, "draftId": draft["id"]})
+    wait_for_job(client, f"/api/jobs/{job.json()['jobId']}", "done")
+    draft = client.get(f"{url}/drafts").json()["drafts"][-1]
+    reviewed = preview(client, plan, draft, ["timeline", "translations"])
+    assert commit(client, plan, reviewed["identity"]).status_code == 200
+
+    assert client.get(url).json()["cues"][0]["translationStale"] is True
+    assert synced(client, url)[cue_id]["translationStale"] is True
