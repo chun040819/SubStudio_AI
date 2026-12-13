@@ -31,7 +31,10 @@ def from_utf16(text: str, start: int, end: int) -> tuple[int, int]:
     JavaScript offsets count UTF-16 code units, so an emoji is two. An offset
     inside a surrogate pair, a combining sequence or a ZWJ emoji moves outward.
     """
-    units = len(text.encode("utf-16-le")) // 2
+    try:
+        units = len(text.encode("utf-16-le")) // 2
+    except UnicodeEncodeError:
+        raise ProtectionError("The Cue text holds an invalid character") from None
     if not 0 <= start < end <= units:
         raise ProtectionError("The selection lies outside the Cue text")
     boundaries = _graphemes(text)
