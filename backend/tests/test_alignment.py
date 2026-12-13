@@ -75,7 +75,8 @@ def test_provider_failure_reports_the_fallback_and_stores_nothing(client, gatewa
     result = align(client, path, project).json()
 
     assert result == {"status": "fallback", "reason": "Cannot reach the iAI gateway", "fineCuts": False}
-    assert states(client, path) == {}
+    state = next(iter(states(client, path).values()))
+    assert (state["status"], state["fineCuts"]) == ("fallback", False)
 
 
 def test_editing_the_text_makes_the_alignment_stale_and_blocks_fine_cuts(client, gateway, tmp_path):
@@ -150,3 +151,16 @@ def test_validate_keeps_whitespace_flexible_but_text_exact():
     assert [w["from"] for w in alignment.validate("a   b", words, 2, 0)] == [0, 4]
     with pytest.raises(alignment.Rejected):
         alignment.validate("a B", words, 2, 0)
+
+
+def test_punctuation_the_aligner_dropped_does_not_reject_exact_words():
+    words = [{"word": "Hello", "start": 0, "end": 1}, {"word": "world", "start": 1, "end": 2}]
+    assert [w["from"] for w in alignment.validate("Hello, world!", words, 2, 0)] == [0, 7]
+    with pytest.raises(alignment.Rejected):
+        alignment.validate("Hello, worlds!", words, 2, 0)
+
+
+def test_a_cue_never_aligned_reports_static_only(client, tmp_path):
+    path, _ = cue_project(client, tmp_path)
+    state = next(iter(states(client, path).values()))
+    assert (state["status"], state["fineCuts"]) == ("fallback", False)
