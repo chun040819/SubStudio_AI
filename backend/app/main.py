@@ -771,10 +771,10 @@ def _job_steps(
     resume_step: str | None = None,
     scope: str | None = None,
 ) -> list[Step]:
-    if isinstance(request, AnalyzeVisualJob):
-        return frames.steps(settings, store, project_id, request.params)
     if not isinstance(request, RenderJob) and isinstance(gateway, IAIGateway):
         gateway = gateway.for_project(project_ai.ProjectAI(store.ai_database(project_id), settings))
+    if isinstance(request, AnalyzeVisualJob):
+        return frames.steps(settings, store, gateway, project_id, request.params)
     if isinstance(request, GenerateJob):
         return generate.steps(settings, store, gateway, project_id, request.params, resume_step, scope)
     if isinstance(request, TranslateJob):
@@ -788,6 +788,8 @@ def _job_dependency(request: JobRequest, settings: Settings) -> str:
     dependencies = []
     if isinstance(request, GenerateJob):
         dependencies.extend((settings.api_base_url, settings.asr_model))
+    if isinstance(request, AnalyzeVisualJob) and request.params.observe:
+        dependencies.extend((settings.api_base_url, settings.vision_model))
     if isinstance(request, (TranslateJob, PolishJob)) or (
         isinstance(request, GenerateJob) and request.params.target
     ):
@@ -797,9 +799,14 @@ def _job_dependency(request: JobRequest, settings: Settings) -> str:
 
 def _job_settings(settings: Settings, gateway: AIGateway) -> Settings:
     if isinstance(gateway, IAIGateway):
-        return replace(settings, asr_model=gateway.asr_model, llm_model=gateway.translation_model)
+        return replace(
+            settings, asr_model=gateway.asr_model, llm_model=gateway.translation_model, vision_model=gateway.vision_model,
+        )
     registry = providers.ProviderRegistry(settings)
-    return replace(settings, asr_model=registry.model("asr"), llm_model=registry.model("translation"))
+    return replace(
+        settings, asr_model=registry.model("asr"), llm_model=registry.model("translation"),
+        vision_model=registry.model("vision"),
+    )
 
 
 @app.post("/api/projects/{project_id}/jobs", status_code=202)
@@ -876,6 +883,15 @@ def browse_frames(
 @app.get("/api/projects/{project_id}/frames/{frame_id}/image")
 def frame_image(project_id: str, frame_id: str, store: ProjectStore = Depends(get_store)) -> FileResponse:
     return FileResponse(frames.image(store, project_id, frame_id), media_type="image/jpeg")
+
+
+@app.get("/api/projects/{project_id}/evidence/{evidence_id}")
+def read_evidence(
+    project_id: str, evidence_id: str,
+    settings: Settings = Depends(get_settings), store: ProjectStore = Depends(get_store),
+) -> dict:
+    """Text and context read from one slide, with regions only where reported and the fallback used, if any."""
+    return frames.read_evidence(settings, store, project_id, evidence_id)
 
 
 @app.get("/api/projects/{project_id}/video")

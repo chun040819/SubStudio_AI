@@ -30,6 +30,10 @@ class GatewayError(Exception):
         """True when the same request may well succeed a moment later."""
 
 
+class ConsentDenied(GatewayError):
+    """The Project has not allowed this data type to go to this destination."""
+
+
 _REJECTED = "The iAI gateway rejected the API key"
 _UNREACHABLE = "Cannot reach the iAI gateway; check the network and API_BASE_URL"
 _NO_KEY = "API_KEY is not set in .env"
@@ -119,6 +123,14 @@ class AIGateway(Protocol):
 
     def record_cache_hit(self, task: Literal["asr", "translation"]) -> None: ...
 
+    def describe_image(self, image: Path, system: str, user: str, before_request: Callable[[], None]) -> str:
+        """The vision model's reply about one JPEG; untrusted, not checked to be JSON."""
+        ...
+
+    def ocr_image(self, image: Path, before_request: Callable[[], None]) -> str:
+        """Dedicated OCR of one JPEG as `{"texts": [...]}`; raises GatewayError when no OCR service is available."""
+        ...
+
     def complete_json(self, system: str, user: str, before_request: Callable[[], None]) -> str:
         """The LLM's reply, asked for as a JSON object; not checked to be one."""
         ...
@@ -138,6 +150,7 @@ class IAIGateway:
         self.asr_model = registry.model("asr")
         self.translation_model = registry.model("translation")
         self.alignment_model = registry.model("alignment")
+        self.vision_model = registry.model("vision")
 
     def check_key(self) -> KeyStatus:
         if not self._settings.api_key:
@@ -235,6 +248,42 @@ class IAIGateway:
             before_request()
             time.sleep(self._settings.retry_delay_sec * 2**attempt)
         raise AssertionError("LLM attempts exhausted")
+
+    def describe_image(self, image: Path, system: str, user: str, before_request: Callable[[], None]) -> str:
+        from app.project_ai import Destination, record_tokens
+
+        if not self._settings.api_key:
+            raise GatewayError(_NO_KEY)
+        scope = self._scope()
+        destination = Destination(self._settings.api_base_url, self.vision_model)
+        url = "data:image/jpeg;base64," + base64.b64encode(image.read_bytes()).decode()
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": [
+                {"type": "text", "text": user}, {"type": "image_url", "image_url": {"url": url}},
+            ]},
+        ]
+        for attempt in range(3):
+            before_request()
+            try:
+                with scope.request("vision", destination, "images", frames=1) as (admit, usage):
+                    with self._client(timeout=120, max_retries=0, admit=admit) as client:
+                        response = client.chat.completions.create(
+                            model=self.vision_model, messages=messages, temperature=0,
+                        )
+                    record_tokens(usage, response.usage.model_dump() if response.usage else None)
+                    return response.choices[0].message.content or ""
+            except APIError as error:
+                failure = _failure(error)
+                if attempt == 2 or not failure.retryable:
+                    raise failure from None
+            before_request()
+            time.sleep(self._settings.retry_delay_sec * 2**attempt)
+        raise AssertionError("Vision attempts exhausted")
+
+    def ocr_image(self, image: Path, before_request: Callable[[], None]) -> str:
+        # No OCR service is selected or verified (docs/p1/PLAN.md); never fall back to another provider.
+        raise GatewayError("No OCR service is configured")
 
     def probe(self, model: str, capability: str) -> ProbeOutcome:
         if not self._settings.api_key:

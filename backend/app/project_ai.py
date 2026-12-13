@@ -13,7 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from app import projectdb, providers
 from app.config import Settings
-from app.gateway import GatewayError
+from app.gateway import ConsentDenied, GatewayError
 
 DataType = Literal["audio", "subtitleText", "ocrText", "images"]
 _LOG = logging.getLogger(__name__)
@@ -73,7 +73,7 @@ class ProjectAI:
             granted = projectdb.ai_grants(self.database).get(destination.id, [])
             for kind in kinds:
                 if kind not in granted:
-                    raise GatewayError(f"Allow {kind} for {destination.model} in this Project's AI permissions")
+                    raise ConsentDenied(f"Allow {kind} for {destination.model} in this Project's AI permissions")
 
     @contextmanager
     def request(
