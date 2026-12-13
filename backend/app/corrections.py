@@ -250,7 +250,11 @@ def grade(
 
     term = _term_match(ctx.terms, original, replacement)
     if term is not None:
-        corroborated = True
+        # The Glossary may be why the pronunciation was plausible; it then cannot also be the independent witness.
+        if _similarity(original, replacement) >= SIMILAR:
+            corroborated = True
+        else:
+            partial = True
         sources.append({"kind": "glossary", "termId": term["id"], "canonical": term["canonical"]})
     for neighbour in ctx.neighbours:
         if _mentions(neighbour["text"], replacement):

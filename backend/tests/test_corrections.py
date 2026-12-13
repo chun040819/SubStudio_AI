@@ -229,3 +229,14 @@ def test_generation_can_offer_correction_and_skipping_it_changes_nothing(client,
     skipped = client.post(f"{url}/jobs", json={"type": "generate", "params": {}})
     wait_for_job(client, f"/api/jobs/{skipped.json()['jobId']}", "done")
     assert candidates(client, url) == [] and gateway.llm_requests == []
+
+
+def test_a_glossary_variant_alone_is_not_independent_corroboration(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(1, 3, "我們用蘿拉微調")])
+    cue_id = cue_ids(client, url)[0]
+    entry = {"canonical": "LoRA", "aliases": [], "variants": ["蘿拉"], "language": "zh", "domain": "ml", "note": ""}
+    assert client.put(f"{url}/glossary", json={"entries": [entry]}).status_code == 200
+
+    [item] = propose(client, gateway, url, {cue_id: [("蘿拉", "LoRA", "")]})
+
+    assert item["grade"] == "Moderate" and item["sources"][0]["kind"] == "glossary"
