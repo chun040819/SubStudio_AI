@@ -934,9 +934,7 @@ class Drafts:
                     for cue in project["cues"]
                 ]
                 _write_cues(db, revision, {**project, "targetLang": translated["targetLang"]}, cues)
-            elif stale := {
-                entry["cueId"] for entry in preview["cueSync"] if entry["segmentationChanged"] and entry["translation"]
-            }:
+            elif stale := _resegmented_translations(project, preview):
                 # Resegmented text no longer matches its Translation: flag it, never replace it.
                 cues = [{**cue, "translationStale": True} if cue["id"] in stale else cue for cue in project["cues"]]
                 _write_cues(db, revision, project, cues)
@@ -955,6 +953,13 @@ class Drafts:
 
 
 _TRANSLATION_FIELDS = ("translation", "translationEdited", "translationStale")
+
+
+def _resegmented_translations(project: dict, preview: dict) -> set[str]:
+    duration = project["video"]["durationSec"]
+    before, after = (timeline.Timeline(duration, preview[key]) for key in ("beforeCutIntervals", "cutIntervals"))
+    translated = [cue for cue in project.get("cues", []) if cue.get("translation") is not None]
+    return cuesync.resegmented(translated, before, after)
 
 
 def _translation_target(db: sqlite3.Connection, revision: str) -> str | None:

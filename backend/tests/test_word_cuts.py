@@ -6,7 +6,7 @@ from random import Random
 from app import cuesync, timeline
 from tests.media_fixtures import long_video
 from tests.project_api import update_project
-from tests.test_cue_sync import synced
+from tests.test_cue_sync import TEXT as STORED_TEXT, WORDS, cue as stored_cue, project_with, synced
 from tests.test_projects import upload
 from tests.test_timeline import apply, micros, undo
 
@@ -150,3 +150,27 @@ def test_no_retained_speech_is_lost_or_duplicated():
         assert all(
             left["preview"]["endUs"] <= right["preview"]["startUs"] for left, right in pairwise(entry["parts"])
         ), cuts
+
+
+def test_protected_text_reaching_into_removed_space_needs_review(client, settings, tmp_path):
+    protected = {"id": "p1", "cueId": "b", "row": 0, "start": 6, "end": 11, "text": "beta ", "hash": "x",
+                 "flagged": False}
+    url, _ = project_with(client, settings, tmp_path, [
+        stored_cue("b", 20, 24, STORED_TEXT, words=WORDS, protectedRanges=[protected]),
+    ])
+    apply(client, url, "remove", [micros(22, 24)], timeBase="source")
+    entry = synced(client, url)["b"]
+    assert entry["review"] and entry["reasons"] == ["PROTECTED_TEXT_CUT"]
+
+
+def test_an_unrelated_cut_leaves_a_fixed_translation_fresh(client, gateway, tmp_path):
+    url, _ = aligned_project(client, gateway, tmp_path, translation="甲乙丙丁")
+    apply(client, url, "remove", [micros(22, 23)], timeBase="source")
+    cue = client.get(url).json()["cues"][0]
+    assert cue["translationStale"]
+    update_project(client, url, json={"cues": [{**cue, "translation": "甲乙丁", "translationStale": False}]})
+    assert client.get(url).json()["cues"][0]["translationStale"] is False
+
+    apply(client, url, "remove", [micros(0, 5)], timeBase="source")
+
+    assert client.get(url).json()["cues"][0]["translationStale"] is False

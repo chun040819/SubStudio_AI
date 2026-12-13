@@ -24,8 +24,8 @@ class Word:
 
     text_start: int
     text_end: int
-    chunk_start: int
-    chunk_end: int
+    span_start: int
+    span_end: int
     start: int
     end: int
 
@@ -34,7 +34,7 @@ def _us(seconds: float) -> int:
     return round(seconds * MICROSECONDS)
 
 
-def _chunk_start(text: str, after: int, word: int) -> int:
+def _span_start(text: str, after: int, word: int) -> int:
     """Where the text between two words stops belonging to the earlier one."""
     for index in range(word - 1, after - 1, -1):
         if text[index].isspace():
@@ -45,7 +45,7 @@ def _chunk_start(text: str, after: int, word: int) -> int:
 def _words(cue: dict) -> list[Word] | None:
     """The Cue's words, or None unless they reliably spell its text in order.
 
-    The chunks of the returned words partition the whole text, so keeping or
+    The text spans of the returned words partition the whole text, so keeping or
     dropping words keeps or drops each character exactly once.
     """
     words, text = analysis.timed_words(cue), cue["text"]
@@ -68,16 +68,16 @@ def _words(cue: dict) -> list[Word] | None:
         found = text.find(word["text"], position)
         if start >= end or found < 0 or not all(map(analysis.skippable, text[position:found])):
             return None
-        chunk = _chunk_start(text, position, found) if found_words else 0
+        span = _span_start(text, position, found) if found_words else 0
         position = found + len(word["text"])
         previous = end
-        found_words.append((found, position, chunk, start, end))
+        found_words.append((found, position, span, start, end))
     if not all(map(analysis.skippable, text[position:])):
         return None
-    ends = [chunk for _, _, chunk, _, _ in found_words[1:]] + [len(text)]
+    ends = [span for _, _, span, _, _ in found_words[1:]] + [len(text)]
     return [
-        Word(found, stop, chunk, chunk_end, start, end)
-        for (found, stop, chunk, start, end), chunk_end in zip(found_words, ends)
+        Word(found, stop, span, span_end, start, end)
+        for (found, stop, span, start, end), span_end in zip(found_words, ends)
     ]
 
 
@@ -92,10 +92,15 @@ def _times(edl: Timeline, start: int, end: int) -> dict:
     }
 
 
+def _raw(text: str, run: list[Word]) -> str:
+    """The stretch of Cue text, spacing included, that a run of words owns."""
+    return text[run[0].span_start:run[-1].span_end]
+
+
 def _part(edl: Timeline, text: str, words: list[Word], start: int, end: int) -> dict:
     """One continuous stretch of retained text, its words placed in both time bases."""
-    raw = text[words[0].chunk_start:words[-1].chunk_end] if words else text
-    offset = (words[0].chunk_start if words else 0) + len(raw) - len(raw.lstrip())
+    raw = _raw(text, words) if words else text
+    offset = (words[0].span_start if words else 0) + len(raw) - len(raw.lstrip())
     return {
         "text": raw.strip(),
         **_times(edl, start, end),
@@ -138,18 +143,19 @@ def _runs(words: list[Word], kept: list[Interval]) -> list[list[Word]]:
 
 def _shift(ranges: list[dict], text: str, runs: list[list[Word]]) -> list[dict] | None:
     """Protected ranges placed in the surviving text, or None if a cut removed part of one."""
-    raws = [text[run[0].chunk_start:run[-1].chunk_end] for run in runs]
+    raws = [_raw(text, run) for run in runs]
     joined = "".join(raws)
     offset = len(joined.lstrip()) - len(joined)
     placed = [p for p in ranges if p["flagged"]]
     for run, raw in zip(runs, raws):
-        first, last = run[0].chunk_start, run[-1].chunk_end
+        first, last = run[0].span_start, run[-1].span_end
         placed += [
             {**p, "start": p["start"] - first + offset, "end": p["end"] - first + offset}
             for p in ranges if not p["flagged"] and first <= p["start"] and p["end"] <= last
         ]
         offset += len(raw)
-    if len(placed) != len(ranges):
+    length = len(joined.strip())
+    if len(placed) != len(ranges) or any(not p["flagged"] and not 0 <= p["start"] <= p["end"] <= length for p in placed):
         return None
     by_id = {p["id"]: p for p in placed}
     return [by_id[p["id"]] for p in ranges]
@@ -184,7 +190,7 @@ def sync_cue(cue: dict, edl: Timeline) -> dict:
     if not runs:
         return _entry(cue, edl, "removed", start, end, text=None, reasons=[], ranges=[])
 
-    text = "".join(cue["text"][run[0].chunk_start:run[-1].chunk_end] for run in runs).strip()
+    text = "".join(_raw(cue["text"], run) for run in runs).strip()
     changed = text != cue["text"].strip()
     start, end = (runs[0][0].start, runs[-1][-1].end) if changed else hull
     shifted = _shift(ranges, cue["text"], runs) if changed else ranges
@@ -200,6 +206,14 @@ def sync_cue(cue: dict, edl: Timeline) -> dict:
 
 def sync(cues: list[dict], edl: Timeline) -> list[dict]:
     return [sync_cue(cue, edl) for cue in cues]
+
+
+def resegmented(cues: list[dict], before: Timeline, after: Timeline) -> set[str]:
+    """Cues whose surviving text `after` newly cuts down, so their Translation no longer matches."""
+    return {
+        new["cueId"] for new, old in zip(sync(cues, after), sync(cues, before))
+        if new["segmentationChanged"] and new["text"] != old["text"]
+    }
 
 
 def changed_entries(cues: list[dict], before: Timeline, after: Timeline) -> list[dict]:
