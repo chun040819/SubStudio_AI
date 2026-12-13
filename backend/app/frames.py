@@ -68,7 +68,7 @@ class FrameNotFound(Exception):
     pass
 
 
-def _database(store: ProjectStore, project_id: str) -> Path:
+def database(store: ProjectStore, project_id: str) -> Path:
     folder = store.folder(project_id)
     path = project_path(folder, migration.DATABASE)
     if not path.is_file():
@@ -76,7 +76,7 @@ def _database(store: ProjectStore, project_id: str) -> Path:
     return path
 
 
-def _connect(path: Path) -> sqlite3.Connection:
+def connect(path: Path) -> sqlite3.Connection:
     db = sqlite3.connect(path, timeout=30, isolation_level=None)
     for statement in _SCHEMA:
         db.execute(statement)
@@ -138,7 +138,7 @@ def steps(
     _check_cues(project, params)
     folder = store.folder(project_id)
     source = source_path(folder, project["video"]["file"])
-    database = _database(store, project_id)
+    db_path = database(store, project_id)
 
     def plan_step(report: Report) -> None:
         if report.saved("plan") is not None:
@@ -155,7 +155,7 @@ def steps(
         batches = [times[i : i + BATCH] for i in range(0, len(times), BATCH)]
         images = project_path(folder, "frames")
         images.mkdir(exist_ok=True)
-        with closing(_connect(database)) as db:
+        with closing(connect(db_path)) as db:
             for done, batch in enumerate(batches, start=1):
                 report.check()
                 key = f"batch:{done}"
@@ -170,7 +170,7 @@ def steps(
         model = registry.model("vision")
         verified = registry.describe("vision")["capabilities"].get("images", {}).get("status")
         skipped = f"{model} is verified not to accept images" if verified == "unsupported" else ""
-        with closing(_connect(database)) as db:
+        with closing(connect(db_path)) as db:
             todo = evidence.pending(db, params.startUs, params.endUs or 2**62)
             failures: list[str] = []
             for done, (slide_id, image_name) in enumerate(todo, start=1):
@@ -252,7 +252,7 @@ def _sorted_reasons(reasons: set[str]) -> list[str]:
     return sorted(reasons, key=_ORDER.index)
 
 
-def _link(project_id: str, us: int) -> dict:
+def playback_link(project_id: str, us: int) -> dict:
     return {"url": f"/api/projects/{project_id}/video", "startUs": us, "fragment": f"t={us / 1_000_000:g}"}
 
 
@@ -260,8 +260,8 @@ def browse(store: ProjectStore, project_id: str, start_us: int | None, end_us: i
     """Frames with Source Time in [start_us, end_us), their slides, and links to play the source."""
     if start_us is not None and end_us is not None and end_us <= start_us:
         raise InvalidFrameRequest("endUs must be after startUs")
-    database = _database(store, project_id)
-    with closing(_connect(database)) as db:
+    db_path = database(store, project_id)
+    with closing(connect(db_path)) as db:
         rows = db.execute(
             "select id, sourceUs, reasons, cueIds, slideId from frame "
             "where sourceUs >= ? and sourceUs < ? order by sourceUs",
@@ -271,7 +271,7 @@ def browse(store: ProjectStore, project_id: str, start_us: int | None, end_us: i
     items = [
         {
             "id": frame_id, "sourceUs": us, "reasons": json.loads(reasons), "cueIds": json.loads(cue_ids),
-            "slideId": slide_id, "imageUrl": f"{base}/frames/{frame_id}/image", "playback": _link(project_id, us),
+            "slideId": slide_id, "imageUrl": f"{base}/frames/{frame_id}/image", "playback": playback_link(project_id, us),
         }
         for frame_id, us, reasons, cue_ids, slide_id in rows
     ]
@@ -286,8 +286,8 @@ def browse(store: ProjectStore, project_id: str, start_us: int | None, end_us: i
 
 
 def image(store: ProjectStore, project_id: str, frame_id: str) -> Path:
-    database = _database(store, project_id)
-    with closing(_connect(database)) as db:
+    db_path = database(store, project_id)
+    with closing(connect(db_path)) as db:
         row = db.execute(
             "select slide.image from frame join slide on slide.id = frame.slideId where frame.id = ?", (frame_id,),
         ).fetchone()
@@ -302,8 +302,8 @@ def image(store: ProjectStore, project_id: str, frame_id: str) -> Path:
 def read_evidence(settings: Settings, store: ProjectStore, project_id: str, evidence_id: str) -> dict:
     """What was read from one slide, every time it was shown, and how far to trust the reading."""
     slide_id = evidence.slide_of(evidence_id)
-    database = _database(store, project_id)
-    with closing(_connect(database)) as db:
+    db_path = database(store, project_id)
+    with closing(connect(db_path)) as db:
         observation = evidence.read(db, slide_id) if slide_id else None
         rows = db.execute(
             "select id, sourceUs from frame where slideId = ? order by sourceUs", (slide_id,),
@@ -320,6 +320,6 @@ def read_evidence(settings: Settings, store: ProjectStore, project_id: str, evid
         "visionImages": images,
         "imageUrl": f"{base}/frames/{rows[0][0]}/image",
         "occurrences": [
-            {"frameId": frame_id, "sourceUs": us, "playback": _link(project_id, us)} for frame_id, us in rows
+            {"frameId": frame_id, "sourceUs": us, "playback": playback_link(project_id, us)} for frame_id, us in rows
         ],
     }

@@ -9,7 +9,7 @@ ever edits a Cue. The grade comes from the checks, never from anything the
 model says about its own certainty.
 
 Grades: Strong (plausible pronunciation and independent corroboration), Moderate
-(partial contextual support), Weak (unsupported or conflicting; inspect only),
+(partial contextual support), Weak (unsupported or conflicting; status `inspect`, not acceptable),
 Rejected (violates speech fidelity; blocked).
 """
 
@@ -45,7 +45,8 @@ SIMILAR = 0.5
 NEAR_MISS = 0.6
 GRADES = ("Strong", "Moderate", "Weak", "Rejected")
 TYPES = ("term", "name", "homophone", "number", "other")
-STATUSES = ("pending", "accepted", "rejected", "blocked")
+_STATUS_OF = {"Strong": "pending", "Moderate": "pending", "Weak": "inspect", "Rejected": "blocked"}
+STATUSES = ("pending", "inspect", "accepted", "rejected", "blocked")
 
 _SCHEMA = (
     """create table if not exists candidate (
@@ -128,7 +129,7 @@ def _hash(text: str) -> str:
 
 
 def _connect(path: Path) -> sqlite3.Connection:
-    db = frames._connect(path)
+    db = frames.connect(path)
     for statement in _SCHEMA:
         db.execute(statement)
     return db
@@ -196,7 +197,7 @@ def _source(project_id: str, item: dict, kind: str, matched: str, same_scene: bo
         "kind": "frame", "frameId": item["frameId"], "slideId": item["slideId"], "evidenceId": f"e_{item['slideId']}",
         "sourceUs": item["sourceUs"], "sameScene": same_scene, "matched": matched, "excerpt": kind,
         "region": region, "observation": item["observation"],
-        "playback": frames._link(project_id, item["sourceUs"]),
+        "playback": frames.playback_link(project_id, item["sourceUs"]),
     }
 
 
@@ -340,7 +341,7 @@ def steps(
     check(store, project_id, params)
 
     def database() -> Path:
-        return frames._database(store, project_id)
+        return frames.database(store, project_id)
 
     def summarise(report: Report) -> StepResult:
         saved = report.saved("summary")
@@ -460,7 +461,7 @@ def _store(db, project_id: str, batch: list[str], contexts: dict[str, Context], 
                 continue  # unanswered: keep what is there
             ctx = contexts[cue_id]
             cue = ctx.cue
-            db.execute("delete from candidate where cueId = ? and status in ('pending', 'blocked')", (cue_id,))
+            db.execute("delete from candidate where cueId = ? and status in ('pending', 'inspect', 'blocked')", (cue_id,))
             taken: list[tuple[int, int]] = []
             for proposal in proposals[cue_id]:
                 start = cue["text"].find(proposal["original"])
@@ -482,7 +483,7 @@ def _store(db, project_id: str, batch: list[str], contexts: dict[str, Context], 
                         f"k_{secrets.token_hex(6)}", cue_id, start, end, proposal["original"], proposal["replacement"],
                         proposal["type"], level, json.dumps(reasons, ensure_ascii=False),
                         json.dumps(sources, ensure_ascii=False), _hash(cue["text"]),
-                        "blocked" if level == "Rejected" else "pending", time.time(),
+                        _STATUS_OF[level], time.time(),
                     ),
                 )
                 made += 1
@@ -509,7 +510,7 @@ def list_candidates(
         raise InvalidCorrectionRequest("endUs must be after startUs")
     project = store.read(project_id)
     cues = {cue["id"]: cue for cue in project.get("cues") or []}
-    with closing(_connect(frames._database(store, project_id))) as db:
+    with closing(_connect(frames.database(store, project_id))) as db:
         rows = db.execute(
             "select id, cueId, start, end, original, replacement, type, grade, reasons, sources, baseHash, status "
             "from candidate order by createdAt, rowid"

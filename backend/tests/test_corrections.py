@@ -118,7 +118,8 @@ def test_cross_scene_evidence_for_a_plausible_word_is_downweighted_to_weak(clien
 
     [item] = propose(client, gateway, url, {cue_id: [("Laura", "LoRA", "")]})
 
-    assert item["grade"] == "Weak" and item["reasons"][-1] == "The only evidence is from another scene"
+    assert item["grade"] == "Weak" and item["status"] == "inspect"  # inspect only, never acceptable
+    assert item["reasons"][-1] == "The only evidence is from another scene"
     assert all(s["sameScene"] is False for s in item["sources"])
 
 

@@ -899,7 +899,7 @@ def list_candidates(
     project_id: str,
     grade: Literal["Strong", "Moderate", "Weak", "Rejected"] | None = None,
     type: Literal["term", "name", "homophone", "number", "other"] | None = None,
-    status: Literal["pending", "accepted", "rejected", "blocked"] | None = None,
+    status: Literal["pending", "inspect", "accepted", "rejected", "blocked"] | None = None,
     startUs: Annotated[int | None, Query(ge=0)] = None,
     endUs: Annotated[int | None, Query(ge=0)] = None,
     store: ProjectStore = Depends(get_store),
