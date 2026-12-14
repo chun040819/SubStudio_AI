@@ -417,3 +417,110 @@ def test_a_rejected_suggestion_returns_only_with_stronger_evidence(client, gatew
     correct(client, url, cueIds=[ids[1]])
     [again] = [i for i in candidates(client, url, status="pending") if i["cueId"] == ids[1]]
     assert again["grade"] == "Strong" and again["reasons"][0] == "Rejected earlier, but the evidence is stronger now"
+
+
+# --- protect and undo reviewed corrections (p1-expansion #22) ----------------------------------
+
+
+def undo(client, url, candidate_id):
+    return client.post(f"{url}/candidates/{candidate_id}/undo", headers={"If-Match": client.get(url).headers["ETag"]})
+
+
+def test_accepting_protects_the_words_and_a_second_correction_beside_them_survives_reopen(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(0, 1, "LoRA is a cheap model"), (1, 3, "Laura makes the modle small")])
+    ids = cue_ids(client, url)
+    first, second = propose(client, gateway, url, {ids[1]: [("Laura", "LoRA", ""), ("modle", "model", "")]})
+    assert review(client, url, "accept", [first["id"]]).status_code == 200
+
+    cue = client.get(url).json()["cues"][1]
+    assert cue["text"] == "LoRA makes the modle small"
+    [locked] = cue["protectedRanges"]
+    assert (locked["start"], locked["end"], locked["text"]) == (0, 4, "LoRA") and locked["source"] == "correction"
+    [open_one] = [i for i in candidates(client, url) if i["status"] in ("pending", "inspect")]
+    assert open_one["id"] == second["id"] and open_one["stale"] is False and open_one["range"] == {"start": 15, "end": 20}
+
+    # A rerun cannot touch the locked words, but may still fix the one beside them.
+    gateway.llm_script = [SUMMARY, reply(**{ids[1]: [("LoRA", "Laura", ""), ("modle", "model", "")]})]
+    correct(client, url, cueIds=[ids[1]])
+    fresh = {(i["original"], i["status"]) for i in candidates(client, url) if i["cueId"] == ids[1] and i["status"] != "accepted"}
+    assert ("LoRA", "blocked") in fresh and ("modle", "pending") in fresh
+
+    reopened = client.get(url).json()["cues"][1]  # persisted, not just in memory
+    assert reopened["text"] == "LoRA makes the modle small" and reopened["protectedRanges"][0]["text"] == "LoRA"
+
+
+def test_unrelated_transformer_slide_cannot_justify_correcting_laura(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(1, 3, "we adapt with Laura")])
+    cue_id = cue_ids(client, url)[0]
+    observed(client, gateway, url, {"texts": [{"text": "Transformer"}], "context": "Attention layers."}, CHART)
+
+    [item] = propose(client, gateway, url, {cue_id: [("Laura", "Transformer", "On the slide")]})
+
+    assert item["grade"] == "Rejected" and item["status"] == "blocked"
+    assert review(client, url, "accept", [item["id"]]).status_code == 422
+    assert texts(client, url) == ["we adapt with Laura"]
+
+
+def test_an_unsupported_insertion_blocks_a_whole_batch(client, gateway, tmp_path):
+    url, ids, (first, _, _) = three_candidates(client, gateway, tmp_path)
+    before = texts(client, url)
+    (tmp_path / "c").mkdir()
+    other = project_with_slides(client, tmp_path / "c", cues=[(7, 9, "an unrelated spoken sentence")])
+    observed(client, gateway, other, LORA, CHART)
+    [bad] = propose(client, gateway, other, {cue_ids(client, other)[0]: [("sentence", "LoRA", "")]})
+    assert bad["status"] == "blocked"
+    assert review(client, other, "accept", [bad["id"]]).status_code == 422
+    assert texts(client, url) == before and first["status"] == "pending"
+
+
+def test_undo_restores_one_correction_and_keeps_later_edits(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(0, 1, "LoRA is a cheap model"), (1, 3, "Laura makes the modle small")])
+    ids = cue_ids(client, url)
+    first, second = propose(client, gateway, url, {ids[1]: [("Laura", "LoRA", ""), ("modle", "model", "")]})
+    assert review(client, url, "accept", [first["id"], second["id"]]).status_code == 200
+    assert texts(client, url)[1] == "LoRA makes the model small"
+
+    cues = client.get(url).json()["cues"]  # a later hand edit elsewhere in the same Cue
+    cues[1] = {**cues[1], "text": cues[1]["text"] + " today"}
+    assert client.put(url, json={"cues": cues}, headers={"If-Match": client.get(url).headers["ETag"]}).status_code == 200
+
+    undone = undo(client, url, first["id"])
+    assert undone.status_code == 200, undone.text
+    assert texts(client, url)[1] == "Laura makes the model small today"  # only the one correction went back
+    assert {i["id"]: i["status"] for i in candidates(client, url)} == {first["id"]: "undone", second["id"]: "accepted"}
+    assert [p["text"] for p in client.get(url).json()["cues"][1]["protectedRanges"]] == ["model"]
+    assert undo(client, url, first["id"]).status_code == 409  # already undone
+
+
+def test_undo_never_overwrites_words_edited_by_hand(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(0, 1, "LoRA is cheap"), (1, 3, "we use Laura here")])
+    ids = cue_ids(client, url)
+    [item] = propose(client, gateway, url, {ids[1]: [("Laura", "LoRA", "")]})
+    assert review(client, url, "accept", [item["id"]]).status_code == 200
+
+    cues = client.get(url).json()["cues"]
+    cues[1] = {**cues[1], "text": "we use LoRA-X here", "protectedRanges": []}
+    assert client.put(url, json={"cues": cues}, headers={"If-Match": client.get(url).headers["ETag"]}).status_code == 200
+
+    response = undo(client, url, item["id"])
+
+    assert response.status_code == 409 and texts(client, url)[1] == "we use LoRA-X here"
+    assert candidates(client, url)[0]["status"] == "accepted"
+
+
+def test_undo_after_unlocking_works_only_when_the_words_are_unambiguous(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[(0, 1, "LoRA is cheap"), (1, 3, "we use Laura here")])
+    ids = cue_ids(client, url)
+    [item] = propose(client, gateway, url, {ids[1]: [("Laura", "LoRA", "")]})
+    assert review(client, url, "accept", [item["id"]]).status_code == 200
+    [lock] = client.get(url).json()["cues"][1]["protectedRanges"]
+    unlocked = client.delete(f"{url}/cues/{ids[1]}/protections/{lock['id']}", headers={"If-Match": client.get(url).headers["ETag"]})
+    assert unlocked.status_code == 200, unlocked.text
+
+    assert undo(client, url, item["id"]).status_code == 200
+    assert texts(client, url)[1] == "we use Laura here"
+
+    # Undone and untouched since: the same suggestion stays suppressed.
+    gateway.llm_script = [SUMMARY, reply(**{ids[1]: [("Laura", "LoRA", "")]})]
+    correct(client, url, cueIds=[ids[1]])
+    assert not [i for i in candidates(client, url) if i["status"] == "pending"]

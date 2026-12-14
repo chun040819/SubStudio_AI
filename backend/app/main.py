@@ -927,6 +927,21 @@ def review_candidates(
         return _with_etag(response, corrections.review(store, project_id, decision, expected))
 
 
+@app.post("/api/projects/{project_id}/candidates/{candidate_id}/undo")
+def undo_candidate(
+    project_id: str,
+    candidate_id: str,
+    response: Response,
+    if_match: Annotated[str | None, Header()] = None,
+    store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    """Restore the original words of one accepted correction without touching later edits."""
+    with runner.idle(project_id):
+        expected = _expected_revision(store.read(project_id), if_match)
+        return _with_etag(response, corrections.undo(store, project_id, candidate_id, expected))
+
+
 class GlossaryBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

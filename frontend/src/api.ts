@@ -125,7 +125,7 @@ export const isProjectLocked = (project: Project) => isRunning(project) && !proj
 export type PolishSuggestions = Record<string, { original: string; text: string }>
 export type CandidateGrade = 'Strong' | 'Moderate' | 'Weak' | 'Rejected'
 export type CandidateType = 'term' | 'name' | 'homophone' | 'number' | 'other'
-export type CandidateStatus = 'pending' | 'inspect' | 'accepted' | 'rejected' | 'blocked'
+export type CandidateStatus = 'pending' | 'inspect' | 'accepted' | 'rejected' | 'blocked' | 'undone'
 export type CandidateSource = {
   kind: 'frame' | 'glossary' | 'neighbour' | 'accepted'
   frameId?: string
@@ -428,6 +428,11 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'If-Match': `"${revisionId}"` },
       body: JSON.stringify(decision),
+    })).json(),
+  undoCandidate: async (id: string, candidateId: string, revisionId: string): Promise<Project> =>
+    (await request(`/api/projects/${id}/candidates/${candidateId}/undo`, {
+      method: 'POST',
+      headers: { 'If-Match': `"${revisionId}"` },
     })).json(),
   reviewPolish: async (id: string, action: PolishAction, suggestions: PolishSuggestions, revisionId: string): Promise<Project> =>
     (await request(`/api/projects/${id}/polish/review`, {
