@@ -14,7 +14,7 @@ from typing import Literal
 
 import regex
 
-from app import bilingual, semantics, style
+from app import bilingual, highlights, semantics, style
 from app.projects import ProjectStore
 
 IntensityName = Literal["off", "low", "medium", "high"]
@@ -56,7 +56,7 @@ SEMANTIC_STYLES: dict[str, dict] = {
     },
 }
 SHORT_CUE = 10  # non-space characters; at or below this a Cue is exempt from coverage targets
-MANUAL = "manual"
+MANUAL = highlights.MANUAL
 
 
 class InvalidSemanticStyleRequest(ValueError):
@@ -139,6 +139,25 @@ def _translated(annotations: list[dict], marks: dict[str, tuple[int, int]], tran
     ]
 
 
+def _spans(cue: dict, annotations: list[dict], choice: dict) -> list[dict]:
+    """One Cue's emphasis with every property resolved: manual range, manual Cue, semantic style, base style."""
+    if cue.get("plainCaption"):
+        return []
+    removed = highlights.removed_ranges(cue)
+    kept = [
+        a for a in annotations
+        if a["origin"] == MANUAL or not any(a["range"]["start"] < b and s < a["range"]["end"] for s, b in removed)
+    ]
+    chosen = select(cue["text"], [*kept, *highlights.manual_annotations(cue)], choice["semanticStyle"], choice["intensity"])
+    cue_locked = cue.get("highlightStyle") or {}
+    spans = []
+    for annotation in chosen:
+        locked = annotation.get("locked") or {}
+        properties, sources = highlights.resolve(locked, cue_locked, choice["emphasis"], choice["preset"])
+        spans.append({**annotation, "properties": properties, "sources": sources})
+    return spans
+
+
 def apply(
     store: ProjectStore, project_id: str, model: str, preset: str, semantic_style: str, intensity: str,
     highlight: str = "original", linked: bool = True,
@@ -161,7 +180,7 @@ def apply(
     items = []
     for item in analysed:
         cue = cues[item["cueId"]]
-        chosen = select(cue["text"], item["annotations"], semantic_style, intensity)
+        chosen = _spans(cue, item["annotations"], choice)
         entry = {
             "cueId": item["cueId"], "role": item["role"], "priority": item["priority"],
             "spans": chosen if highlight != "translation" else [], "validity": item["validity"],
@@ -179,4 +198,17 @@ def apply(
                 "status": link["status"] if link else ("unlinked" if translation else "none"),
             }
         items.append(entry)
+    seen = {item["cueId"] for item in items}
+    for cue in cues.values():  # manual choices on a Cue the model never analysed still show
+        if cue["id"] not in seen and (cue.get("highlights") or cue.get("highlightStyle")):
+            entry = {
+                "cueId": cue["id"], "role": "Normal", "priority": 0,
+                "spans": _spans(cue, [], choice) if highlight != "translation" else [],
+                "validity": {"status": "unanalysed", "reasons": []},
+            }
+            if highlight != "original":
+                entry["translationSpans"] = []
+                entry["translationValidity"] = {"status": "unlinked" if cue.get("translation") else "none"}
+            items.append(entry)
+    items.sort(key=lambda item: cues[item["cueId"]]["start"])
     return {**choice, "highlight": highlight, "linked": linked, "style": style.PRESETS[preset], "items": items}
