@@ -10,6 +10,7 @@ import { ExportMenu } from '@/components/ExportMenu'
 import { GenerateControl } from '@/components/GenerateControl'
 import { JobStatus } from '@/components/JobStatus'
 import { PolishControl } from '@/components/PolishControl'
+import { CorrectionReview } from '@/components/CorrectionReview'
 import { Preview } from '@/components/Preview'
 import { StylePanel } from '@/components/StylePanel'
 import { TranslateControl } from '@/components/TranslateControl'
@@ -114,6 +115,7 @@ export function Workspace({ project }: { project: Project }) {
           <ASRReview key={`asr-${project.id}`} project={project} locked={locked} />
           <TranslateControl project={project} draft={drafts.active} loadingDraft={drafts.busy} />
           <PolishControl key={project.id} project={project} locked={locked} />
+          <CorrectionReview key={`fix-${project.id}`} project={project} locked={locked} />
           <ExportMenu project={project} />
           <LanguageControl />
         </div>

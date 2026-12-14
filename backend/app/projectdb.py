@@ -391,10 +391,16 @@ def _copy_cues(db: sqlite3.Connection, source: str, target: str) -> None:
 
 def write_fields(
     path: Path, fields: dict, *, expected: str | None = None, actor: str = "system", kind: str = "edit",
+    within: Callable[[sqlite3.Connection], None] | None = None,
 ) -> None:
-    """Commit one grouped edit or update only non-revision metadata."""
+    """Commit one grouped edit or update only non-revision metadata.
+
+    `within` runs in the same transaction after the edit, so its writes commit or roll back with it.
+    """
     with _open(path, write=True) as db:
         _write_fields(db, fields, expected=expected, actor=actor, kind=kind)
+        if within is not None:
+            within(db)
 
 
 def _write_fields(

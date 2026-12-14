@@ -42,6 +42,7 @@ type State = {
   translate: (params: TranslateParams, draftId?: string) => Promise<void>
   polish: () => Promise<void>
   applyASRRun: (runId: string, decision: ASRApply, previewRevision: string) => Promise<void>
+  reviewCandidates: (decision: { action: 'accept' | 'reject'; candidateIds: string[]; edits?: Record<string, string> }) => Promise<boolean>
   reviewPolish: (action: PolishAction, suggestions: PolishSuggestions) => Promise<void>
   /** Burn the subtitles of the current Display Mode into an MP4. */
   render: () => Promise<void>
@@ -318,6 +319,32 @@ export const useStore = create<State>((set, get) => ({
     } catch (error) {
       await get().refresh()
       throw error
+    } finally {
+      set({ startingJob: false })
+    }
+  },
+  reviewCandidates: async (decision) => {
+    const current = get().current
+    if (!current || isProjectLocked(current) || get().startingJob) return false
+    set({ startingJob: true, error: null })
+    try {
+      if (get().saveState === 'failed') set({ saveState: 'saving' })
+      await get().flush()
+      const openProject = get().current
+      if (openProject?.id !== current.id || !openProject.revisionId || get().saveState !== 'saved') return false
+      const confirmCount = decision.action === 'accept' ? decision.candidateIds.length : undefined
+      const reviewed = await api.reviewCandidates(current.id, { ...decision, confirmCount }, openProject.revisionId)
+      if (get().current?.id === current.id) {
+        latestRefresh++
+        set({ current: reviewed })
+      }
+      return true
+    } catch (error) {
+      if (get().current?.id === current.id) {
+        await get().refresh()
+        if (get().current?.id === current.id) set({ error: message(error) })
+      }
+      return false
     } finally {
       set({ startingJob: false })
     }

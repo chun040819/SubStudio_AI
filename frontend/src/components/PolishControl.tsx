@@ -24,7 +24,7 @@ function cueDiff(original: string, suggested: string) {
   }
 }
 
-function CueDiff({ original, text }: { original: string; text: string }) {
+export function CueDiff({ original, text }: { original: string; text: string }) {
   const { t } = useI18n()
   const { prefix, removed, added, suffix } = cueDiff(original, text)
   return (

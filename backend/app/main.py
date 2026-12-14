@@ -62,6 +62,8 @@ app.add_exception_handler(asr_runs.InvalidSelection, _error(422))
 app.add_exception_handler(frames.InvalidFrameRequest, _error(422))
 app.add_exception_handler(frames.FrameNotFound, _error(404))
 app.add_exception_handler(corrections.InvalidCorrectionRequest, _error(422))
+app.add_exception_handler(corrections.CandidateNotFound, _error(404))
+app.add_exception_handler(corrections.ReviewConflict, _error(409))
 app.add_exception_handler(glossary.GlossaryConflict, _error(409))
 
 
@@ -908,6 +910,21 @@ def list_candidates(
     return corrections.list_candidates(
         store, project_id, grade=grade, type=type, status=status, start_us=startUs, end_us=endUs,
     )
+
+
+@app.post("/api/projects/{project_id}/candidates/review")
+def review_candidates(
+    project_id: str,
+    decision: corrections.Review,
+    response: Response,
+    if_match: Annotated[str | None, Header()] = None,
+    store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    """Accept (after exact-count confirmation) or reject chosen candidates. Accepting is one Undo."""
+    with runner.idle(project_id):
+        expected = _expected_revision(store.read(project_id), if_match)
+        return _with_etag(response, corrections.review(store, project_id, decision, expected))
 
 
 class GlossaryBody(BaseModel):
