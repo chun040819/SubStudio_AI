@@ -1,0 +1,143 @@
+"""Semantic Styles and emphasis intensity (p1-expansion #25).
+
+Annotations (semantics.py) say which words matter; this module decides how many of them
+a Cue shows and how they look. It reads the cached annotations only, so switching a
+Semantic Style, a base Preset or the intensity never reaches the model (ADR 0016).
+
+Per Cue, intensity permits 0/1/2/3 automatic spans with coverage targets of 0/15/30/50%
+of its text. Whole terms are never trimmed, so a short Cue or a single long term may
+exceed the target; the first pick is always allowed. Manual marks are kept exactly,
+outside those limits, and automatic spans never overlap them.
+"""
+
+from typing import Literal
+
+import regex
+
+from app import semantics, style
+from app.projects import ProjectStore
+
+IntensityName = Literal["off", "low", "medium", "high"]
+SemanticStyleName = Literal["minimal", "social", "educational", "business", "podcast"]
+
+DEFAULT_INTENSITY: IntensityName = "medium"
+DEFAULT_SEMANTIC_STYLE: SemanticStyleName = "minimal"
+
+# name: (automatic spans per Cue, coverage target as a share of the Cue's text)
+INTENSITIES: dict[str, tuple[int, float]] = {
+    "off": (0, 0.0),
+    "low": (1, 0.15),
+    "medium": (2, 0.30),
+    "high": (3, 0.50),
+}
+
+# Each Semantic Style: how its emphasis looks, and which annotation categories it favours.
+# Favoured categories gain rank, so they win a limited slot over a higher-priority general term.
+SEMANTIC_STYLES: dict[str, dict] = {
+    "minimal": {
+        "emphasis": {"color": "#FFFFFF", "scale": 1.0, "bold": True, "motion": "none"},
+        "favours": {},
+    },
+    "social": {
+        "emphasis": {"color": "#FFE066", "scale": 1.2, "bold": True, "motion": "pop"},
+        "favours": {"callToAction": 30, "contrast": 20, "number": 15},
+    },
+    "educational": {
+        "emphasis": {"color": "#7DD3FC", "scale": 1.05, "bold": True, "motion": "none"},
+        "favours": {"term": 30, "concept": 30, "comparison": 15},
+    },
+    "business": {
+        "emphasis": {"color": "#86EFAC", "scale": 1.1, "bold": True, "motion": "none"},
+        "favours": {"number": 30, "conclusion": 30, "comparison": 15},
+    },
+    "podcast": {
+        "emphasis": {"color": "#F5E6C8", "scale": 1.0, "bold": False, "motion": "fade"},
+        "favours": {"entity": 20, "contrast": 15},
+    },
+}
+MANUAL = "manual"
+
+
+class InvalidSemanticStyleRequest(ValueError):
+    pass
+
+
+def catalogue() -> dict:
+    """What `/api/styles` offers besides the base Presets."""
+    return {
+        "semanticStyles": SEMANTIC_STYLES,
+        "defaultSemanticStyle": DEFAULT_SEMANTIC_STYLE,
+        "intensities": {
+            name: {"maxSpans": spans, "coverage": coverage} for name, (spans, coverage) in INTENSITIES.items()
+        },
+        "defaultIntensity": DEFAULT_INTENSITY,
+    }
+
+
+def resolve(preset: str, semantic_style: str, intensity: str) -> dict:
+    """Validate a combination; any Preset pairs with any Semantic Style and intensity."""
+    if preset not in style.PRESETS:
+        raise InvalidSemanticStyleRequest(f"Unknown Preset {preset}")
+    if semantic_style not in SEMANTIC_STYLES:
+        raise InvalidSemanticStyleRequest(f"Unknown Semantic Style {semantic_style}")
+    if intensity not in INTENSITIES:
+        raise InvalidSemanticStyleRequest(f"Unknown intensity {intensity}")
+    spans, coverage = INTENSITIES[intensity]
+    return {
+        "preset": preset, "semanticStyle": semantic_style, "intensity": intensity,
+        "maxSpans": spans, "coverage": coverage,
+        "emphasis": SEMANTIC_STYLES[semantic_style]["emphasis"],
+    }
+
+
+def _width(text: str) -> int:
+    return len(regex.sub(r"\s", "", text))
+
+
+def select(text: str, annotations: list[dict], semantic_style: str, intensity: str) -> list[dict]:
+    """The annotations to emphasise in one Cue, in reading order.
+
+    `annotations` carry `range`, `category`, `priority` and `origin`. Manual ones always
+    stay; automatic ones fill what intensity allows, best first, skipping any that would
+    push coverage past the target (except the first, which is a whole term).
+    """
+    limit, target = INTENSITIES[intensity]
+    favours = SEMANTIC_STYLES[semantic_style]["favours"]
+    manual = [a for a in annotations if a["origin"] == MANUAL]
+    taken = [(a["range"]["start"], a["range"]["end"]) for a in manual]
+    automatic = sorted(
+        (a for a in annotations if a["origin"] != MANUAL),
+        key=lambda a: (-(a["priority"] + favours.get(a["category"], 0)), a["range"]["start"]),
+    )
+    total = _width(text)
+    picked: list[dict] = []
+    covered = 0
+    for annotation in automatic:
+        if len(picked) >= limit:
+            break
+        start, end = annotation["range"]["start"], annotation["range"]["end"]
+        if any(start < b and a < end for a, b in taken):
+            continue
+        size = _width(text[start:end])
+        if picked and covered + size > target * total:
+            continue
+        picked.append(annotation)
+        taken.append((start, end))
+        covered += size
+    return sorted([*manual, *picked], key=lambda a: a["range"]["start"])
+
+
+def apply(
+    store: ProjectStore, project_id: str, model: str, preset: str, semantic_style: str, intensity: str,
+) -> dict:
+    """Emphasis per analysed Cue for one combination. Reads cached annotations; never calls a model."""
+    choice = resolve(preset, semantic_style, intensity)
+    cues = {cue["id"]: cue for cue in store.read(project_id).get("cues") or []}
+    items = []
+    for item in semantics.read(store, project_id, model)["items"]:
+        chosen = select(cues[item["cueId"]]["text"], item["annotations"], semantic_style, intensity)
+        items.append({
+            "cueId": item["cueId"], "role": item["role"], "priority": item["priority"],
+            "spans": chosen, "validity": item["validity"],
+        })
+    return {**choice, "style": style.PRESETS[preset], "items": items}

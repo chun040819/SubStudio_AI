@@ -13,7 +13,8 @@ Base /api. P means /api/projects/{projectId}. Use camelCase JSON. Keep existing 
 
 | Method and route | Request | Result |
 |---|---|---|
-| GET /api/health and GET /api/styles | Existing | Add capability status and semantic presets respectively |
+| GET /api/health and GET /api/styles | Existing | Add capability status and semantic presets respectively. Styles also lists `semanticStyles` (minimal, social, educational, business, podcast) and `intensities` (off, low, medium, high: 0/1/2/3 spans, 0/15/30/50% coverage) |
+| GET P/semantic-style | Query `preset`, `semanticStyle`, `intensity` (default lecture, minimal, medium) | Per analysed Cue the emphasised `spans`, with the resolved `emphasis`. Reads cached annotations, no model call. Manual marks stay and sit outside the limits |
 | GET /diagnostics | Optional sanitized export flag | Component states, schema, storage totals, recent failures |
 | GET /usage and GET /consents | Optional provider filter | Usage totals or grants |
 | PUT /consents | providerId, dataType, allowed | Updated decision. UI only |
