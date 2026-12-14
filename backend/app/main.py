@@ -16,7 +16,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import alignment, analysis, asr_runs, ass, corrections, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
+from app import alignment, analysis, asr_runs, ass, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
 from app import cuesync, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
@@ -66,6 +66,7 @@ app.add_exception_handler(corrections.CandidateNotFound, _error(404))
 app.add_exception_handler(corrections.ReviewConflict, _error(409))
 app.add_exception_handler(semantics.InvalidSemanticsRequest, _error(422))
 app.add_exception_handler(semantic_styles.InvalidSemanticStyleRequest, _error(422))
+app.add_exception_handler(effects.InvalidEffectRequest, _error(422))
 app.add_exception_handler(glossary.GlossaryConflict, _error(409))
 app.add_exception_handler(segmentation.InvalidSegmentation, _error(422))
 app.add_exception_handler(segmentation.SegmentationConflict, _error(409))
@@ -150,7 +151,7 @@ def set_project_ai_grant(
 def styles() -> dict:
     """The Presets, which one new Projects start from, and the layout every style shares."""
     return {
-        "presets": style.PRESETS, "default": style.DEFAULT_PRESET, "layout": style.LAYOUT, **semantic_styles.catalogue(),
+        "presets": style.PRESETS, "default": style.DEFAULT_PRESET, "layout": style.LAYOUT, **semantic_styles.catalogue(), **effects.catalogue(),
     }
 
 
@@ -949,6 +950,27 @@ def semantic_style(
     """Emphasis spans per Cue for a Preset, Semantic Style and intensity. Reads cached annotations; no model call."""
     model = _job_settings(settings, gateway).llm_model
     return semantic_styles.apply(store, project_id, model, preset, semanticStyle, intensity)
+
+
+@app.get("/api/projects/{project_id}/effects")
+def word_effects(
+    project_id: str,
+    request: Request,
+    preset: str = style.DEFAULT_PRESET,
+    semanticStyle: str = semantic_styles.DEFAULT_SEMANTIC_STYLE,
+    intensity: str = semantic_styles.DEFAULT_INTENSITY,
+    effect: str = effects.DEFAULT_EFFECT,
+    animate: bool = True,
+    at: float | None = None,
+    settings: Settings = Depends(get_settings),
+    store: ProjectStore = Depends(get_store),
+    gateway: AIGateway = Depends(get_gateway),
+) -> dict:
+    """Emphasis spans with a named effect and its word timing. Reads cached data; no model call, no render code."""
+    effects.validate(effect, {name.lower() for name in request.query_params})
+    model = _job_settings(settings, gateway).llm_model
+    aligner = providers.ProviderRegistry(settings).model("alignment")
+    return effects.plan(store, project_id, model, aligner, preset, semanticStyle, intensity, effect, animate, at)
 
 
 @app.post("/api/projects/{project_id}/segmentation/preview")
