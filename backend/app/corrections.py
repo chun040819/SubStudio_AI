@@ -480,7 +480,10 @@ def _store(db, project_id: str, batch: list[str], contexts: dict[str, Context], 
             taken: list[tuple[int, int]] = []
             refused = {
                 (row[0], _norm(row[1]))
-                for row in db.execute("select original, replacement from candidate where cueId = ? and status = 'rejected'", (cue_id,))
+                for row in db.execute(
+                    "select original, replacement from candidate where cueId = ? and status = 'rejected' and baseHash = ?",
+                    (cue_id, _hash(cue["text"])),
+                )
             }
             for proposal in proposals[cue_id]:
                 if (proposal["original"], _norm(proposal["replacement"])) in refused:
