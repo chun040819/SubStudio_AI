@@ -725,11 +725,11 @@ def undo(store: ProjectStore, project_id: str, candidate_id: str, expected: str)
     )
     if mine is not None:
         start, end = mine["start"], mine["end"]
-    elif len(found := list(re.finditer(r"(?<![\w-])" + re.escape(replacement) + r"(?![\w-])", text))) == 1:
+    elif len(found := list(re.finditer(r"(?<![A-Za-z0-9_-])" + re.escape(replacement) + r"(?![A-Za-z0-9_-])", text))) == 1:
         start, end = found[0].span()
     else:
         raise ReviewConflict("The corrected words were edited since. Change them by hand instead.")
-    if re.match(r"[\w-]", text[end:end + 1]) or re.match(r"[\w-]", text[max(start - 1, 0):start]):
+    if re.match(r"[A-Za-z0-9_-]", text[end:end + 1]) or re.match(r"[A-Za-z0-9_-]", text[max(start - 1, 0):start]):
         raise ReviewConflict("The corrected words were edited since. Change them by hand instead.")
     after = text[:start] + original + text[end:]
     rest = [p for p in ranges if p is not mine and not (mine is None and p.get("candidateId") == candidate_id)]

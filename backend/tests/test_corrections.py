@@ -443,7 +443,7 @@ def test_accepting_protects_the_words_and_a_second_correction_beside_them_surviv
     gateway.llm_script = [SUMMARY, reply(**{ids[1]: [("LoRA", "Laura", ""), ("modle", "model", "")]})]
     correct(client, url, cueIds=[ids[1]])
     fresh = {(i["original"], i["status"]) for i in candidates(client, url) if i["cueId"] == ids[1] and i["status"] != "accepted"}
-    assert ("LoRA", "blocked") in fresh and ("modle", "inspect") in fresh or ("modle", "pending") in fresh
+    assert ("LoRA", "blocked") in fresh and ("modle", "pending") in fresh
 
     reopened = client.get(url).json()["cues"][1]  # persisted, not just in memory
     assert reopened["text"] == "LoRA makes the modle small" and reopened["protectedRanges"][0]["text"] == "LoRA"
@@ -463,13 +463,12 @@ def test_unrelated_transformer_slide_cannot_justify_correcting_laura(client, gat
 
 def test_an_unsupported_insertion_blocks_a_whole_batch(client, gateway, tmp_path):
     url, ids, (first, _, _) = three_candidates(client, gateway, tmp_path)
-    cues = client.get(url).json()["cues"]
     before = texts(client, url)
     (tmp_path / "c").mkdir()
     other = project_with_slides(client, tmp_path / "c", cues=[(7, 9, "an unrelated spoken sentence")])
     observed(client, gateway, other, LORA, CHART)
     [bad] = propose(client, gateway, other, {cue_ids(client, other)[0]: [("sentence", "LoRA", "")]})
-    assert bad["status"] == "blocked" and cues
+    assert bad["status"] == "blocked"
     assert review(client, other, "accept", [bad["id"]]).status_code == 422
     assert texts(client, url) == before and first["status"] == "pending"
 
