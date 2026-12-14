@@ -29,7 +29,7 @@ from app.jobs import JobError, Report, Step, StepResult
 from app.projects import ProjectStore
 
 ROLES = ("Normal", "Important", "Highlight", "Transition", "Conclusion", "Call to Action")
-CATEGORIES = ("concept", "term", "number", "entity", "comparison", "conclusion", "transition", "callToAction")
+CATEGORIES = ("concept", "term", "number", "entity", "comparison", "contrast", "conclusion", "transition", "callToAction")
 BATCH = 8
 MAX_PER_CUE = 8
 MAX_REASON = 500
@@ -54,7 +54,7 @@ SYSTEM = (
     "to decide what matters; never mark text that is only in the context. For each item give a Cue "
     '"role" (Normal, Important, Highlight, Transition, Conclusion or Call to Action) and a Cue '
     '"priority" from 0 to 100, kept separate from the role. Then list "spans": exact words copied from the '
-    'Cue text, each with a "category" (concept, term, number, entity, comparison, conclusion, transition or '
+    'Cue text, each with a "category" (concept, term, number, entity, comparison, contrast, conclusion, transition or '
     'callToAction), a "priority" from 1 to 100 that ranks it against the other spans (a decisive figure '
     'outranks a general term), a one-sentence "reason", and "occurrence" (0 for the first appearance of '
     "the words in the Cue, 1 for the second, and so on). A plain Cue may have no spans. Never rewrite, "
@@ -80,7 +80,6 @@ class SemanticsParams(BaseModel):
 def environment(model: str) -> dict[str, str]:
     """What a semantic result depends on besides the Cues."""
     return {"model": model, "prompt": SYSTEM, "settings": f"v{VERSION}:{CONTEXT_SIZE}"}
-
 
 
 # --- storage ---------------------------------------------------------------------------------
@@ -158,10 +157,11 @@ def parse_reply(reply: str, texts: dict[str, str]) -> dict[str, dict]:
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict) or item.get("id") not in texts or item["id"] in found:
             continue
-        role = item.get("role") if item.get("role") in ROLES else "Normal"
-        priority = _int(item.get("priority"), 0, 100)
+        role, priority = item.get("role"), _int(item.get("priority"), 0, 100)
+        if role not in ROLES or priority is None:
+            continue  # malformed: leave the Cue unanswered rather than cache it as plain
         found[item["id"]] = {
-            "role": role, "priority": priority or 0, "spans": validate(texts[item["id"]], item.get("spans")),
+            "role": role, "priority": priority, "spans": validate(texts[item["id"]], item.get("spans")),
         }
     return found
 
@@ -214,7 +214,7 @@ def steps(
             made = 0
             for done, batch in enumerate(batches, start=1):
                 report.check()
-                key = f"batch:{done}"
+                key = "batch:" + analysis.digest(batch)[:16]  # stable when the cache shrinks the work on resume
                 if report.saved(key) is True:
                     continue
                 payload = {"items": [_item(ordered, position, cue_id) for cue_id in batch]}
@@ -228,7 +228,9 @@ def steps(
                 made += _store(db, results, wanted)
                 report.checkpoint(key, True, progress=done / len(batches), message=f"Analysing Cues ({done}/{len(batches)} batches)")
         reused = len(targets) - len(todo)
-        return StepResult({}, f"{made} Cues analysed, {reused} reused" if todo else f"{reused} Cues reused")
+        skipped = len(todo) - made
+        message = f"{made} Cues analysed, {reused} reused" if todo else f"{reused} Cues reused"
+        return StepResult({}, f"{message}, {skipped} left plain (unusable reply)" if skipped else message)
 
     return [Step("semantics", "Analysing meaning", analyse)]
 

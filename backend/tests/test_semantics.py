@@ -65,7 +65,7 @@ def test_number_outranks_term_normal_cue_has_zero_marks_and_text_is_untouched(cl
     assert lora["start"] == SPEED.rfind("LoRA")  # the second occurrence, not the first
     assert found[second]["role"] == "Normal" and found[second]["annotations"] == []
     assert client.get(url).json()["cues"] == before  # text identity: analysis never edits a Cue
-    assert [r["role"] for r in found.values()] and found[first]["validity"]["status"] == "valid"
+    assert found[first]["validity"]["status"] == "valid"
 
 
 def test_cached_results_cost_no_second_model_call_until_a_dependency_changes(client, gateway, tmp_path):
@@ -128,17 +128,18 @@ def test_validation_drops_inexact_split_overlapping_and_malformed_spans():
     assert [text[s["start"] : s["end"]] for s in kept] == ["三倍", "éclair", "👨‍👩‍👧"]
 
 
-def test_parse_reply_defaults_unknown_roles_and_ignores_foreign_or_repeated_ids():
+def test_parse_reply_skips_malformed_roles_and_ignores_foreign_or_repeated_ids():
     parsed = semantics.parse_reply(
         json.dumps({"items": [
-            {"id": "a", "role": "Villain", "priority": 999, "spans": []},
+            {"id": "a", "role": "Villain", "priority": 5, "spans": []},
+            {"id": "c", "role": "Normal", "priority": 999},
             {"id": "b", "role": "Conclusion", "priority": 70, "spans": [span("結論")]},
             {"id": "b", "role": "Normal"},
             {"id": "zzz", "role": "Highlight"},
         ]}),
-        {"a": "x", "b": "結論是三倍"},
+        {"a": "x", "b": "結論是三倍", "c": "y"},
     )
-    assert parsed["a"] == {"role": "Normal", "priority": 0, "spans": []}
+    assert "a" not in parsed and "c" not in parsed  # malformed: unanswered, never cached as plain
     assert parsed["b"]["role"] == "Conclusion" and len(parsed["b"]["spans"]) == 1 and "zzz" not in parsed
     assert semantics.parse_reply("not json", {"a": "x"}) == {}
 
