@@ -16,7 +16,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import alignment, analysis, asr_runs, ass, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
+from app import alignment, analysis, asr_runs, ass, bilingual, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
 from app import cuesync, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
@@ -67,6 +67,7 @@ app.add_exception_handler(corrections.ReviewConflict, _error(409))
 app.add_exception_handler(semantics.InvalidSemanticsRequest, _error(422))
 app.add_exception_handler(semantic_styles.InvalidSemanticStyleRequest, _error(422))
 app.add_exception_handler(effects.InvalidEffectRequest, _error(422))
+app.add_exception_handler(bilingual.InvalidLinkRequest, _error(422))
 app.add_exception_handler(glossary.GlossaryConflict, _error(409))
 app.add_exception_handler(segmentation.InvalidSegmentation, _error(422))
 app.add_exception_handler(segmentation.SegmentationConflict, _error(409))
@@ -788,7 +789,12 @@ class SemanticsJob(ProjectJob):
     params: semantics.SemanticsParams = semantics.SemanticsParams()
 
 
-JobRequest = Annotated[GenerateJob | TranslateJob | RenderJob | PolishJob | AnalyzeVisualJob | CorrectJob | SemanticsJob, Field(discriminator="type")]
+class LinkHighlightsJob(ProjectJob):
+    type: Literal["linkHighlights"]
+    params: bilingual.LinkParams = bilingual.LinkParams()
+
+
+JobRequest = Annotated[GenerateJob | TranslateJob | RenderJob | PolishJob | AnalyzeVisualJob | CorrectJob | SemanticsJob | LinkHighlightsJob, Field(discriminator="type")]
 _JOB_REQUEST = TypeAdapter(JobRequest)
 
 
@@ -805,6 +811,8 @@ def _job_steps(
         return corrections.steps(store, gateway, project_id, request.params)
     if isinstance(request, SemanticsJob):
         return semantics.steps(store, gateway, project_id, request.params, settings.llm_model)
+    if isinstance(request, LinkHighlightsJob):
+        return bilingual.steps(store, gateway, project_id, request.params, settings.llm_model)
     if isinstance(request, GenerateJob):
         return generate.steps(settings, store, gateway, project_id, request.params, resume_step, scope)
     if isinstance(request, TranslateJob):
@@ -820,7 +828,7 @@ def _job_dependency(request: JobRequest, settings: Settings) -> str:
         dependencies.extend((settings.api_base_url, settings.asr_model))
     if isinstance(request, AnalyzeVisualJob) and request.params.observe:
         dependencies.extend((settings.api_base_url, settings.vision_model))
-    if isinstance(request, (TranslateJob, PolishJob, CorrectJob, SemanticsJob)) or (
+    if isinstance(request, (TranslateJob, PolishJob, CorrectJob, SemanticsJob, LinkHighlightsJob)) or (
         isinstance(request, GenerateJob) and (request.params.target or request.params.correct or request.params.semantics)
     ):
         dependencies.extend((settings.api_base_url, settings.llm_model))
@@ -943,13 +951,17 @@ def semantic_style(
     preset: str = style.DEFAULT_PRESET,
     semanticStyle: str = semantic_styles.DEFAULT_SEMANTIC_STYLE,
     intensity: str = semantic_styles.DEFAULT_INTENSITY,
+    highlight: str | None = None,
+    linked: bool = True,
     settings: Settings = Depends(get_settings),
     store: ProjectStore = Depends(get_store),
     gateway: AIGateway = Depends(get_gateway),
 ) -> dict:
     """Emphasis spans per Cue for a Preset, Semantic Style and intensity. Reads cached annotations; no model call."""
     model = _job_settings(settings, gateway).llm_model
-    return semantic_styles.apply(store, project_id, model, preset, semanticStyle, intensity)
+    # Left out, the highlighted rows follow the Project's saved Display Mode.
+    mode = highlight or store.read(project_id).get("displayMode") or "original"
+    return semantic_styles.apply(store, project_id, model, preset, semanticStyle, intensity, mode, linked)
 
 
 @app.get("/api/projects/{project_id}/effects")
