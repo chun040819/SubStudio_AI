@@ -9,7 +9,7 @@ Without it the span keeps static emphasis. Text is never altered, whatever the e
 
 import math
 
-from app import alignment, semantic_styles
+from app import alignment, analysis, semantic_styles
 from app.projects import ProjectStore
 
 EFFECTS: dict[str, dict] = {
@@ -51,13 +51,23 @@ def span_timing(cue: dict, state: dict, start: int, end: int) -> tuple[dict | No
     under = [w for w in state["words"] if isinstance(w.get("from"), int) and w["from"] < end and start < w["to"]]
     if not under:
         return None, "No aligned word under the span"
-    previous = cue["start"]
+    tolerance = alignment.TOLERANCE
+    previous = cue["start"] - tolerance
     for word in under:
         if not (_finite(word.get("start")) and _finite(word.get("end"))):
             return None, "Invalid word timing"
-        if not previous - 1e-6 <= word["start"] < word["end"] <= cue["end"] + alignment.TOLERANCE:
+        if not previous <= word["start"] < word["end"] <= cue["end"] + tolerance:
             return None, "Invalid word timing"
-        previous = word["start"]
+        previous = word["end"] - tolerance  # words may touch, never overlap
+    text = cue.get("text", "")
+    covered = [w for w in under]
+    position = start
+    for word in covered:  # the words must spell the whole span; only skippable characters may sit between
+        if any(not analysis.skippable(c) for c in text[position:max(position, word["from"])] if position < end):
+            return None, "Words do not cover the span"
+        position = max(position, word["to"])
+    if any(not analysis.skippable(c) for c in text[position:end]):
+        return None, "Words do not cover the span"
     return {
         "start": under[0]["start"], "end": under[-1]["end"],
         "words": [{"from": w["from"], "to": w["to"], "start": w["start"], "end": w["end"]} for w in under],
@@ -96,7 +106,7 @@ def plan(
             timing, why = span_timing(cue, state, start, end) if (driven or at is not None) else (None, "")
             applied, reason = effect, ""
             if not animate:
-                applied, reason = STATIC, "Animation is off"
+                applied, reason = STATIC, "Animation is off" if effect != STATIC else ""
             elif driven and timing is None:
                 applied, reason = STATIC, f"Static emphasis: {why}"
             entry |= {"effect": applied, "requested": effect, "fallback": applied != effect and animate}

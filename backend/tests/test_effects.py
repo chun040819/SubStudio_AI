@@ -80,7 +80,7 @@ def test_unreliable_alignment_falls_back_to_static(client, gateway, tmp_path):
 
 
 def test_invalid_stored_timing_is_not_trusted(client, gateway, tmp_path):
-    cue = {"start": 1.0, "end": 3.0}
+    cue = {"start": 1.0, "end": 3.0, "text": "推論速度提升"}
     word = lambda start, end: {"from": 0, "to": 4, "start": start, "end": end}
     for bad in [word(float("nan"), 2.0), word(2.0, 1.5), word(0.2, 1.1), word(1.0, 9.0), {"from": 0, "to": 4}]:
         state = {"fineCuts": True, "words": [bad]}
@@ -134,3 +134,39 @@ def test_switching_effects_makes_no_provider_calls(client, gateway, tmp_path):
     for effect in effects.EFFECTS:
         plan(client, url, effect=effect)
     assert len(gateway.llm_requests) == calls
+
+
+def test_overlapping_stored_words_are_not_trusted():
+    cue = {"start": 1.0, "end": 3.0, "text": "推論速度提升"}
+    state = {"fineCuts": True, "words": [
+        {"from": 0, "to": 4, "start": 1.0, "end": 2.0}, {"from": 4, "to": 6, "start": 1.2, "end": 2.5},
+    ]}
+    timing, why = effects.span_timing(cue, state, 0, 6)
+    assert timing is None and "Invalid" in why
+
+
+def test_words_must_cover_the_whole_span():
+    cue = {"start": 1.0, "end": 3.0, "text": "推論速度，提升"}
+    first = {"from": 0, "to": 4, "start": 1.0, "end": 1.5}
+    assert effects.span_timing(cue, {"fineCuts": True, "words": [first]}, 0, 7)[0] is None  # 提升 unaligned
+    second = {"from": 5, "to": 7, "start": 1.5, "end": 2.0}
+    timing, _ = effects.span_timing(cue, {"fineCuts": True, "words": [first, second]}, 0, 7)  # gap is punctuation
+    assert (timing["start"], timing["end"], len(timing["words"])) == (1.0, 2.0, 2)
+
+
+def test_multi_word_karaoke_span_advances_word_by_word(client, gateway, tmp_path):
+    url, (first, second) = two_cues(client, tmp_path)
+    gateway.llm_script = [reply(**{first: ("Highlight", 80, [span("推論速度提升三倍", "term", 90)]), second: ("Normal", 0, [])})]
+    analyse(client, url)
+    gateway.align_reply = {"words": words()}
+    project = client.get(url)
+    assert client.post(f"{url}/cues/{first}/alignment", headers={"If-Match": project.headers["ETag"]}, json={}).status_code == 200
+    got = spans_of(plan(client, url, effect="karaoke", at=1.6), first)[0]
+    assert [w["progress"] for w in got["progress"]["words"]] == [1.0, 1.0, pytest.approx(0.4)]
+    assert plan(client, url, effect="karaoke", at=1.1)["items"][0]["spans"][0]["progress"]["words"][1]["progress"] == 0.0
+
+
+def test_animation_off_with_none_effect_is_not_reported_as_a_reason(client, gateway, tmp_path):
+    url, first = prepare(client, gateway, tmp_path)
+    found = spans_of(plan(client, url, effect="none", animate="false"), first)
+    assert all("reason" not in s and not s["fallback"] for s in found)
