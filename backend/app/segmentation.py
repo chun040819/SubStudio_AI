@@ -22,7 +22,7 @@ from app.cues import mint_cue_id
 from app.projects import ProjectStore
 
 MERGE_GAP = 1.0
-_CLOSERS = ("Pe", "Pf", "Po")
+_NO_LINE_START = ("Pe", "Pf", "Po")
 _OPENERS = ("Ps", "Pi")
 
 
@@ -65,7 +65,14 @@ class Request(BaseModel):
 
 class Apply(Request):
     digest: str
-    changeIds: list[str] = Field(min_length=1)
+    changeIds: list[str]
+    """Empty only to save `limits` without changing a Cue."""
+
+    @model_validator(mode="after")
+    def _does_something(self):
+        if not self.changeIds and self.limits is None:
+            raise ValueError("Choose a change or give limits to save")
+        return self
 
 
 # --- measuring text --------------------------------------------------------------------------
@@ -115,7 +122,9 @@ def _boundaries(text: str) -> list[int]:
     offsets, ends = [], [m.end() for m in regex.finditer(r"\X", text)]
     for at in ends[:-1]:
         before, after = text[at - 1], text[at]
-        if after.isspace() or unicodedata.category(after) in _CLOSERS or unicodedata.category(before) in _OPENERS:
+        if not text[:at].strip() or not text[at:].strip():
+            continue  # a piece of nothing but spaces has no time of its own
+        if after.isspace() or unicodedata.category(after) in _NO_LINE_START or unicodedata.category(before) in _OPENERS:
             continue
         if before.isspace() or _wide(before) or _wide(after):
             offsets.append(at)
@@ -150,13 +159,22 @@ class Piece(NamedTuple):
 
 
 def _lines_needed(text: str, breaks: list[int], first: int, last: int, limits: ReadingLimits) -> int:
-    """Lines a renderer would wrap the piece onto, never breaking inside a word."""
-    lines, line_start, previous = 1, first, first
-    for at in [*(b for b in breaks if first < b < last), last]:
-        if _fill(text[line_start:at], limits) > 1 and previous > line_start:
-            lines, line_start = lines + 1, previous
-        previous = at
-    return lines if _fill(text[line_start:last], limits) <= 1 else lines + 1
+    """Lines a renderer would show the piece on: its own line breaks, and wraps that never cut a word."""
+    total = 0
+    for row in regex.finditer(r"[^\n]+", text[first:last].strip()):
+        offset = first + len(text[first:last]) - len(text[first:last].lstrip())
+        begin, end = offset + row.start(), offset + row.end()
+        lines, line_start, previous = 1, begin, begin
+        for at in [*(b for b in breaks if begin < b < end), end]:
+            if _fill(text[line_start:at], limits) > 1 and previous > line_start:
+                lines, line_start = lines + 1, previous
+            previous = at
+        total += lines if _fill(text[line_start:end], limits) <= 1 else lines + 1
+    return max(total, 1)
+
+
+def _too_many_lines(text: str, limits: ReadingLimits) -> bool:
+    return _lines_needed(text, _boundaries(text), 0, len(text), limits) > limits.lines
 
 
 def _timer(cue: dict, words: list[cuesync.Word] | None, limits: ReadingLimits):
@@ -183,7 +201,7 @@ def _timer(cue: dict, words: list[cuesync.Word] | None, limits: ReadingLimits):
 def _split(cue: dict, keep: list[tuple[int, int]], limits: ReadingLimits) -> tuple[list[Piece], str]:
     """The fewest pieces that fit, cutting at the best boundaries; and how their times were found."""
     text = cue["text"]
-    words = cuesync.timed_text(cue)
+    words = cuesync.timed_spans(cue)
     breaks = _boundaries(text)
     usable = [b for b in breaks if not any(s < b < e for s, e in keep)]
     if words:
@@ -226,20 +244,20 @@ def _split(cue: dict, keep: list[tuple[int, int]], limits: ReadingLimits) -> tup
 # --- proposing -------------------------------------------------------------------------------
 
 
-def _manual(project: dict, cue: dict) -> bool:
+def _manual(cue: dict) -> bool:
     """Whether the user may have placed this Cue's boundaries: made or edited by hand, or of unknown origin."""
     return not cue.get("asrRunId") or bool(cue.get("asrProtected"))
 
 
-def _mergeable(project: dict, a: dict, b: dict, limits: ReadingLimits) -> bool:
+def _mergeable(a: dict, b: dict, limits: ReadingLimits) -> bool:
     text = _join([a["text"], b["text"]])
     return (
-        not _manual(project, a) and not _manual(project, b)
+        not _manual(a) and not _manual(b)
         and a.get("asrRunId") == b.get("asrRunId")
         and 0 <= b["start"] - a["end"] <= MERGE_GAP
         and min(a["end"] - a["start"], b["end"] - b["start"]) < limits.minSeconds
         and b["end"] - a["start"] <= limits.maxSeconds
-        and _lines_needed(text, _boundaries(text), 0, len(text), limits) <= limits.lines
+        and not _too_many_lines(text, limits)
     )
 
 
@@ -250,9 +268,15 @@ def _shifted(ranges: list[dict], first: int, last: int, offset: int) -> list[dic
     ]
 
 
+def _rebound(cue: dict, record: dict, *names: str) -> dict:
+    """The Cue with an alignment record moved onto its new text or times; model and settings stay."""
+    now = analysis.fingerprint([cue], cue["id"], "alignment")
+    return analysis.record(cue, "alignment", {**record["deps"], **{name: now[name] for name in names}})
+
+
 def _realigned(piece: dict, source: dict, first: int, last: int) -> dict:
     """The piece with its share of the source Cue's word times, still bound to what it was computed from."""
-    words = cuesync.timed_text(source)
+    words = cuesync.timed_spans(source)
     if not words:
         return piece
     raw = analysis.timed_words(source) or []
@@ -263,28 +287,28 @@ def _realigned(piece: dict, source: dict, first: int, last: int) -> dict:
     if not isinstance(source.get("alignment"), dict):
         return {**piece, "words": held}
     piece = {**piece, "alignment": {**source["alignment"], "words": held, "textHash": protection.text_hash(piece["text"])}}
-    now = analysis.fingerprint([piece], piece["id"], "alignment")
-    old = source["analysis"]["alignment"]["deps"]
-    return analysis.record(piece, "alignment", {**old, **{k: now[k] for k in ("text", "source", "range")}})
+    return _rebound(piece, source["analysis"]["alignment"], "text", "source", "range")
 
 
 _DERIVED = ("words", "alignment", "analysis", "protectedRanges")
 
 
-def _piece_cue(source: dict, piece: Piece, index: int, count: int, ident: str) -> dict:
-    """One piece of a split (or retimed) Cue. The first keeps the Cue's ID and Translation."""
+def _piece_cue(source: dict, piece: Piece, index: int, ident: str) -> dict:
+    """One piece of a split Cue. The first keeps the Cue's ID and Translation."""
     text = source["text"][piece.first : piece.last]
     cue = {k: v for k, v in source.items() if k not in _DERIVED}
     cue.update(id=ident, start=round(piece.start, 6), end=round(piece.end, 6), text=text)
-    if ranges := _shifted(source.get("protectedRanges", []), piece.first, piece.last, 0):
-        cue["protectedRanges"] = ranges
-    if count > 1:
-        cue["parentCueIds"] = [source["id"]]
-        translated = bool(source.get("translation") or source.get("translationStale"))
-        cue["translationStale"] = translated
-        if index:
-            cue.update(translation=None, translationEdited=False)
-    if not index and (record := source.get("analysis", {}).get("translation")):
+    held = source.get("protectedRanges", [])
+    ranges = _shifted([p for p in held if not p["flagged"]], piece.first, piece.last, 0)
+    if not index:  # flagged ones point nowhere reliable; keep them for the user to unlock
+        ranges += [p for p in held if p["flagged"]]
+    if ranges:
+        cue["protectedRanges"] = [{**p, "cueId": ident} for p in ranges]
+    cue["parentCueIds"] = [source["id"]]
+    cue["translationStale"] = bool(source.get("translation") or source.get("translationStale"))
+    if index:
+        cue.update(translation=None, translationEdited=False)
+    elif record := source.get("analysis", {}).get("translation"):
         cue["analysis"] = {"translation": record}
     return _realigned(cue, source, piece.first, piece.last)
 
@@ -302,9 +326,13 @@ def _merged(a: dict, b: dict) -> dict:
             *a.get("parentCueIds", [a["id"]]), *b.get("parentCueIds", [b["id"]])
         ])),
     )
-    if ranges := [*a.get("protectedRanges", []), *_shifted(b.get("protectedRanges", []), 0, len(b["text"]), offset)]:
+    later_ranges = [
+        {**p, "cueId": a["id"], "start": p["start"] + offset, "end": p["end"] + offset}
+        for p in b.get("protectedRanges", [])
+    ]
+    if ranges := [*a.get("protectedRanges", []), *later_ranges]:
         cue["protectedRanges"] = ranges
-    first, second = cuesync.timed_text(a), cuesync.timed_text(b)
+    first, second = cuesync.timed_spans(a), cuesync.timed_spans(b)
     if first and second:
         held = analysis.timed_words(a) or []
         later = [
@@ -314,9 +342,7 @@ def _merged(a: dict, b: dict) -> dict:
         words = [*held, *later]
         if isinstance(a.get("alignment"), dict) and isinstance(b.get("alignment"), dict):
             cue["alignment"] = {**a["alignment"], "words": words, "textHash": protection.text_hash(text)}
-            now = analysis.fingerprint([cue], cue["id"], "alignment")
-            old = a["analysis"]["alignment"]["deps"]
-            cue = analysis.record(cue, "alignment", {**old, **{k: now[k] for k in ("text", "source", "range")}})
+            cue = _rebound(cue, a["analysis"]["alignment"], "text", "source", "range")
         else:
             cue["words"] = words
     return cue
@@ -329,18 +355,18 @@ def _retimed(cue: dict, following: float, limit: float, limits: ReadingLimits) -
     if end <= cue["end"] + 1e-3:
         return cue
     held = {**cue, "end": end}
-    if isinstance(cue.get("alignment"), dict) and cuesync.timed_text(cue):
-        now = analysis.fingerprint([held], held["id"], "alignment")
-        old = cue["analysis"]["alignment"]["deps"]
-        held = analysis.record(held, "alignment", {**old, "range": now["range"]})
+    if isinstance(cue.get("alignment"), dict) and cuesync.timed_spans(cue):
+        held = _rebound(held, cue["analysis"]["alignment"], "range")
     return held
 
 
 def _warnings(cue: dict, limits: ReadingLimits) -> list[str]:
     text, seconds = cue["text"], cue["end"] - cue["start"]
     found = []
-    if _lines_needed(text, _boundaries(text), 0, len(text), limits) > limits.lines:
+    if _too_many_lines(text, limits):
         found.append("lineTooLong")
+    if (translation := cue.get("translation")) and _too_many_lines(translation, limits):
+        found.append("translationTooLong")
     if seconds < limits.minSeconds - 1e-3:
         found.append("tooShort")
     if seconds > limits.maxSeconds + 1e-3:
@@ -372,7 +398,7 @@ def _propose(store: ProjectStore, project_id: str, project: dict, request: Reque
     annotated = semantics.marked_ranges(store, project_id, cues)
     length = project["video"]["durationSec"]
     groups: list[_Group] = []
-    kept: list[dict] = []
+    unfixed: list[dict] = []
     index = 0
     while index < len(cues):
         cue = cues[index]
@@ -380,7 +406,7 @@ def _propose(store: ProjectStore, project_id: str, project: dict, request: Reque
         if cue["id"] not in wanted:
             index += 1
             continue
-        if following and following["id"] in wanted and _mergeable(project, cue, following, limits):
+        if following and following["id"] in wanted and _mergeable(cue, following, limits):
             groups.append(_Group([cue, following], [_merged(cue, following)], "kept"))
             index += 2
             continue
@@ -391,19 +417,19 @@ def _propose(store: ProjectStore, project_id: str, project: dict, request: Reque
             split, how = _split(cue, _kept_whole(cue, terms, annotated.get(cue["id"], [])), limits)
             if len(split) > 1:
                 pieces, timing = split, how
-        after = [
-            _piece_cue(cue, piece, n, len(pieces), cue["id"] if not n else f"{cue['id']}+{n}")
+        after = [cue] if len(pieces) == 1 else [
+            _piece_cue(cue, piece, n, cue["id"] if not n else f"{cue['id']}+{n}")
             for n, piece in enumerate(pieces)
         ]
-        if not _manual(project, cue):
+        if not _manual(cue):
             last = after[-1]
             after[-1] = _retimed(last, next_start, length, limits)
         if len(after) > 1 or after[0]["end"] != cue["end"]:
             groups.append(_Group([cue], after, timing))
         elif found := _warnings(cue, limits):
-            kept.append({"cueId": cue["id"], "warnings": found})
+            unfixed.append({"cueId": cue["id"], "warnings": found})
         index += 1
-    return groups, kept
+    return groups, unfixed
 
 
 def _shown(cue: dict) -> dict:
@@ -493,6 +519,8 @@ def apply(store: ProjectStore, project_id: str, decision: Apply, expected: str) 
                 while mint_cue_id(number) in taken:
                     number += 1
                 made = {**made, "id": mint_cue_id(number)}
+                if ranges := made.get("protectedRanges"):
+                    made["protectedRanges"] = [{**p, "cueId": made["id"]} for p in ranges]
                 number += 1
             result.append(made)
     _check(cues, result, project["video"]["durationSec"])

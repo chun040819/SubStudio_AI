@@ -176,7 +176,7 @@ export type Segmentation = {
     before: SegmentCue[]
     after: (SegmentCue & {
       timing: 'aligned' | 'estimated' | 'kept'
-      warnings: ('lineTooLong' | 'tooShort' | 'tooLong' | 'tooFast')[]
+      warnings: ('lineTooLong' | 'translationTooLong' | 'tooShort' | 'tooLong' | 'tooFast')[]
     })[]
     translationStale: boolean
   }[]

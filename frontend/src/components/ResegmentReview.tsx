@@ -19,7 +19,7 @@ const FIELDS = [
 
 const KINDS = { split: 'Split', merge: 'Merge', retime: 'Hold longer' } as const
 const WARNINGS = {
-  lineTooLong: 'Lines too long', tooShort: 'Too short', tooLong: 'Too long', tooFast: 'Too fast to read',
+  lineTooLong: 'Too many lines', translationTooLong: 'Translation has too many lines', tooShort: 'Too short', tooLong: 'Too long', tooFast: 'Too fast to read',
 } as const
 
 export function ResegmentReview({ project, locked }: { project: Project; locked: boolean }) {
@@ -137,7 +137,7 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
                   })}
                 />
                 <span className="font-medium">{t(KINDS[change.kind])}</span>
-                {change.translationStale && <span className="text-destructive">{t('Translation will be out of date')}</span>}
+                {change.translationStale && <span className="text-destructive">{t('Translation will be marked stale')}</span>}
               </label>
               {(['before', 'after'] as const).map((side) => (
                 <ol key={side} className={side === 'before' ? 'text-muted-foreground' : ''}>
@@ -163,8 +163,8 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
         </ul>
         <GlassDialogFooter>
           <GlassDialogClose>{t('Close')}</GlassDialogClose>
-          <Button size="sm" disabled={locked || chosen.length === 0} onClick={() => void commit()}>
-            {t('Apply selected ({count})', { count: chosen.length })}
+          <Button size="sm" disabled={locked || !current || (chosen.length === 0 && !edited)} onClick={() => void commit()}>
+            {chosen.length === 0 && edited ? t('Save limits') : t('Apply selected ({count})', { count: chosen.length })}
           </Button>
         </GlassDialogFooter>
       </GlassDialogContent>

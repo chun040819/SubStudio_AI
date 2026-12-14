@@ -2,6 +2,7 @@
 
 import json
 
+from app import segmentation
 from tests.project_api import update_project
 from tests.test_frames import project_with_slides
 from tests.test_job_checkpoints import wait_for_job
@@ -204,3 +205,73 @@ def test_saved_limits_become_the_project_default_and_outdated_previews_are_refus
     assert preview(client, url)["limits"]["latinPerLine"] == 30
     assert client.post(f"{url}/segmentation/preview", json={"limits": {"lines": 3}}).status_code == 422
     assert client.post(f"{url}/segmentation/preview", json={"cueIds": ["nope"]}).status_code == 422
+
+
+def test_leading_whitespace_and_combining_marks_never_make_empty_or_broken_pieces(client, tmp_path):
+    accented = "é"
+    text = "  " + accented * 90 + " tail " + accented * 30
+    url = make(client, tmp_path, (0, 8, text))
+
+    proposal = preview(client, url)
+    pieces = proposal["changes"][0]["after"]
+
+    assert "".join(p["text"] for p in pieces) == text
+    assert all(p["text"].strip() and p["end"] > p["start"] for p in pieces)
+    assert not any(p["text"].startswith("́") for p in pieces)
+    assert apply(client, url, proposal).status_code == 200
+
+
+def test_explicit_newlines_count_as_lines(client, tmp_path):
+    url = make(client, tmp_path, (0, 6, "one\ntwo\nthree\nfour\nfive"))
+
+    (change,) = preview(client, url)["changes"]
+
+    assert len(change["after"]) > 1
+    assert all(len(p.strip().split("\n")) <= 2 for p in texts(change))
+
+
+def test_split_protections_name_their_new_cue_and_only_chosen_changes_apply(client, tmp_path):
+    url = make(client, tmp_path, (1, 13, ENGLISH), (14, 26, ENGLISH))
+    cue = cues_of(client, url)[0]
+    at = ENGLISH.index("faster")
+    locked = client.post(
+        f"{url}/cues/{cue['id']}/protections", headers={"If-Match": client.get(url).headers["ETag"]},
+        json={"start": at, "end": at + 6, "text": ENGLISH},
+    )
+    assert locked.status_code == 201, locked.text
+    other = cues_of(client, url)[1]
+
+    proposal = preview(client, url)
+    applied = apply(client, url, proposal, changeIds=[cue["id"]]).json()["cues"]
+
+    assert applied[-1] == other
+    ((holder, held),) = [(c, p) for c in applied for p in c.get("protectedRanges", [])]
+    assert holder["id"] != cue["id"] and held["cueId"] == holder["id"]
+
+
+def test_flagged_protections_survive_a_split():
+    lost = {"id": "p_1", "cueId": "c", "row": 0, "start": 500, "end": 505, "text": "gone!", "hash": "h", "flagged": True}
+    source = {"id": "c", "start": 0, "end": 10, "text": "alpha bravo", "protectedRanges": [lost]}
+
+    pieces = [
+        segmentation._piece_cue(source, segmentation.Piece(*span), index, f"c{index}")
+        for index, span in enumerate([(0, 6, 0, 5), (6, 11, 5, 10)])
+    ]
+
+    assert [p["id"] for c in pieces for p in c.get("protectedRanges", [])] == ["p_1"]
+
+
+def test_long_translations_are_warned_and_limits_can_be_saved_without_a_change(client, tmp_path):
+    url = make(client, tmp_path, (1, 3, "short line"))
+    cues = cues_of(client, url)
+    cues[0]["translation"] = "很長的翻譯" * 10
+    assert update_project(client, url, json={"cues": cues}).status_code == 200
+    limits = {"latinPerLine": 30}
+
+    proposal = preview(client, url, limits=limits)
+
+    assert proposal["changes"] == []
+    assert proposal["warnings"][0]["warnings"] == ["translationTooLong"]
+    assert apply(client, url, proposal, limits=limits).status_code == 200
+    assert preview(client, url)["limits"]["latinPerLine"] == 30
+    assert apply(client, url, preview(client, url)).status_code == 422
