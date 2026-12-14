@@ -14,7 +14,7 @@ from typing import Literal
 
 import regex
 
-from app import semantics, style
+from app import bilingual, semantics, style
 from app.projects import ProjectStore
 
 IntensityName = Literal["off", "low", "medium", "high"]
@@ -128,17 +128,55 @@ def select(text: str, annotations: list[dict], semantic_style: str, intensity: s
     return sorted([*manual, *picked], key=lambda a: a["range"]["start"])
 
 
+HIGHLIGHTS = ("original", "translation", "bilingual")
+
+
+def _translated(annotations: list[dict], marks: dict[str, tuple[int, int]], translation: str) -> list[dict]:
+    """The annotations that have a verified place in the Translation, moved onto its text."""
+    return [
+        {**a, "range": {"start": marks[a["id"]][0], "end": marks[a["id"]][1]}, "text": translation[marks[a["id"]][0] : marks[a["id"]][1]]}
+        for a in annotations if a["id"] in marks and a["origin"] != MANUAL
+    ]
+
+
 def apply(
     store: ProjectStore, project_id: str, model: str, preset: str, semantic_style: str, intensity: str,
+    highlight: str = "original", linked: bool = True,
 ) -> dict:
-    """Emphasis per analysed Cue for one combination. Reads cached annotations; never calls a model."""
+    """Emphasis per analysed Cue for one combination. Reads cached annotations; never calls a model.
+
+    `highlight` says which rows carry marks. Linked, the Translation shows the equivalents of the
+    original marks chosen; independent, it picks its own marks from the matched terms within its own limits.
+    Marks whose match is uncertain or stale are never shown.
+    """
+    if highlight not in HIGHLIGHTS:
+        raise InvalidSemanticStyleRequest(f"Unknown highlight {highlight}")
     choice = resolve(preset, semantic_style, intensity)
     cues = {cue["id"]: cue for cue in store.read(project_id).get("cues") or []}
+    analysed = semantics.read(store, project_id, model)["items"]
+    links = (
+        bilingual.read(store, project_id, cues, {i["cueId"]: i["annotations"] for i in analysed})
+        if highlight != "original" else {}
+    )
     items = []
-    for item in semantics.read(store, project_id, model)["items"]:
-        chosen = select(cues[item["cueId"]]["text"], item["annotations"], semantic_style, intensity)
-        items.append({
+    for item in analysed:
+        cue = cues[item["cueId"]]
+        chosen = select(cue["text"], item["annotations"], semantic_style, intensity)
+        entry = {
             "cueId": item["cueId"], "role": item["role"], "priority": item["priority"],
-            "spans": chosen, "validity": item["validity"],
-        })
-    return {**choice, "style": style.PRESETS[preset], "items": items}
+            "spans": chosen if highlight != "translation" else [], "validity": item["validity"],
+        }
+        if highlight != "original":
+            link = links.get(item["cueId"])
+            translation = cue.get("translation") or ""
+            marks = link["marks"] if link else {}
+            if linked:
+                moved = _translated([a for a in chosen if a["origin"] != MANUAL], marks, translation)
+            else:
+                moved = select(translation, _translated(item["annotations"], marks, translation), semantic_style, intensity)
+            entry["translationSpans"] = moved
+            entry["translationValidity"] = {
+                "status": link["status"] if link else ("unlinked" if translation else "none"),
+            }
+        items.append(entry)
+    return {**choice, "highlight": highlight, "linked": linked, "style": style.PRESETS[preset], "items": items}
