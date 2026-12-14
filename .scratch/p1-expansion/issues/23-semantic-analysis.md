@@ -4,10 +4,10 @@
 
 **Blocked by:** 09 Control AI disclosures and inspect usage; 13 Reuse valid analysis after local edits
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec and tests:** Q33 Q36 T7
 
-- [ ] Use context for concepts, terms, numbers, entities, comparisons, conclusions, transitions and calls to action. Show six roles and separate priority.
-- [ ] Validate exact occurrences, show reasons and cache results. Keep plain captions on failure.
-- [ ] Test 三倍 outranking 推論速度 and a normal Cue with zero marks. Verify text identity.
+- [x] Use context for concepts, terms, numbers, entities, comparisons, conclusions, transitions and calls to action. Show six roles and separate priority.
+- [x] Validate exact occurrences, show reasons and cache results. Keep plain captions on failure.
+- [x] Test 三倍 outranking 推論速度 and a normal Cue with zero marks. Verify text identity.

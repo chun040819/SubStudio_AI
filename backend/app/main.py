@@ -16,7 +16,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import alignment, analysis, asr_runs, ass, corrections, frames, generate, glossary, media, polish, project_ai, providers, render, style, subtitles, timeline, translate
+from app import alignment, analysis, asr_runs, ass, corrections, frames, generate, glossary, media, polish, project_ai, providers, render, semantics, style, subtitles, timeline, translate
 from app import cuesync, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
@@ -64,6 +64,7 @@ app.add_exception_handler(frames.FrameNotFound, _error(404))
 app.add_exception_handler(corrections.InvalidCorrectionRequest, _error(422))
 app.add_exception_handler(corrections.CandidateNotFound, _error(404))
 app.add_exception_handler(corrections.ReviewConflict, _error(409))
+app.add_exception_handler(semantics.InvalidSemanticsRequest, _error(422))
 app.add_exception_handler(glossary.GlossaryConflict, _error(409))
 
 
@@ -776,7 +777,12 @@ class CorrectJob(ProjectJob):
     params: corrections.CorrectParams = corrections.CorrectParams()
 
 
-JobRequest = Annotated[GenerateJob | TranslateJob | RenderJob | PolishJob | AnalyzeVisualJob | CorrectJob, Field(discriminator="type")]
+class SemanticsJob(ProjectJob):
+    type: Literal["semantics"]
+    params: semantics.SemanticsParams = semantics.SemanticsParams()
+
+
+JobRequest = Annotated[GenerateJob | TranslateJob | RenderJob | PolishJob | AnalyzeVisualJob | CorrectJob | SemanticsJob, Field(discriminator="type")]
 _JOB_REQUEST = TypeAdapter(JobRequest)
 
 
@@ -791,6 +797,8 @@ def _job_steps(
         return frames.steps(settings, store, gateway, project_id, request.params)
     if isinstance(request, CorrectJob):
         return corrections.steps(store, gateway, project_id, request.params)
+    if isinstance(request, SemanticsJob):
+        return semantics.steps(store, gateway, project_id, request.params, settings.llm_model)
     if isinstance(request, GenerateJob):
         return generate.steps(settings, store, gateway, project_id, request.params, resume_step, scope)
     if isinstance(request, TranslateJob):
@@ -806,8 +814,8 @@ def _job_dependency(request: JobRequest, settings: Settings) -> str:
         dependencies.extend((settings.api_base_url, settings.asr_model))
     if isinstance(request, AnalyzeVisualJob) and request.params.observe:
         dependencies.extend((settings.api_base_url, settings.vision_model))
-    if isinstance(request, (TranslateJob, PolishJob, CorrectJob)) or (
-        isinstance(request, GenerateJob) and (request.params.target or request.params.correct)
+    if isinstance(request, (TranslateJob, PolishJob, CorrectJob, SemanticsJob)) or (
+        isinstance(request, GenerateJob) and (request.params.target or request.params.correct or request.params.semantics)
     ):
         dependencies.extend((settings.api_base_url, settings.llm_model))
     return hashlib.sha256(json.dumps(dependencies).encode()).hexdigest()
@@ -910,6 +918,17 @@ def list_candidates(
     return corrections.list_candidates(
         store, project_id, grade=grade, type=type, status=status, start_us=startUs, end_us=endUs,
     )
+
+
+@app.get("/api/projects/{project_id}/annotations")
+def list_annotations(
+    project_id: str,
+    settings: Settings = Depends(get_settings),
+    store: ProjectStore = Depends(get_store),
+    gateway: AIGateway = Depends(get_gateway),
+) -> dict:
+    """Cached semantic roles, priorities and ranked spans per Cue. Reading makes no model call."""
+    return semantics.read(store, project_id, _job_settings(settings, gateway).llm_model)
 
 
 @app.post("/api/projects/{project_id}/candidates/review")
