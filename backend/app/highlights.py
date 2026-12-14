@@ -23,7 +23,7 @@ from app import protection, style
 MAX_HIGHLIGHTS = 50
 PROPERTIES = ("color", "scale", "bold", "motion")
 MOTIONS = ("none", "pop", "fade")
-SOURCES = ("manualRange", "manualCue", "semanticStyle", "baseStyle")
+MANUAL = "manual"
 
 
 class InvalidHighlight(ValueError):
@@ -128,9 +128,14 @@ def review(cue: dict) -> dict:
     }
 
 
-def reanchor(cue: dict, before: str, after: str, row: int) -> list[dict]:
-    """Highlights carried onto edited text; one whose words were touched stops applying (flagged)."""
-    return protection.reanchor(cue.get("highlights") or [], before, after, row=row)
+def reanchor(cue: dict, after: str, row: int) -> list[dict]:
+    """Highlights carried onto the Cue's edited text; one whose words were touched stops applying (flagged)."""
+    return protection.reanchor(cue.get("highlights") or [], cue["text"], after, row=row)
+
+
+def check_plain(kind: str, properties: dict, importance: object) -> None:
+    if kind == "plain" and (properties or importance is not None):
+        raise InvalidHighlight("A plain range has no properties or importance")
 
 
 # --- resolving ----------------------------------------------------------------------------------
@@ -161,8 +166,8 @@ def manual_annotations(cue: dict) -> list[dict]:
     """Manual `span` highlights shaped like annotations, so selection keeps them outside intensity limits."""
     return [
         {
-            "id": h["id"], "range": {"start": h["start"], "end": h["end"]}, "text": h["text"], "category": "manual",
-            "priority": h.get("importance") or 100, "reason": "Chosen by hand", "origin": "manual",
+            "id": h["id"], "range": {"start": h["start"], "end": h["end"]}, "text": h["text"], "category": MANUAL,
+            "priority": h.get("importance") or 100, "reason": "Chosen by hand", "origin": MANUAL,
             "locked": dict(h["properties"]),
         }
         for h in active(cue) if h["kind"] == "span"

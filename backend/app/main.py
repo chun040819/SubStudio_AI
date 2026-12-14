@@ -530,7 +530,7 @@ def _merge_cues(project: dict, edits: list[CueEdit], restore_flags: bool) -> tup
                 before["protectedRanges"], before["text"], cue["text"], row=len(merged) - 1,
             )
         if before.get("highlights"):
-            merged[-1]["highlights"] = highlights.reanchor(before, before["text"], cue["text"], len(merged) - 1)
+            merged[-1]["highlights"] = highlights.reanchor(before, cue["text"], len(merged) - 1)
     return merged, next_number
 
 
@@ -701,8 +701,7 @@ def add_highlight(
         if highlights.overlapping(cue, start, end):
             raise highlights.InvalidHighlight("The selection overlaps a manual highlight. Change that one instead")
         properties = highlights.check_properties(request.properties)
-        if request.kind == "plain" and (properties or request.importance is not None):
-            raise highlights.InvalidHighlight("A plain range has no properties or importance")
+        highlights.check_plain(request.kind, properties, request.importance)
         made = highlights.make(
             cue, row, start, end, request.kind, highlights.check_importance(request.importance), properties,
         )
@@ -721,8 +720,7 @@ def change_highlight(
         target = highlights.find(cue, highlight_id)
         if target["flagged"]:
             raise highlights.InvalidHighlight("The highlighted words were edited. Reset it and select the text again")
-        if target["kind"] == "plain" and (request.properties or request.importance is not None):
-            raise highlights.InvalidHighlight("A plain range has no properties or importance")
+        highlights.check_plain(target["kind"], request.properties, request.importance)
         updated = {**target, "properties": highlights.merge_properties(
             target["properties"], highlights.check_properties(request.properties),
         )}

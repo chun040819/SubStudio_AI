@@ -56,7 +56,7 @@ SEMANTIC_STYLES: dict[str, dict] = {
     },
 }
 SHORT_CUE = 10  # non-space characters; at or below this a Cue is exempt from coverage targets
-MANUAL = "manual"
+MANUAL = highlights.MANUAL
 
 
 class InvalidSemanticStyleRequest(ValueError):

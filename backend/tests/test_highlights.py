@@ -159,3 +159,27 @@ def test_editing_other_words_keeps_the_lock_on_its_occurrence(client, gateway, t
     assert saved.status_code == 200, saved.text
     item = client.get(f"{url}/cues/{first}/highlights").json()["items"][0]
     assert not item["flagged"] and item["range"]["start"] == SECOND_LORA + 2
+
+
+def test_cue_lock_unlocks_and_survives_reanalysis_and_plain_caption(client, gateway, tmp_path):
+    url, first, second = setup(client, gateway, tmp_path)
+    client.patch(f"{url}/cues/{first}/highlight-style", json={"properties": {"color": "#00ff00"}}, headers=etag(client, url))
+    gateway.llm_script = [reply(**{first: ("Highlight", 80, [span("LoRA", "concept", 60)]), second: ("Normal", 0, [])})]
+    analyse(client, url, force=True)
+    assert all(s["sources"]["color"] == "manualCue" for s in spans_of(client, url, first))
+
+    client.patch(f"{url}/cues/{first}/highlight-style", json={"properties": {"color": None}}, headers=etag(client, url))
+    assert all(s["sources"]["color"] == "semanticStyle" for s in spans_of(client, url, first))
+
+    client.post(f"{url}/cues/{first}/plain-caption", json={"confirmCount": 0}, headers=etag(client, url))
+    gateway.llm_script = [reply(**{first: ("Highlight", 80, [span("LoRA", "concept", 60)]), second: ("Normal", 0, [])})]
+    analyse(client, url, force=True)
+    assert spans_of(client, url, first) == []  # reanalysis does not undo the user's plain caption
+
+
+def test_base_style_fills_a_property_the_semantic_style_leaves_unset():
+    from app import highlights
+
+    values, sources = highlights.resolve({}, {}, {"color": "#112233"}, "cinema")
+    assert (values["color"], sources["color"]) == ("#112233", "semanticStyle")
+    assert sources["motion"] == "baseStyle" and values["bold"] is False
