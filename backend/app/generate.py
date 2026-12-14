@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app import asr, asr_runs, corrections, cues, media, projectdb, translate
+from app import asr, asr_runs, corrections, cues, media, projectdb, semantics, translate
 from app.config import Settings
 from app.gateway import AIGateway, GatewayError
 from app.jobs import JobError, JobNotRetryable, Report, Step, StepResult
@@ -22,6 +22,8 @@ class GenerateParams(BaseModel):
     target: translate.Target | None = None
     # Set, correction candidates are proposed for the new Cues in the same Job. Cues are never edited.
     correct: bool = False
+    # Set, semantic annotations are computed for the new Cues in the same Job. Cues are never edited.
+    semantics: bool = False
 
 
 def steps(
@@ -129,6 +131,11 @@ def steps(
         if params.correct and (initial or resume_step in ("correct_summary", "correct"))
         else []
     )
+    analysing = (
+        semantics.steps(store, gateway, project_id, semantics.SemanticsParams(), settings.llm_model)
+        if params.semantics and (initial or resume_step == "semantics")
+        else []
+    )
     return [
         _step("extract", "Extracting audio", extract),
         _step("detect_silence", "Detecting silence", detect_silence),
@@ -138,6 +145,7 @@ def steps(
         _step("save", "Saving Cues", save),
         *translating,
         *correcting,
+        *analysing,
     ]
 
 

@@ -59,7 +59,8 @@ Use existing language and render schemas plus scope and typed parameters in [TOO
 | translate / polish | Existing inputs, optional scope | Translation revision or staged proposal, polish suggestions respectively |
 | analyzeVisual | scope, samplingIntervalUs, supplementalWindowUs | evidenceIds |
 | correct | `cueIds` (default every Cue with text), `neighbourCues` (3), `windowUs` (15 s) | Candidates, read through GET /candidates |
-| align / semantics | scope, row, optional includeBoundaries for semantics | alignmentId or annotationIds and proposed boundary changes |
+| semantics | `cueIds` (default every Cue with text), `force`. Cues with a valid cached result are skipped | Annotations, read through GET /annotations: per Cue `role`, `priority`, ranked `annotations` (range, text, category, priority, reason, rank) and `validity`. Generate also accepts `semantics: true` |
+| align | scope, row | alignmentId |
 | detectCuts | analyze_audio args with scope | candidate IDs and source intervals |
 | proxy / render | draft digest or approved export identity, settings, optional preview interval for proxy | proxy asset reference or exportId |
 | agent | conversationId, messageId, captured scope and playheadUs | messageId, step results, optional draftId or committed operationId |
