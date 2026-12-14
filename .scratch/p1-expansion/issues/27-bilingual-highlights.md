@@ -4,10 +4,10 @@
 
 **Blocked by:** 25 Combine Presets with semantic emphasis
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec and tests:** Q17 Q38 T7
 
-- [ ] Match reordered concepts and skip uncertain translated matches.
-- [ ] Invalidate stale translated spans without disturbing original marks.
-- [ ] Test 推論速度 and 三倍 with reordered English equivalents, unmatched terms and Display Mode changes.
+- [x] Match reordered concepts and skip uncertain translated matches.
+- [x] Invalidate stale translated spans without disturbing original marks.
+- [x] Test 推論速度 and 三倍 with reordered English equivalents, unmatched terms and Display Mode changes.
