@@ -46,7 +46,7 @@ NEAR_MISS = 0.6
 GRADES = ("Strong", "Moderate", "Weak", "Rejected")
 TYPES = ("term", "name", "homophone", "number", "other")
 _STATUS_OF = {"Strong": "pending", "Moderate": "pending", "Weak": "inspect", "Rejected": "blocked"}
-STATUSES = ("pending", "inspect", "accepted", "rejected", "blocked")
+STATUSES = ("pending", "inspect", "accepted", "rejected", "blocked", "undone")
 
 _SCHEMA = (
     """create table if not exists candidate (
@@ -482,7 +482,7 @@ def _store(db, project_id: str, batch: list[str], contexts: dict[str, Context], 
                 (row[0], _norm(row[1])): GRADES.index(row[2])
                 for row in db.execute(
                     "select original, replacement, grade from candidate "
-                    "where cueId = ? and status = 'rejected' and baseHash = ?",
+                    "where cueId = ? and status in ('rejected', 'undone') and baseHash = ?",
                     (cue_id, _hash(cue["text"])),
                 )
             }
@@ -622,6 +622,7 @@ def review(store: ProjectStore, project_id: str, decision: Review, expected: str
                 raise InvalidCorrectionRequest("An edited replacement must still sound like the recognised text")
             replacements[cid] = text
             by_cue.setdefault(cue_id, []).append((start, end, cid))
+        rebases: list[tuple[str, str, str, list[tuple[int, int, int]]]] = []
         for cue_id, found in by_cue.items():
             cue = by_id[cue_id]
             before = cue["text"]
@@ -631,19 +632,30 @@ def review(store: ProjectStore, project_id: str, decision: Review, expected: str
             kept = protection.preserved(cue.get("protectedRanges", []), before, after, row=cues.index(cue))
             if kept is None:
                 raise ReviewConflict("A correction changes protected text. Unlock it first or skip the correction.")
-            if kept:
-                cue["protectedRanges"] = kept
+            # The accepted words are protected from now on, so a later correction works around them.
+            shift, spans = 0, []
+            for start, end, cid in sorted(found):
+                length = len(replacements[cid])
+                made = protection.make(cue_id, cues.index(cue), after, start + shift, start + shift + length, f"p_{secrets.token_hex(4)}")
+                kept.append({**made, "candidateId": cid, "source": "correction"})
+                spans.append((start, end, length))
+                shift += length - (end - start)
+            cue["protectedRanges"] = sorted(kept, key=lambda p: p["start"])
             cue["text"] = after
             if cue.get("asrRunId"):
                 cue["asrProtected"] = True
             if cue.get("translation"):
                 cue["translationStale"] = True
+            rebases.append((cue_id, _hash(before), _hash(after), spans))
         edited = {i: t for i, t in replacements.items() if t != rows[i][5]}
+
+        def commit(tx: sqlite3.Connection) -> None:
+            _set_status(tx, ids, "accepted", edited)
+            for cue_id, old, new, spans in rebases:
+                _rebase(tx, cue_id, old, new, spans)
+
         # The Cue edit and the candidates' status commit together or not at all.
-        store.update(
-            project_id, expected=expected, actor="user", kind="correction", cues=cues,
-            within=lambda tx: _set_status(tx, ids, "accepted", edited),
-        )
+        store.update(project_id, expected=expected, actor="user", kind="correction", cues=cues, within=commit)
     return store.read(project_id)
 
 
@@ -663,3 +675,77 @@ def _mark(db: sqlite3.Connection, ids: list[str], status: str, edited: dict[str,
         if db.in_transaction:
             db.execute("rollback")
         raise
+
+
+def _rebase(db: sqlite3.Connection, cue_id: str, old: str, new: str, spans: list[tuple[int, int, int]]) -> None:
+    """Carry the Cue's other open candidates onto its edited text, so they stay reviewable one at a time.
+
+    A candidate that overlaps text just corrected has nothing left to correct and is dropped.
+    """
+    rows = db.execute(
+        "select id, start, end from candidate where cueId = ? and baseHash = ? and status in ('pending', 'inspect', 'blocked')",
+        (cue_id, old),
+    ).fetchall()
+    for cid, start, end in rows:
+        if any(start < b and a < end for a, b, _ in spans):
+            db.execute("delete from candidate where id = ?", (cid,))
+            continue
+        delta = sum(length - (b - a) for a, b, length in spans if b <= start)
+        db.execute(
+            "update candidate set start = ?, end = ?, baseHash = ? where id = ?", (start + delta, end + delta, new, cid),
+        )
+
+
+def undo(store: ProjectStore, project_id: str, candidate_id: str, expected: str) -> dict:
+    """Put the original words back for one accepted correction, leaving every later edit as it is.
+
+    The words are found through the correction's own protected range, or, once that has been unlocked,
+    only when they occur once in the Cue. If neither pins them down, nothing is changed.
+    """
+    project = store.read(project_id)
+    cues = project.get("cues") or []
+    with closing(_connect(frames.database(store, project_id))) as db:
+        row = db.execute(
+            "select cueId, original, replacement, status from candidate where id = ?", (candidate_id,),
+        ).fetchone()
+    if row is None:
+        raise CandidateNotFound(f"Unknown candidate {candidate_id}")
+    cue_id, original, replacement, status = row
+    if status != "accepted":
+        raise ReviewConflict(f"Candidate {candidate_id} is {status}, not accepted")
+    cue = next((c for c in cues if c["id"] == cue_id), None)
+    if cue is None:
+        raise ReviewConflict("The Cue no longer exists")
+    text = cue["text"]
+    ranges = cue.get("protectedRanges", [])
+    mine = next(
+        (p for p in ranges if p.get("candidateId") == candidate_id and not p["flagged"]
+         and text[p["start"]:p["end"]] == replacement),
+        None,
+    )
+    if mine is not None:
+        start, end = mine["start"], mine["end"]
+    elif len(found := list(re.finditer(r"(?<![\w-])" + re.escape(replacement) + r"(?![\w-])", text))) == 1:
+        start, end = found[0].span()
+    else:
+        raise ReviewConflict("The corrected words were edited since. Change them by hand instead.")
+    if re.match(r"[\w-]", text[end:end + 1]) or re.match(r"[\w-]", text[max(start - 1, 0):start]):
+        raise ReviewConflict("The corrected words were edited since. Change them by hand instead.")
+    after = text[:start] + original + text[end:]
+    rest = [p for p in ranges if p is not mine and not (mine is None and p.get("candidateId") == candidate_id)]
+    kept = protection.preserved(rest, text, after, row=cues.index(cue))
+    if kept is None:
+        raise ReviewConflict("Undoing changes protected text. Unlock it first.")
+    cue["protectedRanges"] = kept
+    cue["text"] = after
+    if cue.get("asrRunId"):
+        cue["asrProtected"] = True
+    if cue.get("translation"):
+        cue["translationStale"] = True
+
+    def commit(tx: sqlite3.Connection) -> None:
+        _set_status(tx, [candidate_id], "undone", {})
+        _rebase(tx, cue_id, _hash(text), _hash(after), [(start, end, len(original))])
+
+    store.update(project_id, expected=expected, actor="user", kind="correction", cues=cues, within=commit)
+    return store.read(project_id)
