@@ -5,7 +5,7 @@ import secrets
 import sqlite3
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import replace
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from fastapi import HTTPException, Depends, FastAPI, Header, Query, Request
@@ -17,7 +17,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
 from app import alignment, analysis, asr_runs, ass, bilingual, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
-from app import cuesync, protection
+from app import cuesync, highlights, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
@@ -68,6 +68,9 @@ app.add_exception_handler(semantics.InvalidSemanticsRequest, _error(422))
 app.add_exception_handler(semantic_styles.InvalidSemanticStyleRequest, _error(422))
 app.add_exception_handler(effects.InvalidEffectRequest, _error(422))
 app.add_exception_handler(bilingual.InvalidLinkRequest, _error(422))
+app.add_exception_handler(highlights.InvalidHighlight, _error(422))
+app.add_exception_handler(highlights.HighlightNotFound, _error(404))
+app.add_exception_handler(highlights.ReviewRequired, _error(409))
 app.add_exception_handler(glossary.GlossaryConflict, _error(409))
 app.add_exception_handler(segmentation.InvalidSegmentation, _error(422))
 app.add_exception_handler(segmentation.SegmentationConflict, _error(409))
@@ -526,6 +529,8 @@ def _merge_cues(project: dict, edits: list[CueEdit], restore_flags: bool) -> tup
             merged[-1]["protectedRanges"] = protection.reanchor(
                 before["protectedRanges"], before["text"], cue["text"], row=len(merged) - 1,
             )
+        if before.get("highlights"):
+            merged[-1]["highlights"] = highlights.reanchor(before, before["text"], cue["text"], len(merged) - 1)
     return merged, next_number
 
 
@@ -624,6 +629,166 @@ def unlock_text(
         return [p for p in existing if p["id"] != protection_id]
 
     return _protect(project_id, cue_id, if_match, store, runner, remove, response)
+
+
+class HighlightRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Browser selection offsets (UTF-16 code units) in the Cue text the user saw.
+    start: int
+    end: int
+    text: str
+    kind: Literal["span", "plain"] = "span"
+    importance: int | None = None
+    properties: dict[str, Any] = {}
+
+
+class HighlightChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    importance: int | None = None
+    # A value locks the property on this highlight; null unlocks it.
+    properties: dict[str, Any] = {}
+
+
+class PlainCaptionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Must equal the manual choices the review listed, so none is discarded unseen.
+    confirmCount: int
+
+
+def _edit_cue(project_id: str, cue_id: str, if_match: str | None, store: ProjectStore, runner: JobRunner,
+              change: Callable[[dict, int], dict], response: Response) -> dict:
+    """One revision (one Undo step) that sets the fields `change` returns on one Cue."""
+    with runner.idle(project_id):
+        project = store.read(project_id)
+        expected = _expected_revision(project, if_match)
+        cues = project.get("cues") or []
+        row = next((i for i, c in enumerate(cues) if c["id"] == cue_id), None)
+        if row is None:
+            raise HTTPException(404, "Cue not found")
+        fields = change(cues[row], row)
+        cues = [{**c, **fields} if i == row else c for i, c in enumerate(cues)]
+        store.update(project_id, expected=expected, actor="user", cues=cues)
+        return _with_etag(response, store.read(project_id))
+
+
+def _cue_for_review(project_id: str, cue_id: str, store: ProjectStore) -> dict:
+    cue = next((c for c in store.read(project_id).get("cues") or [] if c["id"] == cue_id), None)
+    if cue is None:
+        raise HTTPException(404, "Cue not found")
+    return cue
+
+
+@app.get("/api/projects/{project_id}/cues/{cue_id}/highlights")
+def review_highlights(project_id: str, cue_id: str, store: ProjectStore = Depends(get_store)) -> dict:
+    """Every manual highlight choice on a Cue."""
+    return highlights.review(_cue_for_review(project_id, cue_id, store))
+
+
+@app.post("/api/projects/{project_id}/cues/{cue_id}/highlights", status_code=201)
+def add_highlight(
+    project_id: str, cue_id: str, request: HighlightRequest, response: Response,
+    if_match: Annotated[str | None, Header()] = None,
+    store: ProjectStore = Depends(get_store), runner: JobRunner = Depends(get_runner),
+) -> dict:
+    def add(cue: dict, row: int) -> dict:
+        existing = cue.get("highlights") or []
+        if len(existing) >= highlights.MAX_HIGHLIGHTS:
+            raise highlights.InvalidHighlight("This Cue has too many manual highlights")
+        start, end = highlights.selection(cue, request.start, request.end, request.text)
+        if highlights.overlapping(cue, start, end):
+            raise highlights.InvalidHighlight("The selection overlaps a manual highlight. Change that one instead")
+        properties = highlights.check_properties(request.properties)
+        if request.kind == "plain" and (properties or request.importance is not None):
+            raise highlights.InvalidHighlight("A plain range has no properties or importance")
+        made = highlights.make(
+            cue, row, start, end, request.kind, highlights.check_importance(request.importance), properties,
+        )
+        return {"highlights": sorted([*existing, made], key=lambda h: h["start"]), "plainCaption": False}
+
+    return _edit_cue(project_id, cue_id, if_match, store, runner, add, response)
+
+
+@app.patch("/api/projects/{project_id}/cues/{cue_id}/highlights/{highlight_id}")
+def change_highlight(
+    project_id: str, cue_id: str, highlight_id: str, request: HighlightChange, response: Response,
+    if_match: Annotated[str | None, Header()] = None,
+    store: ProjectStore = Depends(get_store), runner: JobRunner = Depends(get_runner),
+) -> dict:
+    def change(cue: dict, row: int) -> dict:
+        target = highlights.find(cue, highlight_id)
+        if target["flagged"]:
+            raise highlights.InvalidHighlight("The highlighted words were edited. Reset it and select the text again")
+        if target["kind"] == "plain" and (request.properties or request.importance is not None):
+            raise highlights.InvalidHighlight("A plain range has no properties or importance")
+        updated = {**target, "properties": highlights.merge_properties(
+            target["properties"], highlights.check_properties(request.properties),
+        )}
+        if request.importance is not None:
+            updated["importance"] = highlights.check_importance(request.importance)
+        return {"highlights": [updated if h["id"] == highlight_id else h for h in cue["highlights"]]}
+
+    return _edit_cue(project_id, cue_id, if_match, store, runner, change, response)
+
+
+@app.delete("/api/projects/{project_id}/cues/{cue_id}/highlights/{highlight_id}")
+def reset_highlight(
+    project_id: str, cue_id: str, highlight_id: str, response: Response,
+    if_match: Annotated[str | None, Header()] = None,
+    store: ProjectStore = Depends(get_store), runner: JobRunner = Depends(get_runner),
+) -> dict:
+    """Local reset: drop one manual highlight, so the automatic emphasis there is back."""
+    def reset(cue: dict, row: int) -> dict:
+        highlights.find(cue, highlight_id)
+        return {"highlights": [h for h in cue["highlights"] if h["id"] != highlight_id]}
+
+    return _edit_cue(project_id, cue_id, if_match, store, runner, reset, response)
+
+
+@app.patch("/api/projects/{project_id}/cues/{cue_id}/highlight-style")
+def change_cue_highlight_style(
+    project_id: str, cue_id: str, request: HighlightChange, response: Response,
+    if_match: Annotated[str | None, Header()] = None,
+    store: ProjectStore = Depends(get_store), runner: JobRunner = Depends(get_runner),
+) -> dict:
+    """Lock properties for every highlight of the Cue; null unlocks one."""
+    def change(cue: dict, row: int) -> dict:
+        if request.importance is not None:
+            raise highlights.InvalidHighlight("Importance belongs to one highlight")
+        merged = highlights.merge_properties(
+            cue.get("highlightStyle") or {}, highlights.check_properties(request.properties),
+        )
+        return {"highlightStyle": merged}
+
+    return _edit_cue(project_id, cue_id, if_match, store, runner, change, response)
+
+
+@app.post("/api/projects/{project_id}/cues/{cue_id}/plain-caption")
+def restore_plain_caption(
+    project_id: str, cue_id: str, request: PlainCaptionRequest, response: Response,
+    if_match: Annotated[str | None, Header()] = None,
+    store: ProjectStore = Depends(get_store), runner: JobRunner = Depends(get_runner),
+) -> dict:
+    """Return a Cue to an ordinary caption, discarding its manual choices once the user has seen them."""
+    def plain(cue: dict, row: int) -> dict:
+        count = highlights.manual_choices(cue)
+        if request.confirmCount != count:
+            raise highlights.ReviewRequired(f"Review the {count} manual choices first, then confirm that count")
+        return {"highlights": [], "highlightStyle": {}, "plainCaption": True}
+
+    return _edit_cue(project_id, cue_id, if_match, store, runner, plain, response)
+
+
+@app.delete("/api/projects/{project_id}/cues/{cue_id}/plain-caption")
+def restore_highlights(
+    project_id: str, cue_id: str, response: Response,
+    if_match: Annotated[str | None, Header()] = None,
+    store: ProjectStore = Depends(get_store), runner: JobRunner = Depends(get_runner),
+) -> dict:
+    """Leave plain-caption mode so the automatic emphasis shows again."""
+    return _edit_cue(project_id, cue_id, if_match, store, runner, lambda cue, row: {"plainCaption": False}, response)
 
 
 class AlignmentRequest(BaseModel):
