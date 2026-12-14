@@ -156,6 +156,33 @@ export type Candidate = {
   cueEndUs: number
 }
 export type CandidateFilter = { grade?: CandidateGrade; type?: CandidateType; startUs?: number; endUs?: number }
+export type ReadingLimits = {
+  cjkPerLine: number
+  latinPerLine: number
+  lines: number
+  minSeconds: number
+  maxSeconds: number
+  cjkPerSecond: number
+  latinPerSecond: number
+}
+type SegmentCue = { id: string; start: number; end: number; text: string }
+export type Segmentation = {
+  revisionId: string
+  digest: string
+  limits: ReadingLimits
+  changes: {
+    changeId: string
+    kind: 'split' | 'merge' | 'retime'
+    before: SegmentCue[]
+    after: (SegmentCue & {
+      timing: 'aligned' | 'estimated' | 'kept'
+      warnings: ('lineTooLong' | 'tooShort' | 'tooLong' | 'tooFast')[]
+    })[]
+    translationStale: boolean
+  }[]
+  warnings: { cueId: string; warnings: string[] }[]
+}
+export type SegmentationApply = { digest: string; changeIds: string[]; limits?: ReadingLimits }
 export type PolishAction = 'accept' | 'revert'
 
 export type ASRRun = {
@@ -419,6 +446,18 @@ export const api = {
     const body: { items: Candidate[] } = await (await request(`/api/projects/${id}/candidates?${query}`)).json()
     return body.items
   },
+  previewSegmentation: async (id: string, limits?: ReadingLimits): Promise<Segmentation> =>
+    (await request(`/api/projects/${id}/segmentation/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ limits }),
+    })).json(),
+  applySegmentation: async (id: string, decision: SegmentationApply, revisionId: string): Promise<Project> =>
+    (await request(`/api/projects/${id}/segmentation/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': `"${revisionId}"` },
+      body: JSON.stringify(decision),
+    })).json(),
   reviewCandidates: async (
     id: string,
     decision: { action: 'accept' | 'reject'; candidateIds: string[]; confirmCount?: number; edits?: Record<string, string> },

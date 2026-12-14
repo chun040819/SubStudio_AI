@@ -42,7 +42,7 @@ def _span_start(text: str, after: int, word: int) -> int:
     return next((i for i in range(after, word) if unicodedata.category(text[i]) in ("Ps", "Pi")), word)
 
 
-def _words(cue: dict) -> list[Word] | None:
+def timed_text(cue: dict) -> list[Word] | None:
     """The Cue's words, or None unless they reliably spell its text in order.
 
     The text spans of the returned words partition the whole text, so keeping or
@@ -166,7 +166,7 @@ def sync_cue(cue: dict, edl: Timeline) -> dict:
     kept = list(subtract((start, end), edl.cuts))
     if not kept:
         return _entry(cue, edl, "removed", start, end, text=None, reasons=[], ranges=[])
-    words = _words(cue)
+    words = timed_text(cue)
     if kept == [(start, end)]:
         part = _part(edl, cue["text"], words or [], start, end)
         return _entry(cue, edl, "kept", start, end, text=cue["text"], reasons=[], ranges=ranges, parts=[part])

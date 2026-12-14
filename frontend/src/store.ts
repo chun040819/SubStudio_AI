@@ -17,6 +17,7 @@ import {
   type TranslateParams,
   type PolishAction,
   type PolishSuggestions,
+  type SegmentationApply,
 } from '@/api'
 
 type State = {
@@ -42,6 +43,7 @@ type State = {
   translate: (params: TranslateParams, draftId?: string) => Promise<void>
   polish: () => Promise<void>
   applyASRRun: (runId: string, decision: ASRApply, previewRevision: string) => Promise<void>
+  applySegmentation: (decision: SegmentationApply, previewRevision: string) => Promise<boolean>
   reviewCandidates: (decision: { action: 'accept' | 'reject'; candidateIds: string[]; edits?: Record<string, string> }) => Promise<boolean>
   reviewPolish: (action: PolishAction, suggestions: PolishSuggestions) => Promise<void>
   /** Burn the subtitles of the current Display Mode into an MP4. */
@@ -319,6 +321,29 @@ export const useStore = create<State>((set, get) => ({
     } catch (error) {
       await get().refresh()
       throw error
+    } finally {
+      set({ startingJob: false })
+    }
+  },
+  applySegmentation: async (decision, previewRevision) => {
+    const current = get().current
+    if (!current || isProjectLocked(current) || get().startingJob) return false
+    set({ startingJob: true, error: null })
+    try {
+      await get().flush()
+      if (get().current?.id !== current.id || get().saveState !== 'saved') return false
+      const applied = await api.applySegmentation(current.id, decision, previewRevision)
+      if (get().current?.id === current.id) {
+        latestRefresh++
+        set({ current: applied })
+      }
+      return true
+    } catch (error) {
+      if (get().current?.id === current.id) {
+        await get().refresh()
+        if (get().current?.id === current.id) set({ error: message(error) })
+      }
+      return false
     } finally {
       set({ startingJob: false })
     }

@@ -16,7 +16,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import alignment, analysis, asr_runs, ass, corrections, frames, generate, glossary, media, polish, project_ai, providers, render, semantics, style, subtitles, timeline, translate
+from app import alignment, analysis, asr_runs, ass, corrections, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantics, style, subtitles, timeline, translate
 from app import cuesync, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
@@ -66,6 +66,8 @@ app.add_exception_handler(corrections.CandidateNotFound, _error(404))
 app.add_exception_handler(corrections.ReviewConflict, _error(409))
 app.add_exception_handler(semantics.InvalidSemanticsRequest, _error(422))
 app.add_exception_handler(glossary.GlossaryConflict, _error(409))
+app.add_exception_handler(segmentation.InvalidSegmentation, _error(422))
+app.add_exception_handler(segmentation.SegmentationConflict, _error(409))
 
 
 @app.exception_handler(glossary.InvalidGlossary)
@@ -929,6 +931,29 @@ def list_annotations(
 ) -> dict:
     """Cached semantic roles, priorities and ranked spans per Cue. Reading makes no model call."""
     return semantics.read(store, project_id, _job_settings(settings, gateway).llm_model)
+
+
+@app.post("/api/projects/{project_id}/segmentation/preview")
+def preview_segmentation(
+    project_id: str, request: segmentation.Request, store: ProjectStore = Depends(get_store),
+) -> dict:
+    """Proposed Cue boundaries within the reading limits. Nothing changes until applied."""
+    return segmentation.preview(store, project_id, request)
+
+
+@app.post("/api/projects/{project_id}/segmentation/apply")
+def apply_segmentation(
+    project_id: str,
+    decision: segmentation.Apply,
+    response: Response,
+    if_match: Annotated[str | None, Header()] = None,
+    store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    """Commit the chosen boundaries of a preview as one Undo."""
+    with runner.idle(project_id):
+        expected = _expected_revision(store.read(project_id), if_match)
+        return _with_etag(response, segmentation.apply(store, project_id, decision, expected))
 
 
 @app.post("/api/projects/{project_id}/candidates/review")

@@ -298,3 +298,18 @@ def read(store: ProjectStore, project_id: str, model: str = "") -> dict:
         })
     items.sort(key=lambda item: by_id[item["cueId"]]["start"])
     return {"items": items}
+
+
+def marked_ranges(store: ProjectStore, project_id: str, cues: list[dict]) -> dict[str, list[tuple[int, int]]]:
+    """Annotated spans of each Cue whose text is unchanged since analysis, whatever model made them."""
+    with closing(_connect(frames.database(store, project_id))) as db:
+        current = {
+            cue_id for cue_id, deps in db.execute("select cueId, deps from semantic")
+            if any(c["id"] == cue_id for c in cues)
+            and json.loads(deps).get("text") == analysis.fingerprint(cues, cue_id, "semantic")["text"]
+        }
+        found: dict[str, list[tuple[int, int]]] = {}
+        for cue_id, start, end in db.execute("select cueId, start, end from annotation"):
+            if cue_id in current:
+                found.setdefault(cue_id, []).append((start, end))
+    return found

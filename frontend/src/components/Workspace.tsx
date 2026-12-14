@@ -12,6 +12,7 @@ import { JobStatus } from '@/components/JobStatus'
 import { PolishControl } from '@/components/PolishControl'
 import { CorrectionReview } from '@/components/CorrectionReview'
 import { Preview } from '@/components/Preview'
+import { ResegmentReview } from '@/components/ResegmentReview'
 import { StylePanel } from '@/components/StylePanel'
 import { TranslateControl } from '@/components/TranslateControl'
 import { ArrowLeft } from 'lucide-react'
@@ -116,6 +117,7 @@ export function Workspace({ project }: { project: Project }) {
           <TranslateControl project={project} draft={drafts.active} loadingDraft={drafts.busy} />
           <PolishControl key={project.id} project={project} locked={locked} />
           <CorrectionReview key={`fix-${project.id}`} project={project} locked={locked} />
+          <ResegmentReview key={`seg-${project.id}`} project={project} locked={locked} />
           <ExportMenu project={project} />
           <LanguageControl />
         </div>
