@@ -119,13 +119,13 @@ class ProjectStore:
         return self._read(folder)
 
     def update(self, project_id: str, *, expected: str | None = None,
-               actor: str = "system", kind: str = "edit", **fields) -> None:
+               actor: str = "system", kind: str = "edit", within=None, **fields) -> None:
         """Replace top-level fields of the Project document."""
         folder = self.folder(project_id)
         with migration.lock_for(folder):
             database = project_path(folder, migration.DATABASE)
             if database.exists():
-                projectdb.write_fields(database, fields, expected=expected, actor=actor, kind=kind)
+                projectdb.write_fields(database, fields, expected=expected, actor=actor, kind=kind, within=within)
                 return
             if expected is not None:
                 raise RevisionConflict("The Project changed. Reopen it before trying again")

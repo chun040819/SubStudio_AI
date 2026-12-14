@@ -20,7 +20,7 @@ function apply(text: string, c: Candidate, replacement: string) {
   return [...chars.slice(0, c.range.start), replacement, ...chars.slice(c.range.end)].join('')
 }
 
-function Source({ source }: { source: CandidateSource }) {
+function Source({ source, projectId }: { source: CandidateSource; projectId: string }) {
   const { t } = useI18n()
   if (source.kind === 'glossary') return <li>{t('Glossary term')}: {source.canonical}</li>
   if (source.kind === 'neighbour') return <li>{t('Nearby Cue')}: {source.text}</li>
@@ -30,6 +30,21 @@ function Source({ source }: { source: CandidateSource }) {
     <li>
       {t('Frame at {time}', { time: formatDuration(seconds) })} · {source.sameScene ? t('Same scene') : t('Other scene')}
       {source.excerpt && <q className="ml-1">{source.excerpt}</q>}
+      {source.frameId && (
+        <span className="relative mt-1 block w-48">
+          <img src={`/api/projects/${projectId}/frames/${source.frameId}/image`} alt={t('Frame at {time}', { time: formatDuration(seconds) })} className="w-full rounded" loading="lazy" />
+          {source.region && (
+            <span
+              data-testid="region"
+              className="border-destructive pointer-events-none absolute border-2"
+              style={{
+                left: `${source.region.x * 100}%`, top: `${source.region.y * 100}%`,
+                width: `${source.region.width * 100}%`, height: `${source.region.height * 100}%`,
+              }}
+            />
+          )}
+        </span>
+      )}
     </li>
   )
 }
@@ -75,7 +90,7 @@ function Row({
       {!candidate.stale && <CueDiff original={cueText} text={apply(cueText, candidate, replacement)} />}
       <ul className="text-muted-foreground list-disc space-y-0.5 pl-5 text-xs">
         {candidate.reasons.map((reason) => <li key={reason}>{reason}</li>)}
-        {candidate.sources.filter((s) => s.counted !== false).map((source, index) => <Source key={index} source={source} />)}
+        {candidate.sources.filter((s) => s.counted !== false).map((source, index) => <Source key={index} source={source} projectId={projectId} />)}
       </ul>
       <div className="flex flex-wrap items-center gap-2">
         <audio controls preload="none" src={audio} className="h-8" aria-label={t('Replay audio')} />

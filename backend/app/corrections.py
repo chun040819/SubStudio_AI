@@ -479,15 +479,14 @@ def _store(db, project_id: str, batch: list[str], contexts: dict[str, Context], 
             db.execute("delete from candidate where cueId = ? and status in ('pending', 'inspect', 'blocked')", (cue_id,))
             taken: list[tuple[int, int]] = []
             refused = {
-                (row[0], _norm(row[1]))
+                (row[0], _norm(row[1])): GRADES.index(row[2])
                 for row in db.execute(
-                    "select original, replacement from candidate where cueId = ? and status = 'rejected' and baseHash = ?",
+                    "select original, replacement, grade from candidate "
+                    "where cueId = ? and status = 'rejected' and baseHash = ?",
                     (cue_id, _hash(cue["text"])),
                 )
             }
             for proposal in proposals[cue_id]:
-                if (proposal["original"], _norm(proposal["replacement"])) in refused:
-                    continue  # the creator already said no to this one
                 start = cue["text"].find(proposal["original"])
                 if start < 0:
                     continue
@@ -499,6 +498,11 @@ def _store(db, project_id: str, batch: list[str], contexts: dict[str, Context], 
                     project_id, ctx, proposal["original"], proposal["replacement"],
                     cue.get("protectedRanges", []), start, end,
                 )
+                said_no = refused.get((proposal["original"], _norm(proposal["replacement"])))
+                if said_no is not None:
+                    if GRADES.index(level) >= said_no:
+                        continue  # the creator already said no, and nothing stronger has turned up
+                    reasons.insert(0, "Rejected earlier, but the evidence is stronger now")
                 if proposal["reason"]:
                     reasons.insert(0, proposal["reason"])
                 db.execute(
@@ -612,6 +616,10 @@ def review(store: ProjectStore, project_id: str, decision: Review, expected: str
             text = decision.edits.get(cid, replacement).strip()
             if not text:
                 raise InvalidCorrectionRequest("A replacement cannot be empty")
+            if text != replacement and not _plausible(
+                Context(cue, [], [], 0, glossary.read(store, project_id)["items"], []), original, text,
+            )[0]:
+                raise InvalidCorrectionRequest("An edited replacement must still sound like the recognised text")
             replacements[cid] = text
             by_cue.setdefault(cue_id, []).append((start, end, cid))
         for cue_id, found in by_cue.items():
@@ -630,18 +638,26 @@ def review(store: ProjectStore, project_id: str, decision: Review, expected: str
                 cue["asrProtected"] = True
             if cue.get("translation"):
                 cue["translationStale"] = True
-        store.update(project_id, expected=expected, actor="user", kind="correction", cues=cues)
-        _mark(db, ids, "accepted", {i: t for i, t in replacements.items() if t != rows[i][5]})
+        edited = {i: t for i, t in replacements.items() if t != rows[i][5]}
+        # The Cue edit and the candidates' status commit together or not at all.
+        store.update(
+            project_id, expected=expected, actor="user", kind="correction", cues=cues,
+            within=lambda tx: _set_status(tx, ids, "accepted", edited),
+        )
     return store.read(project_id)
+
+
+def _set_status(db: sqlite3.Connection, ids: list[str], status: str, edited: dict[str, str]) -> None:
+    for cid in ids:
+        db.execute("update candidate set status = ? where id = ?", (status, cid))
+        if cid in edited:
+            db.execute("update candidate set replacement = ? where id = ?", (edited[cid], cid))
 
 
 def _mark(db: sqlite3.Connection, ids: list[str], status: str, edited: dict[str, str]) -> None:
     db.execute("begin immediate")
     try:
-        for cid in ids:
-            db.execute("update candidate set status = ? where id = ?", (status, cid))
-            if cid in edited:
-                db.execute("update candidate set replacement = ? where id = ?", (edited[cid], cid))
+        _set_status(db, ids, status, edited)
         db.execute("commit")
     except BaseException:
         if db.in_transaction:

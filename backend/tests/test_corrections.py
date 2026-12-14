@@ -356,3 +356,64 @@ def test_rejecting_is_remembered_and_leaves_cues_alone(client, gateway, tmp_path
 
     assert [i["status"] for i in candidates(client, url, status="rejected")] == ["rejected", "rejected"]
     assert not [i for i in candidates(client, url) if i["cueId"] == ids[1] and i["status"] != "rejected"]
+
+
+def test_accept_and_status_commit_together(client, gateway, tmp_path, monkeypatch):
+    from app import corrections
+
+    url, _, (first, _, _) = three_candidates(client, gateway, tmp_path)
+    before = texts(client, url)
+
+    def broken(*_):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(corrections, "_set_status", broken)
+    try:
+        review(client, url, "accept", [first["id"]])
+    except RuntimeError:
+        pass
+    monkeypatch.undo()
+
+    assert texts(client, url) == before  # the Cue edit rolled back with the status write
+    assert candidates(client, url)[0]["status"] == "pending"
+    assert review(client, url, "accept", [first["id"]]).status_code == 200
+
+
+def test_edited_replacement_must_still_sound_like_the_recognised_text(client, gateway, tmp_path):
+    url, _, (first, _, _) = three_candidates(client, gateway, tmp_path)
+    before = texts(client, url)
+
+    response = review(client, url, "accept", [first["id"]], edits={first["id"]: "completely different words"})
+
+    assert response.status_code == 422 and texts(client, url) == before
+
+
+def test_protection_added_after_the_proposal_blocks_acceptance(client, gateway, tmp_path):
+    url, ids, (first, _, _) = three_candidates(client, gateway, tmp_path)
+    before = texts(client, url)
+    protect = client.post(f"{url}/cues/{ids[1]}/protections", json={"start": 7, "end": 12, "text": "we use Laura here"},
+                          headers={"If-Match": client.get(url).headers["ETag"]})
+    assert protect.status_code in (200, 201), protect.text
+
+    response = review(client, url, "accept", [first["id"]])
+
+    assert response.status_code == 409 and "protected" in response.json()["detail"]
+    assert texts(client, url) == before
+
+
+def test_a_rejected_suggestion_returns_only_with_stronger_evidence(client, gateway, tmp_path):
+    url, ids, (first, _, _) = three_candidates(client, gateway, tmp_path)
+    assert first["grade"] == "Moderate"
+    assert review(client, url, "reject", [first["id"]]).status_code == 200
+
+    entry = {"canonical": "LoRA", "aliases": [], "variants": ["Laura"], "language": "en", "domain": "ml", "note": ""}
+    gateway.llm_script = [SUMMARY, reply(**{ids[1]: [("Laura", "LoRA", "")]})]
+    correct(client, url, cueIds=[ids[1]])
+    assert [i["status"] for i in candidates(client, url, status="rejected")] == ["rejected"]  # same evidence: still suppressed
+    assert not [i for i in candidates(client, url) if i["cueId"] == ids[1] and i["status"] == "pending"]
+
+    assert client.put(f"{url}/glossary", json={"entries": [entry]}).status_code == 200
+    gateway.llm_script = [SUMMARY, reply(**{ids[1]: [("Laura", "LoRA", "")]})]
+    correct(client, url, cueIds=[ids[1]])
+    [again] = [i for i in candidates(client, url, status="pending") if i["cueId"] == ids[1]]
+    assert again["grade"] == "Strong" and again["reasons"][0] == "Rejected earlier, but the evidence is stronger now"

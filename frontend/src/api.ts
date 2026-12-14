@@ -128,6 +128,7 @@ export type CandidateType = 'term' | 'name' | 'homophone' | 'number' | 'other'
 export type CandidateStatus = 'pending' | 'inspect' | 'accepted' | 'rejected' | 'blocked'
 export type CandidateSource = {
   kind: 'frame' | 'glossary' | 'neighbour' | 'accepted'
+  frameId?: string
   sourceUs?: number
   sameScene?: boolean
   excerpt?: string
