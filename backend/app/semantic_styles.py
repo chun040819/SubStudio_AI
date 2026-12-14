@@ -5,8 +5,8 @@ a Cue shows and how they look. It reads the cached annotations only, so switchin
 Semantic Style, a base Preset or the intensity never reaches the model (ADR 0016).
 
 Per Cue, intensity permits 0/1/2/3 automatic spans with coverage targets of 0/15/30/50%
-of its text. Whole terms are never trimmed, so a short Cue or a single long term may
-exceed the target; the first pick is always allowed. Manual marks are kept exactly,
+of its text. Whole terms are never trimmed, so a single long term may exceed the target (the first
+pick is always allowed), and a short Cue ignores coverage but not the span count. Manual marks are kept exactly,
 outside those limits, and automatic spans never overlap them.
 """
 
@@ -55,6 +55,7 @@ SEMANTIC_STYLES: dict[str, dict] = {
         "favours": {"entity": 20, "contrast": 15},
     },
 }
+SHORT_CUE = 10  # non-space characters; at or below this a Cue is exempt from coverage targets
 MANUAL = "manual"
 
 
@@ -119,7 +120,7 @@ def select(text: str, annotations: list[dict], semantic_style: str, intensity: s
         if any(start < b and a < end for a, b in taken):
             continue
         size = _width(text[start:end])
-        if picked and covered + size > target * total:
+        if picked and total > SHORT_CUE and covered + size > target * total:
             continue
         picked.append(annotation)
         taken.append((start, end))

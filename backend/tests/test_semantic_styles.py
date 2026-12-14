@@ -89,6 +89,11 @@ def test_short_cue_and_whole_term_may_exceed_coverage_but_are_never_trimmed():
     assert chosen == marks and chosen[0]["range"] == {"start": 0, "end": 4}
 
 
+def test_short_cue_fills_its_span_count_despite_coverage():
+    marks = [ann(0, 2, 90), ann(3, 5, 80), ann(6, 8, 70)]
+    assert len(semantic_styles.select("三倍 速度 結論", marks, "minimal", "high")) == 3
+
+
 def test_smaller_span_fills_when_a_larger_one_would_overshoot():
     text = "x" * 40
     marks = [ann(0, 20, 90), ann(20, 24, 80)]  # 20 chars is 50% of 40: over medium's 30%
