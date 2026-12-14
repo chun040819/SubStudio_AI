@@ -24,11 +24,11 @@ from contextlib import closing
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import frames, glossary
+from app import frames, glossary, protection
 from app.gateway import AIGateway, GatewayError
 from app.jobs import JobError, Report, Step, StepResult
 from app.projects import ProjectStore
@@ -83,6 +83,21 @@ class InvalidCorrectionRequest(ValueError):
 
 class CandidateNotFound(Exception):
     pass
+
+
+class ReviewConflict(Exception):
+    pass
+
+
+class Review(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["accept", "reject"]
+    candidateIds: Annotated[list[str], Field(min_length=1, max_length=500)]
+    confirmCount: int | None = None
+    """Accepting needs the exact number of candidates the creator was shown and confirmed."""
+    edits: dict[str, str] = {}
+    """Replacement text typed over a candidate's own, by candidate id (accept only)."""
 
 
 class CorrectParams(BaseModel):
@@ -463,7 +478,13 @@ def _store(db, project_id: str, batch: list[str], contexts: dict[str, Context], 
             cue = ctx.cue
             db.execute("delete from candidate where cueId = ? and status in ('pending', 'inspect', 'blocked')", (cue_id,))
             taken: list[tuple[int, int]] = []
+            refused = {
+                (row[0], _norm(row[1]))
+                for row in db.execute("select original, replacement from candidate where cueId = ? and status = 'rejected'", (cue_id,))
+            }
             for proposal in proposals[cue_id]:
+                if (proposal["original"], _norm(proposal["replacement"])) in refused:
+                    continue  # the creator already said no to this one
                 start = cue["text"].find(proposal["original"])
                 if start < 0:
                     continue
@@ -536,3 +557,90 @@ def list_candidates(
     items.sort(key=lambda item: (item["cueStartUs"], item["range"]["start"]))
     return {"items": items}
 
+
+
+# --- reviewing -------------------------------------------------------------------------------
+
+
+def review(store: ProjectStore, project_id: str, decision: Review, expected: str) -> dict:
+    """Accept or reject chosen candidates. Accepting rewrites every chosen Cue in one revision (one Undo).
+
+    All-or-nothing: any candidate that is not acceptable, or whose Cue changed since it was proposed,
+    fails the whole request and nothing is edited. Cues that no chosen candidate touches stay as they are.
+    """
+    ids = list(dict.fromkeys(decision.candidateIds))
+    if decision.action == "accept" and decision.confirmCount != len(ids):
+        raise InvalidCorrectionRequest(f"Confirm accepting exactly {len(ids)} correction(s)")
+    if [i for i in decision.edits if i not in ids] or (decision.action == "reject" and decision.edits):
+        raise InvalidCorrectionRequest("Edits apply only to candidates being accepted")
+    project = store.read(project_id)
+    cues = project.get("cues") or []
+    by_id = {cue["id"]: cue for cue in cues}
+    with closing(_connect(frames.database(store, project_id))) as db:
+        marks = ",".join("?" * len(ids))
+        rows = {
+            row[0]: row for row in db.execute(
+                f"select id, cueId, start, end, original, replacement, status, baseHash, grade from candidate where id in ({marks})",
+                ids,
+            )
+        }
+        if missing := [i for i in ids if i not in rows]:
+            raise CandidateNotFound(f"Unknown candidate {', '.join(missing)}")
+        if decision.action == "reject":
+            for cid in ids:
+                if rows[cid][6] not in ("pending", "inspect"):
+                    raise ReviewConflict(f"Candidate {cid} is already {rows[cid][6]}")
+            _mark(db, ids, "rejected", {})
+            return store.read(project_id)
+
+        by_cue: dict[str, list[tuple]] = {}
+        replacements: dict[str, str] = {}
+        for cid in ids:
+            _, cue_id, start, end, original, replacement, status, base, level = rows[cid]
+            if status == "inspect":
+                raise InvalidCorrectionRequest(f"Candidate {cid} is Weak and can only be inspected")
+            if status == "blocked":
+                raise InvalidCorrectionRequest(f"Candidate {cid} is Rejected and cannot be applied")
+            if status != "pending":
+                raise ReviewConflict(f"Candidate {cid} is already {status}")
+            cue = by_id.get(cue_id)
+            if cue is None or _hash(cue["text"]) != base:
+                raise ReviewConflict("A Cue changed after this was suggested. Reload the review and try again.")
+            text = decision.edits.get(cid, replacement).strip()
+            if not text:
+                raise InvalidCorrectionRequest("A replacement cannot be empty")
+            replacements[cid] = text
+            by_cue.setdefault(cue_id, []).append((start, end, cid))
+        for cue_id, found in by_cue.items():
+            cue = by_id[cue_id]
+            before = cue["text"]
+            after = before
+            for start, end, cid in sorted(found, reverse=True):
+                after = after[:start] + replacements[cid] + after[end:]
+            kept = protection.preserved(cue.get("protectedRanges", []), before, after, row=cues.index(cue))
+            if kept is None:
+                raise ReviewConflict("A correction changes protected text. Unlock it first or skip the correction.")
+            if kept:
+                cue["protectedRanges"] = kept
+            cue["text"] = after
+            if cue.get("asrRunId"):
+                cue["asrProtected"] = True
+            if cue.get("translation"):
+                cue["translationStale"] = True
+        store.update(project_id, expected=expected, actor="user", kind="correction", cues=cues)
+        _mark(db, ids, "accepted", {i: t for i, t in replacements.items() if t != rows[i][5]})
+    return store.read(project_id)
+
+
+def _mark(db: sqlite3.Connection, ids: list[str], status: str, edited: dict[str, str]) -> None:
+    db.execute("begin immediate")
+    try:
+        for cid in ids:
+            db.execute("update candidate set status = ? where id = ?", (status, cid))
+            if cid in edited:
+                db.execute("update candidate set replacement = ? where id = ?", (edited[cid], cid))
+        db.execute("commit")
+    except BaseException:
+        if db.in_transaction:
+            db.execute("rollback")
+        raise

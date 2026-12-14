@@ -241,3 +241,118 @@ def test_a_glossary_variant_alone_is_not_independent_corroboration(client, gatew
     [item] = propose(client, gateway, url, {cue_id: [("蘿拉", "LoRA", "")]})
 
     assert item["grade"] == "Moderate" and item["sources"][0]["kind"] == "glossary"
+
+
+# --- review and batch approval (p1-expansion #21) ---------------------------------------------
+
+
+def review(client, url, action, ids, **extra):
+    body = {"action": action, "candidateIds": ids, **({"confirmCount": len(ids)} if action == "accept" else {}), **extra}
+    return client.post(f"{url}/candidates/review", json=body, headers={"If-Match": client.get(url).headers["ETag"]})
+
+
+def texts(client, url):
+    return [cue["text"] for cue in client.get(url).json()["cues"]]
+
+
+def three_candidates(client, gateway, tmp_path):
+    url = project_with_slides(client, tmp_path, cues=[
+        (0, 1, "LoRA is cheap"), (1, 2, "we use Laura here"), (2, 3, "Laura again"), (3, 4, "nothing relevant"),
+    ])
+    ids = cue_ids(client, url)
+    found = {ids[1]: [("Laura", "LoRA", "")], ids[2]: [("Laura", "LoRA", "")], ids[3]: [("relevant", "relevance", "")]}
+    return url, ids, propose(client, gateway, url, found)
+
+
+def test_subset_approval_changes_only_chosen_cues_and_needs_exact_confirmation(client, gateway, tmp_path):
+    url, _, items = three_candidates(client, gateway, tmp_path)
+    first, second, weak = items
+    before = texts(client, url)
+
+    unconfirmed = client.post(f"{url}/candidates/review", json={"action": "accept", "candidateIds": [first["id"]]},
+                              headers={"If-Match": client.get(url).headers["ETag"]})
+    assert unconfirmed.status_code == 422 and texts(client, url) == before  # even for a graded candidate
+    wrong = review(client, url, "accept", [first["id"]], confirmCount=2)
+    assert wrong.status_code == 422 and texts(client, url) == before
+
+    accepted = review(client, url, "accept", [first["id"]])
+    assert accepted.status_code == 200, accepted.text
+    assert texts(client, url) == [before[0], "we use LoRA here", before[2], before[3]]  # excluded Cues intact
+    left = {i["id"]: i["status"] for i in candidates(client, url)}
+    assert left == {first["id"]: "accepted", second["id"]: "pending", weak["id"]: "inspect"}
+
+
+def test_weak_and_rejected_cannot_apply_and_a_bad_member_blocks_the_whole_batch(client, gateway, tmp_path):
+    url, _, (first, _, weak) = three_candidates(client, gateway, tmp_path)
+    before = texts(client, url)
+
+    refused = review(client, url, "accept", [first["id"], weak["id"]])
+    assert refused.status_code == 422 and "inspected" in refused.json()["detail"]
+    assert texts(client, url) == before
+
+    (tmp_path / "b").mkdir()
+    blocked = project_with_slides(client, tmp_path / "b", cues=[(7, 9, "an unrelated spoken sentence")])
+    cue_id = cue_ids(client, blocked)[0]
+    observed(client, gateway, blocked, LORA, CHART)
+    [rejected] = propose(client, gateway, blocked, {cue_id: [("sentence", "LoRA", "")]})
+    assert rejected["grade"] == "Rejected"
+    response = review(client, blocked, "accept", [rejected["id"]])
+    assert response.status_code == 422 and "cannot be applied" in response.json()["detail"]
+
+
+def test_stale_review_is_refused_when_the_cue_changed(client, gateway, tmp_path):
+    url, ids, (first, second, _) = three_candidates(client, gateway, tmp_path)
+    cues = client.get(url).json()["cues"]
+    cues[1] = {**cues[1], "text": "we use Laura here, edited"}
+    saved = client.put(url, json={"cues": cues}, headers={"If-Match": client.get(url).headers["ETag"]})
+    assert saved.status_code == 200, saved.text
+    assert {i["id"]: i["stale"] for i in candidates(client, url)}[first["id"]] is True
+
+    response = review(client, url, "accept", [second["id"], first["id"]])
+
+    assert response.status_code == 409
+    assert texts(client, url)[1:3] == ["we use Laura here, edited", "Laura again"]  # nothing applied, not even the fresh one
+
+
+def test_a_batch_is_one_revision_and_one_undo_restores_every_cue(client, gateway, tmp_path):
+    url, _, (first, second, _) = three_candidates(client, gateway, tmp_path)
+    before = client.get(url).json()
+    assert client.get(url).json()["cues"][1].get("translation") is None
+
+    accepted = review(client, url, "accept", [first["id"], second["id"]])
+    assert accepted.status_code == 200 and texts(client, url)[1:3] == ["we use LoRA here", "LoRA again"]
+
+    undone = client.post(f"{url}/history/undo", headers={"If-Match": client.get(url).headers["ETag"]})
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["cues"] == before["cues"]
+
+
+def test_accepting_edits_the_replacement_and_marks_translation_stale(client, gateway, tmp_path):
+    url, _, (first, _, _) = three_candidates(client, gateway, tmp_path)
+    cues = client.get(url).json()["cues"]
+    cues[1] = {**cues[1], "translation": "我們用這個"}
+    assert client.put(url, json={"cues": cues}, headers={"If-Match": client.get(url).headers["ETag"]}).status_code == 200
+    assert client.get(url).json()["cues"][1]["translation"]  # candidate still current: text unchanged
+
+    accepted = review(client, url, "accept", [first["id"]], edits={first["id"]: "  LoRA-2 "})
+
+    assert accepted.status_code == 200, accepted.text
+    cue = accepted.json()["cues"][1]
+    assert cue["text"] == "we use LoRA-2 here" and cue["translationStale"] is True
+    assert [i["replacement"] for i in candidates(client, url, status="accepted")] == ["LoRA-2"]
+    assert review(client, url, "accept", [first["id"]]).status_code == 409  # cannot apply twice
+
+
+def test_rejecting_is_remembered_and_leaves_cues_alone(client, gateway, tmp_path):
+    url, ids, (first, _, weak) = three_candidates(client, gateway, tmp_path)
+    before = texts(client, url)
+
+    assert review(client, url, "reject", [first["id"], weak["id"]]).status_code == 200
+    assert texts(client, url) == before
+    assert review(client, url, "reject", [first["id"]]).status_code == 409
+
+    gateway.llm_script = [SUMMARY, reply(**{ids[1]: [("Laura", "LoRA", "")]})]
+    correct(client, url)
+
+    assert [i["status"] for i in candidates(client, url, status="rejected")] == ["rejected", "rejected"]
+    assert not [i for i in candidates(client, url) if i["cueId"] == ids[1] and i["status"] != "rejected"]

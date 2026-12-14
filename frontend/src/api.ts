@@ -123,6 +123,38 @@ export const isRunning = (project: Project) =>
 export const isProjectLocked = (project: Project) => isRunning(project) && !project.lastJob?.draftId
 
 export type PolishSuggestions = Record<string, { original: string; text: string }>
+export type CandidateGrade = 'Strong' | 'Moderate' | 'Weak' | 'Rejected'
+export type CandidateType = 'term' | 'name' | 'homophone' | 'number' | 'other'
+export type CandidateStatus = 'pending' | 'inspect' | 'accepted' | 'rejected' | 'blocked'
+export type CandidateSource = {
+  kind: 'frame' | 'glossary' | 'neighbour' | 'accepted'
+  sourceUs?: number
+  sameScene?: boolean
+  excerpt?: string
+  matched?: string
+  region?: { x: number; y: number; width: number; height: number } | null
+  playback?: { url: string; startUs: number; fragment: string }
+  counted?: boolean
+  canonical?: string
+  text?: string
+}
+export type Candidate = {
+  id: string
+  cueId: string
+  range: { start: number; end: number }
+  original: string
+  replacement: string
+  proposedText: string | null
+  type: CandidateType
+  grade: CandidateGrade
+  reasons: string[]
+  sources: CandidateSource[]
+  status: CandidateStatus
+  stale: boolean
+  cueStartUs: number
+  cueEndUs: number
+}
+export type CandidateFilter = { grade?: CandidateGrade; type?: CandidateType; startUs?: number; endUs?: number }
 export type PolishAction = 'accept' | 'revert'
 
 export type ASRRun = {
@@ -378,6 +410,22 @@ export const api = {
     (await request(`/api/projects/${id}/runs/${runId}/apply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID(), 'If-Match': `"${revisionId}"` },
+      body: JSON.stringify(decision),
+    })).json(),
+  listCandidates: async (id: string, filter: CandidateFilter = {}): Promise<Candidate[]> => {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(filter)) if (value !== undefined) query.set(key, String(value))
+    const body: { items: Candidate[] } = await (await request(`/api/projects/${id}/candidates?${query}`)).json()
+    return body.items
+  },
+  reviewCandidates: async (
+    id: string,
+    decision: { action: 'accept' | 'reject'; candidateIds: string[]; confirmCount?: number; edits?: Record<string, string> },
+    revisionId: string,
+  ): Promise<Project> =>
+    (await request(`/api/projects/${id}/candidates/review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': `"${revisionId}"` },
       body: JSON.stringify(decision),
     })).json(),
   reviewPolish: async (id: string, action: PolishAction, suggestions: PolishSuggestions, revisionId: string): Promise<Project> =>
