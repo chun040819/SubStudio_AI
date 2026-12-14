@@ -59,6 +59,9 @@ The total silence left on both sides of a cut that shortens a pause.
 **Word Alignment**:
 The correspondence between spoken words in a **Cue** and their intervals in **Source Time**.
 
+**Word Effect**:
+A named, fixed-catalogue animation (None, Fade, Pop, Color Reveal, Karaoke) on an emphasised span. Color Reveal and Karaoke follow speech and need reliable **Word Alignment**; without it the span keeps static emphasis. Never CSS or ASS supplied by a model or client.
+
 ### Workflow
 
 **Project**:
