@@ -119,3 +119,12 @@ def test_unknown_highlight_and_cue_are_rejected(client, gateway, tmp_path):
     assert client.get(f"{url}/semantic-style", params={"highlight": "x"}).status_code == 422
     response = client.post(f"{url}/jobs", json={"type": "linkHighlights", "params": {"cueIds": ["nope"]}})
     assert response.status_code == 422
+
+
+def test_reanalysis_that_moves_marks_makes_links_stale(client, gateway, tmp_path):
+    url, first, second = setup(client, gateway, tmp_path)
+    link(client, url, gateway, first, {"三倍": "three times"})
+    gateway.llm_script = [reply(**{first: ("Highlight", 80, [span("三倍", "number", 90)]), second: ("Normal", 0, [])})]
+    analyse(client, url, force=True)
+    item = style(client, url, highlight="bilingual")[first]
+    assert item["translationSpans"] == [] and item["translationValidity"]["status"] == "stale"

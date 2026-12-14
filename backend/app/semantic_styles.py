@@ -153,9 +153,13 @@ def apply(
         raise InvalidSemanticStyleRequest(f"Unknown highlight {highlight}")
     choice = resolve(preset, semantic_style, intensity)
     cues = {cue["id"]: cue for cue in store.read(project_id).get("cues") or []}
-    links = bilingual.read(store, project_id, cues) if highlight != "original" else {}
+    analysed = semantics.read(store, project_id, model)["items"]
+    links = (
+        bilingual.read(store, project_id, cues, {i["cueId"]: i["annotations"] for i in analysed})
+        if highlight != "original" else {}
+    )
     items = []
-    for item in semantics.read(store, project_id, model)["items"]:
+    for item in analysed:
         cue = cues[item["cueId"]]
         chosen = select(cue["text"], item["annotations"], semantic_style, intensity)
         entry = {

@@ -15,7 +15,6 @@ import sqlite3
 import time
 from contextlib import closing
 
-import regex
 from pydantic import BaseModel, ConfigDict
 
 from app import analysis, frames, semantics
@@ -78,18 +77,6 @@ def _deps(cue: dict, marks: list[dict], env: dict[str, str]) -> str:
     )
 
 
-def _find(translation: str, words: str, nth: int) -> tuple[int, int] | None:
-    boundaries = {0, *(m.end() for m in regex.finditer(r"\X", translation))}
-    seen, at = 0, translation.find(words)
-    while at >= 0:
-        if at in boundaries and at + len(words) in boundaries:
-            if seen == nth:
-                return at, at + len(words)
-            seen += 1
-        at = translation.find(words, at + 1)
-    return None
-
-
 def parse_reply(reply: str, translations: dict[str, str]) -> dict[str, dict[str, tuple[int, int]]]:
     """Per Cue id, term id to a verified translation range. Uncertain or unverifiable matches are left out."""
     try:
@@ -110,7 +97,7 @@ def parse_reply(reply: str, translations: dict[str, str]) -> dict[str, dict[str,
                 continue
             if isinstance(nth, bool) or not isinstance(nth, int) or nth < 0:
                 continue
-            where = _find(text, words, nth)
+            where = semantics._occurrence(text, words, nth, semantics._boundaries(text))
             if where is None or any(where[0] < b and a < where[1] for a, b in ranges.values()):
                 continue
             ranges[term] = where
@@ -195,10 +182,10 @@ def _store(db: sqlite3.Connection, found: dict[str, dict[str, tuple[int, int]]],
         if db.in_transaction:
             db.execute("rollback")
         raise
-    return len(found)
+    return sum(1 for ranges in found.values() if ranges)
 
 
-def read(store: ProjectStore, project_id: str, cues: dict[str, dict]) -> dict[str, dict]:
+def read(store: ProjectStore, project_id: str, cues: dict[str, dict], marks: dict[str, list[dict]]) -> dict[str, dict]:
     """Per Cue with a stored link run: its translated marks and whether they still fit the Translation.
 
     A run is stale once the Cue's text or Translation changed since; its marks are then withheld.
@@ -214,7 +201,9 @@ def read(store: ProjectStore, project_id: str, cues: dict[str, dict]) -> dict[st
             continue
         recorded = json.loads(deps)
         current = analysis.digest(cue["text"], cue.get("translation") or "")
-        result[cue_id] = {"status": "valid" if recorded[0] == current else "stale", "marks": {}}
+        # Stale once the Translation, the text or the original marks it was matched against changed.
+        fits = recorded[0] == current and recorded[1] == analysis.digest([(m["id"], m["range"]) for m in marks.get(cue_id, [])])
+        result[cue_id] = {"status": "valid" if fits else "stale", "marks": {}}
     for annotation_id, cue_id, start, end, deps in rows:
         if cue_id in result and result[cue_id]["status"] == "valid" and deps == checks.get(cue_id):
             result[cue_id]["marks"][annotation_id] = (start, end)
