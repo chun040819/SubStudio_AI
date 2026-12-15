@@ -312,7 +312,7 @@ export type FillerReport = {
     from: number
     to: number
     repeated: boolean
-    reason: 'ALIGNMENT_REQUIRED' | 'PARTIAL_WORD' | 'PROTECTED_TEXT' | 'OVERLAPPING_CUE' | null
+    reason: 'ALIGNMENT_REQUIRED' | 'CONTEXT_REQUIRED' | 'PARTIAL_WORD' | 'PROTECTED_TEXT' | 'OVERLAPPING_CUE' | null
     range: TimelineRange | null
   }[]
   impact: TimelineImpact | null
@@ -494,10 +494,10 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(selection),
     })).json(),
-  stageFillers: async (id: string, selection: Required<FillerSelection>, name: string): Promise<DraftState> =>
+  stageFillers: async (id: string, selection: Required<FillerSelection>, name: string, requestKey: string): Promise<DraftState> =>
     (await request(`/api/projects/${id}/fillers/draft`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': requestKey },
       body: JSON.stringify({ ...selection, name }),
     })).json(),
   detectPauses: async (id: string, options: PauseOptions, signal?: AbortSignal): Promise<PauseReport> =>

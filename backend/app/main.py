@@ -467,12 +467,10 @@ def _filler_review(project: dict, folder: Path, request: FillerRequest) -> dict:
     candidates = fillers.detect(project.get("cues") or [], edl, request.terms) if project["video"]["hasAudio"] else []
     impact = None
     if request.selectedIds:
-        by_id = {item["id"]: item["range"] for item in candidates if item["range"] is not None}
-        if not set(request.selectedIds) <= by_id.keys():
-            raise HTTPException(422, "One or more selected fillers cannot be cut safely")
-        ranges = [timeline.bounds((by_id[key]["startUs"], by_id[key]["endUs"])) for key in set(request.selectedIds)]
+        selected, _ = fillers.select(candidates, request.selectedIds)
+        ranges = [timeline.bounds(part) for part in selected]
         impact = _edit_impact(project, folder, "remove", ranges, "source")
-        if {"WORD_BOUNDARY", "CUE_REVIEW_REQUIRED"} & set(impact["warnings"]):
+        if fillers.needs_review(selected, impact["cues"], impact["warnings"]):
             raise HTTPException(422, "The selected fillers would cut through a word or Cue that needs review")
     return {"revisionId": revision, "candidates": candidates, "impact": impact}
 
@@ -492,11 +490,20 @@ class FillerDraftRequest(FillerRequest):
 
 
 @app.post("/api/projects/{project_id}/fillers/draft", status_code=201)
-def stage_fillers(project_id: str, request: FillerDraftRequest, store: ProjectStore = Depends(get_store)) -> dict:
-    review = _filler_review(store.read(project_id), store.folder(project_id), request)
-    return store.drafts(project_id).create(
-        request.name, expected_revision=request.revisionId,
-        timeline_step={"action": "remove", "sourceRangesUs": review["impact"]["sourceRangesUs"]},
+def stage_fillers(
+    project_id: str, request: FillerDraftRequest, store: ProjectStore = Depends(get_store),
+    idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
+) -> dict:
+    def prepare(project: dict) -> dict:
+        review = _filler_review(project, store.folder(project_id), request)
+        ranges, evidence = fillers.select(review["candidates"], request.selectedIds)
+        return {
+            "action": "remove", "sourceRangesUs": ranges,
+            "fillerReview": {"terms": request.terms, "cues": evidence},
+        }
+
+    return store.drafts(project_id).create_timeline_draft(
+        request.name, request.model_dump(), _draft_request_key(idempotency_key), prepare,
     )
 
 

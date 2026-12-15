@@ -347,6 +347,7 @@ const taiwanese = {
   'Find fillers': '偵測贅詞',
   'No filler candidates': '沒有贅詞候選項目',
   'Repeated filler': '重複贅詞',
+  'Meaning depends on context': '需依語境判斷',
   'Verified word alignment required': '需要經驗證的詞級對齊',
   'The match covers only part of an aligned word': '候選項目只涵蓋部分已對齊的詞',
   'The match includes protected text': '候選項目包含受保護的文字',

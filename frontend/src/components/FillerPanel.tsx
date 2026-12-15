@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { api, type FillerReport, type Project } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import type { useDrafts } from '@/lib/drafts'
@@ -8,6 +8,7 @@ import { timelineWarnings } from '@/lib/timeline-warnings'
 
 const US = 1_000_000
 const reasons: Record<NonNullable<FillerReport['candidates'][number]['reason']>, Message> = {
+  CONTEXT_REQUIRED: 'Meaning depends on context',
   ALIGNMENT_REQUIRED: 'Verified word alignment required',
   PARTIAL_WORD: 'The match covers only part of an aligned word',
   PROTECTED_TEXT: 'The match includes protected text',
@@ -26,6 +27,7 @@ export function FillerPanel({ project, drafts, locked }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [staged, setStaged] = useState(false)
+  const requestKey = useRef<string | null>(null)
   const terms = custom.split(/[,，\n]/).map((term) => term.trim()).filter(Boolean)
   const disabled = locked || busy || drafts.busy
   const selection = report && { terms, selectedIds, revisionId: report.revisionId }
@@ -41,6 +43,7 @@ export function FillerPanel({ project, drafts, locked }: {
     }
     try {
       setReport(await api.reviewFillers(project.id, preview && selection ? selection : { terms }))
+      requestKey.current = null
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
@@ -49,9 +52,9 @@ export function FillerPanel({ project, drafts, locked }: {
   }
 
   const stage = async () => {
-    if (selection && impact && await drafts.run(() => api.stageFillers(project.id, selection, t('Review filler cuts')))) {
-      setStaged(true)
-    }
+    if (!selection || !impact) return
+    const key = requestKey.current ??= crypto.randomUUID()
+    if (await drafts.run(() => api.stageFillers(project.id, selection, t('Review filler cuts'), key))) setStaged(true)
   }
 
   return (
@@ -121,12 +124,16 @@ export function FillerPanel({ project, drafts, locked }: {
             })}
           </p>
           <ul className="max-h-40 list-inside list-disc overflow-y-auto">
-            {impact.cues.map((cue) => (
-              <li key={cue.cueId}>
-                {cue.text ?? t('Removed Cue')}
-                {cue.translationStale && <span className="ml-2 text-muted-foreground">{t('Translation needs review')}</span>}
-              </li>
-            ))}
+            {impact.cues.map((cue) => {
+              const original = project.cues?.find((item) => item.id === cue.cueId)
+              return (
+                <li key={cue.cueId}>
+                  {original && <span className="mr-2 tabular-nums text-muted-foreground">{formatTime(original.start)}</span>}
+                  {cue.text ?? (original ? <del>{original.text}</del> : t('Removed Cue'))}
+                  {cue.translationStale && <span className="ml-2 text-muted-foreground">{t('Translation needs review')}</span>}
+                </li>
+              )
+            })}
             {impact.warnings.map((warning) => <li key={warning} className="text-muted-foreground">{t(timelineWarnings[warning])}</li>)}
           </ul>
           <GlassButton className="self-start" size="sm" material="tinted" disabled={disabled || staged} onClick={() => void stage()}>
