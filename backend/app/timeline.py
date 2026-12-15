@@ -14,6 +14,7 @@ Action = Literal["trim", "keep", "remove", "restore"]
 type Interval = tuple[int, int]
 
 MICROSECONDS = 1_000_000
+LOOP_MARGIN_US = 2 * MICROSECONDS
 
 
 class InvalidTimeline(ValueError):
@@ -154,6 +155,44 @@ class Timeline:
     def preview_at(self, source_us: int) -> int:
         """Preview Time of a Source Time; a time inside a cut collapses onto its join."""
         return source_us - sum(min(end, source_us) - start for start, end in self.cuts if start < source_us)
+
+    def retained(self, window: Interval | None = None) -> list[tuple[Interval, bool, bool]]:
+        """The retained source stretches in order, with whether a cut joins each to its neighbour.
+
+        `window` is a Preview Time interval; the result is trimmed to it, and a
+        stretch cut by the window itself is not a join.
+        """
+        stretches = []
+        segments = list(self._segments())
+        for index, (source, preview) in enumerate(segments):
+            start, end = source
+            before, after = index > 0, index < len(segments) - 1
+            if window:
+                left, right = max(window[0], preview[0]), min(window[1], preview[1])
+                if left >= right:
+                    continue
+                before, after = before and left == preview[0], after and right == preview[1]
+                start, end = source[0] + left - preview[0], source[0] + right - preview[0]
+            stretches.append(((start, end), before, after))
+        return stretches
+
+    def joins(self, margin_us: int = LOOP_MARGIN_US) -> list[dict]:
+        """Each place the edit jumps in Source Time, with the Preview Time window to loop to review it."""
+        joins = []
+        removed = 0
+        for start, end in self.cuts:
+            at = start - removed
+            removed += end - start
+            if start == 0 or end == self.source_us:
+                continue
+            joins.append({
+                "index": len(joins),
+                "previewUs": at,
+                "fromSourceUs": start,
+                "toSourceUs": end,
+                "loop": {"startUs": max(0, at - margin_us), "endUs": min(self.preview_us, at + margin_us)},
+            })
+        return joins
 
     def uncovered(self, cut: dict) -> list[tuple[float, float]]:
         interval = microseconds(cut["start"]), microseconds(cut["end"])

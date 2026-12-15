@@ -13,6 +13,8 @@ from pathlib import Path
 
 from app.config import DEFAULT_MAX_DURATION_SEC
 
+MICROSECONDS = 1_000_000
+
 
 class MediaError(Exception):
     """The file cannot be used; the message is shown to the user."""
@@ -373,35 +375,18 @@ def _filter_value(value: str) -> str:
     return value
 
 
-def burn_in(
-    ffmpeg_bin: str,
-    source: Path,
-    subtitles: Path,
-    fonts_dir: Path,
-    target: Path,
-    length: float,
-    on_progress: Callable[[float], None],
-    *, window: tuple[float, float] | None = None,
-) -> None:
-    """H.264 + AAC MP4 at the source resolution with the ASS subtitles drawn in by
-    libass using only the bundled fonts. Reports the share of `length` encoded."""
+def _subtitles_graph(ffmpeg_bin: str, subtitles: Path, fonts_dir: Path) -> str:
     graph = f"subtitles=filename={_filter_value(str(subtitles))}:fontsdir={_filter_value(str(fonts_dir))}"
     # Native ASS defaults to ASCII wrapping. Opt in when this build exposes
     # Unicode line breaking so unspaced CJK text can wrap like the preview.
     options = _run([ffmpeg_bin, "-hide_banner", "-h", "filter=subtitles"], "FFMPEG_BIN")
     if any(line.split()[:1] == ["wrap_unicode"] for line in options.stdout.splitlines()):
         graph += ":wrap_unicode=1"
-    # Seek at the input to avoid decoding the preceding footage. Preserve source
-    # timestamps through libass, then rebase the short clip with an output seek.
-    seek = ["-copyts", "-start_at_zero", "-ss", str(window[0])] if window else []
-    clip = ["-ss", str(window[0]), "-t", str(window[1])] if window else []
-    command = [
-        ffmpeg_bin, "-v", "error", "-nostats", "-y", *seek, *_SOURCE_INPUT, "-i", str(source),
-        "-map", "0:v:0", "-map", "0:a:0?", "-vf", graph, *clip,
-        "-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-        "-progress", "pipe:1", "-f", "mp4", str(target),
-    ]
+    return graph
+
+
+def _encode(ffmpeg_bin: str, command: list[str], length: float, on_progress: Callable[[float], None]) -> None:
+    """Run an ffmpeg encode that prints `-progress` on stdout, reporting the share of `length` done."""
     try:
         with TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as errors:
             with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, text=True) as process:
@@ -422,6 +407,117 @@ def burn_in(
     if process.returncode != 0:
         last = message.splitlines()[-1] if message else f"ffmpeg exited with code {process.returncode}"
         raise MediaError(f"The video could not be rendered: {last}")
+
+
+def burn_in(
+    ffmpeg_bin: str,
+    source: Path,
+    subtitles: Path,
+    fonts_dir: Path,
+    target: Path,
+    length: float,
+    on_progress: Callable[[float], None],
+    *, window: tuple[float, float] | None = None,
+) -> None:
+    """H.264 + AAC MP4 at the source resolution with the ASS subtitles drawn in by
+    libass using only the bundled fonts. Reports the share of `length` encoded."""
+    graph = _subtitles_graph(ffmpeg_bin, subtitles, fonts_dir)
+    # Seek at the input to avoid decoding the preceding footage. Preserve source
+    # timestamps through libass, then rebase the short clip with an output seek.
+    seek = ["-copyts", "-start_at_zero", "-ss", str(window[0])] if window else []
+    clip = ["-ss", str(window[0]), "-t", str(window[1])] if window else []
+    command = [
+        ffmpeg_bin, "-v", "error", "-nostats", "-y", *seek, *_SOURCE_INPUT, "-i", str(source),
+        "-map", "0:v:0", "-map", "0:a:0?", "-vf", graph, *clip,
+        "-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        "-progress", "pipe:1", "-f", "mp4", str(target),
+    ]
+    _encode(ffmpeg_bin, command, length, on_progress)
+
+
+
+@dataclass(frozen=True)
+class Retained:
+    """One retained stretch of the source, in microseconds, and whether a cut joins it to its neighbour."""
+
+    start: int
+    end: int
+    join_before: bool
+    join_after: bool
+
+
+def _seconds_arg(microseconds: int) -> str:
+    return f"{microseconds / MICROSECONDS:.6f}"
+
+
+def edit_graph(retained: list[Retained], *, subtitles: str | None, has_audio: bool, fade_us: int, scale: int | None) -> str:
+    """The filtergraph that hard-cuts the video at each join and concatenates the retained stretches.
+
+    Captions are drawn on the whole source first, so they keep their Source Time
+    anchors. Fades shape only the audio samples beside a join, so the edit keeps
+    its duration and its Cue timing.
+    """
+    count = len(retained)
+    video = ",".join(filter(None, [subtitles, f"scale=-2:{scale}" if scale else None])) or "null"
+    parts = [f"[0:v:0]{video}[vs]"]
+
+    def fan(label: str, kind: str) -> list[str]:
+        if count == 1:
+            return [label]
+        outputs = [f"[{kind}{index}]" for index in range(count)]
+        parts.append(f"{label}{'a' if kind == 'a' else ''}split={count}{''.join(outputs)}")
+        return outputs
+
+    video_in = fan("[vs]", "v")
+    audio_in = fan("[0:a:0]", "a") if has_audio else []
+    joined = []
+    for index, stretch in enumerate(retained):
+        span = f"start={_seconds_arg(stretch.start)}:end={_seconds_arg(stretch.end)}"
+        parts.append(f"{video_in[index]}trim={span},setpts=PTS-STARTPTS[V{index}]")
+        joined.append(f"[V{index}]")
+        if has_audio:
+            chain = [f"atrim={span}", "asetpts=PTS-STARTPTS"]
+            length = stretch.end - stretch.start
+            fade = min(fade_us, length // 2)
+            if fade > 0 and stretch.join_before:
+                chain.append(f"afade=t=in:st=0:d={_seconds_arg(fade)}")
+            if fade > 0 and stretch.join_after:
+                chain.append(f"afade=t=out:st={_seconds_arg(length - fade)}:d={_seconds_arg(fade)}")
+            parts.append(f"{audio_in[index]}{','.join(chain)}[A{index}]")
+            joined.append(f"[A{index}]")
+    outputs = "[v][a]" if has_audio else "[v]"
+    parts.append(f"{''.join(joined)}concat=n={count}:v=1:a={int(has_audio)}{outputs}")
+    return ";".join(parts)
+
+
+def render_edit(
+    ffmpeg_bin: str,
+    source: Path,
+    subtitles: Path | None,
+    fonts_dir: Path,
+    target: Path,
+    retained: list[Retained],
+    length: float,
+    on_progress: Callable[[float], None],
+    *, has_audio: bool, fade_us: int = 0, proxy: bool = False,
+) -> None:
+    """MP4 of only the `retained` source stretches, hard-cut at each join.
+
+    `proxy` makes a small, fast copy for reviewing a join; otherwise the quality
+    matches `burn_in`. Reports the share of `length` (the edit's duration) encoded.
+    """
+    graph = _subtitles_graph(ffmpeg_bin, subtitles, fonts_dir) if subtitles else None
+    filters = edit_graph(retained, subtitles=graph, has_audio=has_audio, fade_us=fade_us, scale=360 if proxy else None)
+    quality = ["-crf", "30", "-preset", "ultrafast"] if proxy else ["-crf", "20", "-preset", "veryfast"]
+    command = [
+        ffmpeg_bin, "-v", "error", "-nostats", "-y", *_SOURCE_INPUT, "-i", str(source),
+        "-filter_complex", filters, "-map", "[v]", *(["-map", "[a]"] if has_audio else []),
+        "-c:v", "libx264", *quality, "-pix_fmt", "yuv420p",
+        *(["-c:a", "aac", "-b:a", "96k" if proxy else "192k"] if has_audio else []),
+        "-movflags", "+faststart", "-progress", "pipe:1", "-f", "mp4", str(target),
+    ]
+    _encode(ffmpeg_bin, command, length, on_progress)
 
 
 def _rotation(stream: dict) -> int:

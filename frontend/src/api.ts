@@ -269,6 +269,20 @@ export type Timeline = TimelineMapping & {
   cutIntervals: CutInterval[]
 }
 
+/** Soft audio fades beside each join; they never change timing. */
+export type AudioFades = { enabled: boolean; ms: number }
+export const DEFAULT_FADES: AudioFades = { enabled: true, ms: 10 }
+export const fadeParams = (fades: AudioFades) => ({ audioFades: fades.enabled, audioFadeMs: fades.ms })
+
+export type Join = {
+  index: number
+  previewUs: number
+  fromSourceUs: number
+  toSourceUs: number
+  /** Preview Time to loop when reviewing the join: up to 2 s either side. */
+  loop: { startUs: number; endUs: number }
+}
+
 export type Waveform = { hasAudio: boolean; sourceDurationSec: number; peaks: number[] }
 
 export type TimelineImpact = {
@@ -438,6 +452,17 @@ export const api = {
     })).json(),
   readWaveform: async (id: string, buckets: number, signal?: AbortSignal): Promise<Waveform> =>
     (await request(`/api/projects/${id}/timeline/waveform?buckets=${buckets}`, { signal })).json(),
+  timelineJoins: async (id: string, signal?: AbortSignal): Promise<{ joins: Join[]; previewDurationSec: number }> =>
+    (await request(`/api/projects/${id}/timeline/joins`, { signal })).json(),
+  /** A small MP4 of the edit around one join, generated on demand with the same captions as the export. */
+  editProxy: async (id: string, mode: DisplayMode, options: CaptionOptions, fades: AudioFades, loop: Join['loop'], signal: AbortSignal) => {
+    const query = captionQuery(options, {
+      displayMode: mode, startUs: String(loop.startUs), endUs: String(loop.endUs),
+      audioFades: String(fades.enabled), audioFadeMs: String(fades.ms),
+    })
+    const response = await request(`/api/projects/${id}/timeline/proxy?${query}`, { signal })
+    return response.blob()
+  },
   timelineImpact: async (id: string, edit: TimelineEdit, signal?: AbortSignal): Promise<TimelineImpact> =>
     (await request(`/api/projects/${id}/timeline/impact`, {
       method: 'POST',
@@ -499,7 +524,7 @@ export const api = {
       | { type: 'generate'; params: { language: SourceLanguage; target: TargetLanguage | null } }
       | { type: 'translate'; params: TranslateParams; draftId?: string }
       | { type: 'polish' }
-      | { type: 'render'; params: CaptionOptions & { displayMode: DisplayMode } },
+      | { type: 'render'; params: CaptionOptions & { displayMode: DisplayMode } & ReturnType<typeof fadeParams> },
   ): Promise<{ jobId: string }> => {
     const response = await request(`/api/projects/${id}/jobs`, {
       method: 'POST',

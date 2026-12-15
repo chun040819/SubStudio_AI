@@ -1423,6 +1423,39 @@ def precise_caption_preview(
     return Response(content, media_type="video/mp4", headers={"X-Preview-Start": str(start), "Cache-Control": "no-store"})
 
 
+class EditProxyQuery(render.RenderParams):
+    # Preview Time window in µs; left out, the whole edit.
+    startUs: int | None = Field(default=None, ge=0, le=2**53 - 1)
+    endUs: int | None = Field(default=None, ge=0, le=2**53 - 1)
+
+    @model_validator(mode="after")
+    def window_is_whole(self) -> "EditProxyQuery":
+        if (self.startUs is None) != (self.endUs is None):
+            raise ValueError("Give both startUs and endUs, or neither")
+        return self
+
+
+@app.get("/api/projects/{project_id}/timeline/joins")
+def read_joins(project_id: str, response: Response, store: ProjectStore = Depends(get_store)) -> dict:
+    project = store.read(project_id)
+    edl = timeline.Timeline.from_project(project)
+    return _with_etag(response, {
+        "joins": edl.joins(), "previewDurationSec": edl.preview_us / timeline.MICROSECONDS,
+        "revisionId": project.get("revisionId"),
+    })
+
+
+@app.get("/api/projects/{project_id}/timeline/proxy")
+def edit_proxy(
+    project_id: str, params: Annotated[EditProxyQuery, Query()],
+    store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
+    gateway: AIGateway = Depends(get_gateway),
+) -> Response:
+    window = None if params.startUs is None or params.endUs is None else (params.startUs, params.endUs)
+    content, start = render.edit_proxy(_job_settings(settings, gateway), store, project_id, window, params)
+    return Response(content, media_type="video/mp4", headers={"X-Preview-Start-Us": str(start), "Cache-Control": "no-store"})
+
+
 @app.get("/api/projects/{project_id}/render")
 def download_render(project_id: str, store: ProjectStore = Depends(get_store)) -> FileResponse:
     path, mode = render.video(store, project_id)

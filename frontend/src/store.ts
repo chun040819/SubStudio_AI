@@ -19,6 +19,9 @@ import {
   type PolishAction,
   type PolishSuggestions,
   type SegmentationApply,
+  DEFAULT_FADES,
+  fadeParams,
+  type AudioFades,
 } from '@/api'
 
 type State = {
@@ -49,6 +52,9 @@ type State = {
   reviewPolish: (action: PolishAction, suggestions: PolishSuggestions) => Promise<void>
   /** Burn the subtitles of the current Display Mode into an MP4. */
   render: (options: CaptionOptions) => Promise<void>
+  /** Audio fades beside each join, used by join review and by Render. */
+  fades: AudioFades
+  setFades: (fades: AudioFades) => void
   controlJob: (action: JobAction) => Promise<void>
   /** 'saving' covers both the 1 s debounce and the request in flight. */
   saveState: 'saved' | 'saving' | 'failed'
@@ -399,8 +405,12 @@ export const useStore = create<State>((set, get) => ({
       set({ startingJob: false })
     }
   },
+  fades: DEFAULT_FADES,
+  setFades: (fades) => set({ fades }),
   render: (options) =>
-    startJob(get, set, { type: 'render', params: { ...options, displayMode: get().current?.displayMode ?? 'original' } }),
+    startJob(get, set, {
+      type: 'render', params: { ...options, displayMode: get().current?.displayMode ?? 'original', ...fadeParams(get().fades) },
+    }),
   controlJob: async (action) => {
     const current = get().current
     const job = current?.lastJob
