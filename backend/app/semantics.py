@@ -263,9 +263,9 @@ def _store(db: sqlite3.Connection, results: dict[str, dict], wanted: dict[str, d
 # --- reading ---------------------------------------------------------------------------------
 
 
-def read(store: ProjectStore, project_id: str, model: str = "") -> dict:
+def read(store: ProjectStore, project_id: str, model: str = "", *, project: dict | None = None) -> dict:
     """Per analysed Cue: role, priority and ranked spans, and whether they still match the Cue."""
-    project = store.read(project_id)
+    project = project if project is not None else store.read(project_id)
     cues = project.get("cues") or []
     by_id = {cue["id"]: cue for cue in cues}
     env = environment(model)

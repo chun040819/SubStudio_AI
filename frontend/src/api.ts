@@ -102,6 +102,17 @@ export type SubtitleStyle = {
   original: RowStyle
   translation: RowStyle
 }
+export type WordEffect = 'none' | 'fade' | 'pop' | 'colorReveal' | 'karaoke'
+export type SemanticStyle = 'minimal' | 'social' | 'educational' | 'business' | 'podcast'
+export type CaptionOptions = { semanticStyle: SemanticStyle; effect?: WordEffect }
+export type CaptionSpan = {
+  range: { start: number; end: number }
+  properties: { color: string; bold: boolean; scale: number }
+  effect: WordEffect
+  timing: { start: number; end: number; words: { from: number; to: number; start: number; end: number }[] } | null
+}
+export type CaptionSpans = Record<string, Record<'original' | 'translation', CaptionSpan[]>>
+
 /** Served by the backend, which owns the Presets and the default style. */
 export type StyleCatalog = {
   presets: Record<PresetName, SubtitleStyle>
@@ -349,6 +360,10 @@ async function draftRequest(id: string, path = '', method = 'GET', body?: object
   })).json()
 }
 
+function captionQuery(options: CaptionOptions, values: Record<string, string>) {
+  return new URLSearchParams({ ...values, semanticStyle: options.semanticStyle, ...(options.effect && { effect: options.effect }) })
+}
+
 export const api = {
   health: async (): Promise<Health> => (await request('/api/health')).json(),
   styles: async (): Promise<StyleCatalog> => (await request('/api/styles')).json(),
@@ -416,7 +431,7 @@ export const api = {
       | { type: 'generate'; params: { language: SourceLanguage; target: TargetLanguage | null } }
       | { type: 'translate'; params: TranslateParams; draftId?: string }
       | { type: 'polish' }
-      | { type: 'render'; params: { displayMode: DisplayMode } },
+      | { type: 'render'; params: CaptionOptions & { displayMode: DisplayMode } },
   ): Promise<{ jobId: string }> => {
     const response = await request(`/api/projects/${id}/jobs`, {
       method: 'POST',
@@ -517,6 +532,13 @@ export const api = {
     await request(`/api/projects/${id}`, { method: 'DELETE' })
   },
   videoUrl: (id: string) => `/api/projects/${id}/video`,
-  exportUrl: (id: string, kind: 'srt' | 'vtt' | 'ass', mode: DisplayMode) => `/api/projects/${id}/export/${kind}?mode=${mode}`,
+  captionSpans: async (id: string, mode: DisplayMode, options: CaptionOptions, signal: AbortSignal): Promise<CaptionSpans> =>
+    (await request(`/api/projects/${id}/caption-spans?${captionQuery(options, { displayMode: mode })}`, { signal })).json(),
+  precisePreview: async (id: string, mode: DisplayMode, options: CaptionOptions, at: number, signal: AbortSignal) => {
+    const response = await request(`/api/projects/${id}/precise-preview?${captionQuery(options, { displayMode: mode, at: String(at) })}`, { signal })
+    return { clip: await response.blob(), start: Number(response.headers.get('X-Preview-Start')) }
+  },
+  exportUrl: (id: string, kind: 'srt' | 'vtt' | 'ass', mode: DisplayMode, options: CaptionOptions) =>
+    `/api/projects/${id}/export/${kind}?${captionQuery(options, { mode })}`,
   renderUrl: (id: string) => `/api/projects/${id}/render`,
 }

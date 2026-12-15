@@ -160,7 +160,7 @@ def _spans(cue: dict, annotations: list[dict], choice: dict) -> list[dict]:
 
 def apply(
     store: ProjectStore, project_id: str, model: str, preset: str, semantic_style: str, intensity: str,
-    highlight: str = "original", linked: bool = True,
+    highlight: str = "original", linked: bool = True, *, project: dict | None = None,
 ) -> dict:
     """Emphasis per analysed Cue for one combination. Reads cached annotations; never calls a model.
 
@@ -171,8 +171,9 @@ def apply(
     if highlight not in HIGHLIGHTS:
         raise InvalidSemanticStyleRequest(f"Unknown highlight {highlight}")
     choice = resolve(preset, semantic_style, intensity)
-    cues = {cue["id"]: cue for cue in store.read(project_id).get("cues") or []}
-    analysed = semantics.read(store, project_id, model)["items"]
+    project = project if project is not None else store.read(project_id)
+    cues = {cue["id"]: cue for cue in project.get("cues") or []}
+    analysed = semantics.read(store, project_id, model, project=project)["items"]
     links = (
         bilingual.read(store, project_id, cues, {i["cueId"]: i["annotations"] for i in analysed})
         if highlight != "original" else {}

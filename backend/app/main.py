@@ -1262,15 +1262,44 @@ def export_subtitles(
     project_id: str,
     kind: Literal["srt", "vtt", "ass"],
     mode: subtitles.DisplayMode = "original",
+    options: render.CaptionOptions = Depends(),
     store: ProjectStore = Depends(get_store),
+    settings: Settings = Depends(get_settings),
+    gateway: AIGateway = Depends(get_gateway),
 ) -> Response:
     project = store.read(project_id)
     if kind == "ass":
-        content, media_type = ass.render(project, mode), ass.MEDIA_TYPE
+        content = render.captions(_job_settings(settings, gateway), store, project_id, project, mode, options)
+        media_type = ass.MEDIA_TYPE
     else:
         content = subtitles.render(project.get("cues") or [], kind, mode, project["style"]["order"])
         media_type = subtitles.MEDIA_TYPES[kind]
     return Response(content, media_type=media_type, headers=_attachment(subtitles.filename(project, kind, mode)))
+
+
+class PrecisePreviewQuery(render.RenderParams):
+    at: float = Field(ge=0, allow_inf_nan=False)
+
+
+@app.get("/api/projects/{project_id}/caption-spans")
+def caption_spans(
+    project_id: str, params: Annotated[render.RenderParams, Query()],
+    store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
+    gateway: AIGateway = Depends(get_gateway),
+) -> dict:
+    project = store.read(project_id)
+    mode = params.displayMode or project.get("displayMode") or "original"
+    return render.caption_spans(_job_settings(settings, gateway), store, project_id, project, mode, params)
+
+
+@app.get("/api/projects/{project_id}/precise-preview")
+def precise_caption_preview(
+    project_id: str, params: Annotated[PrecisePreviewQuery, Query()],
+    store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
+    gateway: AIGateway = Depends(get_gateway),
+) -> Response:
+    content, start = render.precise_preview(_job_settings(settings, gateway), store, project_id, params.at, params)
+    return Response(content, media_type="video/mp4", headers={"X-Preview-Start": str(start), "Cache-Control": "no-store"})
 
 
 @app.get("/api/projects/{project_id}/render")

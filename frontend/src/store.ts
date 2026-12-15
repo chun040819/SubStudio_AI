@@ -6,6 +6,7 @@ import {
   isProjectLocked,
   type ASRApply,
   type Cue,
+  type CaptionOptions,
   type Health,
   type JobType,
   type JobAction,
@@ -47,7 +48,7 @@ type State = {
   reviewCandidates: (decision: { action: 'accept' | 'reject'; candidateIds: string[]; edits?: Record<string, string> }) => Promise<boolean>
   reviewPolish: (action: PolishAction, suggestions: PolishSuggestions) => Promise<void>
   /** Burn the subtitles of the current Display Mode into an MP4. */
-  render: () => Promise<void>
+  render: (options: CaptionOptions) => Promise<void>
   controlJob: (action: JobAction) => Promise<void>
   /** 'saving' covers both the 1 s debounce and the request in flight. */
   saveState: 'saved' | 'saving' | 'failed'
@@ -398,8 +399,8 @@ export const useStore = create<State>((set, get) => ({
       set({ startingJob: false })
     }
   },
-  render: () =>
-    startJob(get, set, { type: 'render', params: { displayMode: get().current?.displayMode ?? 'original' } }),
+  render: (options) =>
+    startJob(get, set, { type: 'render', params: { ...options, displayMode: get().current?.displayMode ?? 'original' } }),
   controlJob: async (action) => {
     const current = get().current
     const job = current?.lastJob
