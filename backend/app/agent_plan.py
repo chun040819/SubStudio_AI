@@ -731,6 +731,16 @@ def _commit(ctx: Context, message: dict, plan: dict, project: dict, action: Comm
         raise InvalidPlan(shown["blockers"][0], "This plan cannot be applied as it is")
     patch = message["data"]["patch"]
     committed = {**plan, "status": "committed", "version": plan["version"] + 1}
+    # What each touched Cue and field held before, so selected steps can be reversed later (#38).
+    before = {cue["id"]: cue for cue in project.get("cues") or []}
+    committed["baseline"] = {"cues": {ident: before.get(ident) for ident in patch["cues"]},
+                             "fields": {key: project.get(key) for key in patch["fields"]}}
+    _, changes = agent.cue_changes([before[i] for i in patch["cues"] if before.get(i)],
+                                   [patch["cues"][i] for i in patch["cues"] if before.get(i)])
+    committed["applied"] = {change["cueId"]: change["after"] or {} for change in changes}
+    committed["watched"] = {change["cueId"]: sorted(set(change["before"] or {}) | set(change["after"] or {}))
+                            for change in changes}
+    committed["activeHistory"] = [[step["id"] for step in plan["steps"]]]
 
     def finish(db: sqlite3.Connection, revision: str, operation: str) -> None:
         committed["operationId"] = operation

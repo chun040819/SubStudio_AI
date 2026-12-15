@@ -17,7 +17,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import agent, agent_plan, alignment, analysis, asr_runs, ass, assistant, bilingual, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
+from app import agent, agent_export, agent_plan, agent_reversal, alignment, analysis, asr_runs, ass, assistant, bilingual, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
 from app import cuesync, fillers, highlights, pauses, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
@@ -1507,6 +1507,80 @@ def act_on_plan(
     ctx = _plan_context(store, settings, gateway, project_id, conversation_id)
     with runner.idle(project_id):
         return agent_plan.act(ctx, plan_id, body.do)
+
+
+@app.get("/api/projects/{project_id}/conversations/{conversation_id}/plans/{plan_id}/reversal")
+def preview_reversal(
+    project_id: str, conversation_id: str, plan_id: str, stepIds: Annotated[list[str] | None, Query()] = None,
+    store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
+    gateway: AIGateway = Depends(get_gateway),
+) -> dict:
+    """The steps of a committed plan and, for chosen steps, what reversing them would change."""
+    ctx = _plan_context(store, settings, gateway, project_id, conversation_id)
+    return agent_reversal.public(agent_reversal.preview(ctx, plan_id, stepIds))
+
+
+@app.post("/api/projects/{project_id}/conversations/{conversation_id}/plans/{plan_id}/reversal")
+def reverse_plan_steps(
+    project_id: str, conversation_id: str, plan_id: str, body: agent_reversal.ReversalRequest,
+    store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
+    gateway: AIGateway = Depends(get_gateway), runner: JobRunner = Depends(get_runner),
+) -> dict:
+    """Reverse chosen steps (or all of them) as one new revision. Only the user approves."""
+    ctx = _plan_context(store, settings, gateway, project_id, conversation_id)
+    with runner.idle(project_id):
+        return agent_reversal.reverse(ctx, plan_id, body)
+
+
+@app.post("/api/projects/{project_id}/conversations/{conversation_id}/exports", status_code=201)
+def propose_export(
+    project_id: str, conversation_id: str, body: agent_export.ExportRequest, store: ProjectStore = Depends(get_store),
+) -> dict:
+    """Show what an export would produce. Nothing is written until the user approves the card."""
+    assistant.read_messages(store, project_id, conversation_id, 0, 1)
+    return agent_export.propose(store, project_id, conversation_id, body)
+
+
+@app.post("/api/projects/{project_id}/conversations/{conversation_id}/exports/approve")
+def approve_export(
+    project_id: str, conversation_id: str, body: agent_export.ExportApproval, store: ProjectStore = Depends(get_store),
+    settings: Settings = Depends(get_settings), gateway: AIGateway = Depends(get_gateway),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    assistant.read_messages(store, project_id, conversation_id, 0, 1)
+    job_settings = _job_settings(settings, gateway)
+
+    def start_render(mode: str) -> str:
+        request = RenderJob(type="render", params=render.RenderParams(displayMode=mode))
+        return runner.start(
+            store, project_id, request.type, request.params.model_dump(), _job_dependency(request, job_settings),
+            lambda scope: _job_steps(project_id, request, job_settings, store, gateway, scope=scope),
+        )
+
+    return agent_export.approve(store, job_settings, project_id, conversation_id, body, start_render)
+
+
+@app.get("/api/projects/{project_id}/conversations/{conversation_id}/exports/{message_id}")
+def read_export(
+    project_id: str, conversation_id: str, message_id: str, store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    assistant.read_messages(store, project_id, conversation_id, 0, 1)
+    return agent_export.read(store, project_id, conversation_id, message_id, lambda job: runner.find(store, job))
+
+
+@app.get("/api/projects/{project_id}/conversations/{conversation_id}/exports/{message_id}/download")
+def download_export(
+    project_id: str, conversation_id: str, message_id: str, store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> Response:
+    assistant.read_messages(store, project_id, conversation_id, 0, 1)
+    done = agent_export.download(store, project_id, conversation_id, message_id, lambda job: runner.find(store, job))
+    headers = _attachment(done["filename"])
+    if "content" in done:
+        return Response(done["content"], media_type=done["mediaType"], headers=headers)
+    path, _ = render.video(store, project_id)
+    return FileResponse(path, media_type="video/mp4", headers=headers)
 
 
 @app.delete("/api/projects/{project_id}/conversations/{conversation_id}", status_code=204)
