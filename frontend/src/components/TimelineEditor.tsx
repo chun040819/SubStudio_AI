@@ -32,7 +32,11 @@ const WARNINGS: Record<string, Message> = {
   CUE_REVIEW_REQUIRED: 'Some Cues need review after this cut',
 }
 
-const toUs = ({ start, end }: Range): [number, number] => [Math.round(start * US), Math.round(end * US)]
+const toEdit = (action: Action, ranges: Range[]) => ({
+  action,
+  timeBase: 'source' as const,
+  ranges: mergeRanges(ranges).map(({ start, end }) => ({ startUs: Math.round(start * US), endUs: Math.round(end * US) })),
+})
 
 const Wave = memo(function Wave({ peaks, width }: { peaks: number[]; width: number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -146,12 +150,7 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked }: {
     if (!ranges.length || problem) { setImpact(null); setImpactError(null); return }
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
-      api.timelineImpact(project.id, {
-        action, timeBase: 'source', ranges: mergeRanges(ranges).map((range) => {
-          const [startUs, endUs] = toUs(range)
-          return { startUs, endUs }
-        }),
-      }, controller.signal).then(
+      api.timelineImpact(project.id, toEdit(action, ranges), controller.signal).then(
         (result) => { setImpact(result); setImpactError(null) },
         (reason: Error) => { if (!controller.signal.aborted) { setImpact(null); setImpactError(reason.message) } },
       )
@@ -238,13 +237,7 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked }: {
 
   const stage = async () => {
     if (!ranges.length || problem) return
-    const edit = {
-      action, timeBase: 'source' as const,
-      ranges: mergeRanges(ranges).map((range) => {
-        const [startUs, endUs] = toUs(range)
-        return { startUs, endUs }
-      }),
-    }
+    const edit = toEdit(action, ranges)
     const ok = await drafts.run(async () => {
       let draft: Draft | undefined = drafts.active
       if (!draft) {

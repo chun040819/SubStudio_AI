@@ -243,6 +243,9 @@ def _quietest(ffmpeg_bin: str, audio: Path, start: float, end: float) -> float:
     return start + (quietest + _FRAME / 2) / _SAMPLE_RATE
 
 
+_WAVEFORM_RATE = 4000
+
+
 def waveform_peaks(ffmpeg_bin: str, source: Path, length: float, buckets: int) -> list[float]:
     """Loudest sample (0 to 1) in each of `buckets` equal slices of the source audio."""
     command = [
@@ -267,8 +270,6 @@ def waveform_peaks(ffmpeg_bin: str, source: Path, length: float, buckets: int) -
             peaks[bucket] = round(max(max(chunk), -min(chunk)) / 32768, 4)
     return peaks
 
-
-_WAVEFORM_RATE = 4000
 
 SCENE_THRESHOLD = 0.3
 SIGNATURE_SIDE = 8

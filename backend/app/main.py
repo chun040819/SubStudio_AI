@@ -332,7 +332,7 @@ def read_timeline_cues(project_id: str, response: Response, store: ProjectStore 
 
 @app.get("/api/projects/{project_id}/timeline/waveform")
 def read_waveform(
-    project_id: str, response: Response, buckets: Annotated[int, Query(ge=1, le=8000)] = 1000,
+    project_id: str, buckets: Annotated[int, Query(ge=1, le=8000)] = 1000,
     store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
 ) -> dict:
     project = store.read(project_id)
