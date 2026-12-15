@@ -147,15 +147,15 @@ def test_precise_preview_rejects_invalid_time_and_unavailable_libass(client, tmp
     assert "libass" in response.json()["detail"]
 
 
-def decode_frames(path: Path, start: float = 0) -> list[bytes]:
+def decode_frames(path: Path, start: float = 0, size: tuple[int, int] = media.LANDSCAPE) -> list[bytes]:
     data = subprocess.run(
         [media.FFMPEG, "-v", "error", "-ss", str(start), "-i", str(path),
          "-map", "0:v:0", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"],
         check=True, capture_output=True,
     ).stdout
-    size = media.LANDSCAPE[0] * media.LANDSCAPE[1] * 3
-    assert len(data) % size == 0
-    return [data[i:i + size] for i in range(0, len(data), size)]
+    frame_bytes = size[0] * size[1] * 3
+    assert len(data) % frame_bytes == 0
+    return [data[i:i + frame_bytes] for i in range(0, len(data), frame_bytes)]
 
 
 def lit_pixels(frame: bytes) -> set[int]:
@@ -231,6 +231,12 @@ def test_precise_preview_matches_decoded_bilingual_export(client, gateway, tmp_p
     if effect in {"colorReveal", "karaoke"}:
         # Onset precedes the first word; by 2.5 s, both words have reached the emphasis color.
         assert sum(abs(a - b) for a, b in zip(preview_frames[4], preview_frames[13])) > 2000
+    if effect == "karaoke":
+        inside = client.get(f"{url}/precise-preview", params={"at": 3.9, **options})
+        assert inside.status_code == 200 and float(inside.headers["X-Preview-Start"]) == 1.9
+        preview_path.write_bytes(inside.content)
+        actual, reference = decode_frames(preview_path)[0], export_frames[7]
+        assert sum(abs(a - b) for a, b in zip(actual, reference)) / len(reference) < 1
 
 
 @needs_libass
@@ -239,7 +245,12 @@ def test_precise_preview_matches_decoded_bilingual_export(client, gateway, tmp_p
 def test_unaligned_highlight_renders_statically_with_every_style(client, gateway, tmp_path, preset, semantic_style):
     from tests.test_semantics import analyse, reply, span
 
-    source = media.slides(tmp_path / "unaligned.mp4", ("black", 2))
+    source = tmp_path / "unaligned.mp4"
+    size = (640, 360)
+    media._ffmpeg(
+        "-f", "lavfi", "-i", "color=black:size=640x360:rate=10:duration=2",
+        "-f", "lavfi", "-i", "sine=duration=2", str(source),
+    )
     project = upload(client, source).json()
     url = f"/api/projects/{project['id']}"
     style = client.get("/api/styles").json()["presets"][preset]
@@ -259,9 +270,74 @@ def test_unaligned_highlight_renders_statically_with_every_style(client, gateway
     assert clip.status_code == 200
     path = tmp_path / "preview.mp4"
     path.write_bytes(clip.content)
-    frames = decode_frames(path)
+    frames = decode_frames(path, size=size)
     assert not lit_pixels(frames[4])
     early, late = lit_pixels(frames[6]), lit_pixels(frames[13])
+    width, height = size
+    palette = {
+        "minimal": (255, 255, 255), "social": (255, 224, 102), "educational": (125, 211, 252),
+        "business": (134, 239, 172), "podcast": (245, 230, 200),
+    }
+
+    def rows_near(color):
+        return [
+            pixel // width for pixel in early
+            if all(abs(actual - target) < 45 for actual, target in zip(frames[6][pixel * 3:pixel * 3 + 3], color))
+        ]
+
+    translated = tuple(bytes.fromhex(style["translation"]["color"][1:]))
+    original_rows, translated_rows = rows_near(palette[semantic_style]), rows_near(translated)
+    assert original_rows and translated_rows
+    if palette[semantic_style] != translated:
+        assert min(original_rows) < max(translated_rows)
+    assert all(0 < pixel % width < width - 1 and 0 < pixel // width < height - 1 for pixel in early)
     assert len(early) > 10
     assert len(early ^ late) <= max(6, len(early) * 0.1)
     assert not lit_pixels(frames[16])
+
+def test_export_keeps_reordered_translation_and_locked_motion(client, gateway, tmp_path):
+    import re
+
+    from tests.test_bilingual_highlights import link, setup
+
+    url, first, _ = setup(client, gateway, tmp_path)
+    link(client, url, gateway, first, {"推論速度": "inference speed", "三倍": "three times"})
+    project = client.get(url)
+    cue = project.json()["cues"][0]
+    start = cue["text"].index("LoRA")
+    response = client.post(f"{url}/cues/{first}/highlights", headers={"If-Match": project.headers["ETag"]}, json={
+        "start": start, "end": start + 4, "text": cue["text"], "properties": {"motion": "pop"},
+    })
+    assert response.status_code == 201, response.text
+
+    options = {"displayMode": "bilingual", "effect": "fade"}
+    rows = client.get(f"{url}/caption-spans", params=options).json()[first]
+    assert [span["effect"] for span in rows["original"]] == ["fade", "fade", "pop"]
+    ranges = [span["range"]["start"] for span in rows["translation"]]
+    assert len(ranges) == 2 and ranges == sorted(ranges)
+
+    exported = client.get(f"{url}/export/ass", params={"mode": "bilingual", "effect": "fade"})
+    dialogue = next(line for line in exported.text.splitlines() if line.startswith("Dialogue:"))
+    text = re.sub(r"\{[^}]*\}", "", dialogue.split(",", 9)[-1])
+    assert text.split(r"\N") == [cue["text"], cue["translation"]]
+
+@needs_libass
+def test_preview_and_failed_rerender_leave_previous_mp4_and_source_unchanged(client, tmp_path, monkeypatch):
+    from app import media as encoder
+
+    project = project_with(client, tmp_path, CUES)
+    assert render(client, project)["status"] == "done"
+    url = f"/api/projects/{project['id']}"
+    completed = client.get(f"{url}/render").content
+    source = client.get(f"{url}/video").content
+    preview = client.get(f"{url}/precise-preview", params={"at": 1, "displayMode": "bilingual"})
+    assert preview.status_code == 200
+    assert client.get(f"{url}/render").content == completed
+
+    def fail(*args, **kwargs):
+        raise encoder.MediaError("Encoder stopped")
+
+    monkeypatch.setattr(encoder, "burn_in", fail)
+    assert render(client, project, displayMode="bilingual")["status"] == "failed"
+    assert client.get(f"{url}/render").content == completed
+    assert client.get(f"{url}/video").content == source

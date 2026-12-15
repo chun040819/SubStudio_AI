@@ -40,7 +40,10 @@ def caption_spans(
         store, project_id, settings.llm_model, preset, options.semanticStyle, options.intensity, mode, project=project,
     )
     cues = {cue["id"]: cue for cue in project.get("cues") or []}
-    states = alignment.states(list(cues.values()), providers.ProviderRegistry(settings).model("alignment"))
+    states = (
+        alignment.states(list(cues.values()), providers.ProviderRegistry(settings).model("alignment"))
+        if options.effect and effects.EFFECTS[options.effect]["speechDriven"] else {}
+    )
     result = {}
     for item in plan["items"]:
         cue_id = item["cueId"]
@@ -49,7 +52,8 @@ def caption_spans(
             spans = []
             for span in item.get(key, []):
                 properties = span.get("properties", plan["emphasis"])
-                effect = options.effect or properties["motion"]
+                locked = span.get("sources", {}).get("motion") in {"manualRange", "manualCue"}
+                effect = properties["motion"] if locked else options.effect or properties["motion"]
                 timing = None
                 if effects.EFFECTS[effect]["speechDriven"]:
                     if kind == "original":
@@ -59,7 +63,7 @@ def caption_spans(
                     if timing is None:
                         effect = effects.STATIC
                 spans.append({"range": span["range"], "properties": properties, "effect": effect, "timing": timing})
-            rows[kind] = spans
+            rows[kind] = sorted(spans, key=lambda span: span["range"]["start"])
         result[cue_id] = rows
     return result
 

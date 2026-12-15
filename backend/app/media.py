@@ -329,10 +329,12 @@ def burn_in(
     options = _run([ffmpeg_bin, "-hide_banner", "-h", "filter=subtitles"], "FFMPEG_BIN")
     if any(line.split()[:1] == ["wrap_unicode"] for line in options.stdout.splitlines()):
         graph += ":wrap_unicode=1"
-    # Output seeking keeps the original time at the subtitles filter.
+    # Seek at the input to avoid decoding the preceding footage. Preserve source
+    # timestamps through libass, then rebase the short clip with an output seek.
+    seek = ["-copyts", "-start_at_zero", "-ss", str(window[0])] if window else []
     clip = ["-ss", str(window[0]), "-t", str(window[1])] if window else []
     command = [
-        ffmpeg_bin, "-v", "error", "-nostats", "-y", *_SOURCE_INPUT, "-i", str(source),
+        ffmpeg_bin, "-v", "error", "-nostats", "-y", *seek, *_SOURCE_INPUT, "-i", str(source),
         "-map", "0:v:0", "-map", "0:a:0?", "-vf", graph, *clip,
         "-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",

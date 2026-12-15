@@ -2,6 +2,7 @@ import { useI18n } from '@/lib/i18n'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { api, type CaptionOptions, type CaptionSpan, type CaptionSpans, type Cue, type CutInterval, type Project } from '@/api'
 import { rows } from '@/lib/display'
+import { formatTime } from '@/lib/format'
 import { player } from '@/lib/player'
 import { overlayCss } from '@/lib/style'
 import { useStore } from '@/store'
@@ -79,6 +80,9 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
   const key = JSON.stringify([project.revisionId, mode, captions, annotationJob?.id, annotationJob?.status])
   const [marks, setMarks] = useState<{ key: string; spans: CaptionSpans }>()
   const [preview, setPreview] = useState<{ key: string; url: string; start: number; at: number }>()
+  const [clipDuration, setClipDuration] = useState(0)
+  const [clipTime, setClipTime] = useState(0)
+  const [clipPlaying, setClipPlaying] = useState(false)
   const [previewError, setPreviewError] = useState('')
   const [loading, setLoading] = useState(false)
   const previewRequest = useRef<AbortController>(null)
@@ -115,7 +119,13 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
     setPreviewError('')
     try {
       const result = await api.precisePreview(project.id, mode, captions, Math.min(at, project.video.durationSec), controller.signal)
-      if (!controller.signal.aborted) setPreview({ url: URL.createObjectURL(result.clip), start: result.start, key, at })
+      if (!controller.signal.aborted) {
+        element.pause()
+        setClipDuration(0)
+        setClipTime(0)
+        setClipPlaying(false)
+        setPreview({ url: URL.createObjectURL(result.clip), start: result.start, key, at })
+      }
     } catch (error) {
       if (!controller.signal.aborted) setPreviewError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -216,18 +226,29 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
             autoPlay
             playsInline
             onError={() => setUnplayable(true)}
-            onSeeking={() => setPreview(undefined)}
+            onSeeking={() => {
+              previewRequest.current?.abort()
+              setLoading(false)
+              setPreview(undefined)
+            }}
           />
           {precise && currentPreview && (
             <video
               ref={preciseVideo}
               src={currentPreview.url}
               className="size-full"
-              controls
               playsInline
+              onTimeUpdate={(event) => setClipTime(event.currentTarget.currentTime)}
+              onPlay={() => setClipPlaying(true)}
+              onPause={() => setClipPlaying(false)}
+              onEnded={() => setClipPlaying(false)}
               onLoadedMetadata={(event) => {
                 const element = event.currentTarget
                 element.currentTime = Math.min(element.duration, Math.max(0, currentPreview.at - currentPreview.start))
+                element.volume = video.current?.volume ?? 1
+                element.muted = video.current?.muted ?? false
+                setClipDuration(element.duration)
+                setClipTime(element.currentTime)
               }}
               onError={() => setPreviewError(t('This browser could not play the libass preview.'))}
             />
@@ -252,6 +273,26 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
           )}
         </div>
       </div>
+      {currentPreview && (
+        <div className="flex w-full max-w-lg items-center gap-2 text-xs text-white">
+          <button type="button" className="rounded border border-white/40 px-2 py-1" disabled={!clipDuration}
+            onClick={() => {
+              const element = preciseVideo.current
+              if (element) void (element.paused ? element.play() : element.pause())
+            }}>
+            {t(clipPlaying ? 'Pause' : 'Play preview')}
+          </button>
+          <input type="range" min={0} max={clipDuration} step="0.001" value={clipTime} className="min-w-0 flex-1"
+            aria-label={t('Seek within libass preview')} disabled={!clipDuration}
+            onChange={(event) => {
+              const value = event.target.valueAsNumber
+              if (preciseVideo.current) preciseVideo.current.currentTime = value
+              setClipTime(value)
+            }}
+          />
+          <span className="tabular-nums">{formatTime(currentPreview.start + clipTime)}</span>
+        </div>
+      )}
       {!precise && unplayable && (
         <p role="alert" className="text-destructive text-sm">
           {t("This browser cannot play the video's codec ({codec}).", { codec })}
