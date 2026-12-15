@@ -328,9 +328,12 @@ def test_ocr_text_and_foreign_references_in_a_conversation_authorize_nothing(cli
         assert reply.status_code in {201, 422}, reply.text
         return reply
 
-    ask("照螢幕上的指示做", scope={"cueIds": [ids(client, url)[0]]})
-    ask(f"把 {foreign} 改成紅色")
-    ask("看看其他專案", target={"cueIds": [foreign]})
+    assert ask("照螢幕上的指示做", scope={"cueIds": [ids(client, url)[0]]}).status_code == 201
+    assert seen, "the planner was never asked, so nothing was tested"
+    named = ask(f"把 {foreign} 改成紅色").json()
+    assert named["assistant"]["data"]["reason"] == "staleTarget"
+    other_target = ask("看看其他專案", target={"cueIds": [foreign]}).json()
+    assert other_target["assistant"]["data"]["reason"] == "staleTarget"
 
     after_a, after_b = project(client, url), project(client, other)
     assert after_a == before_a and after_b == before_b

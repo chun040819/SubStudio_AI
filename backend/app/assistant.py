@@ -469,7 +469,7 @@ def target_page(
     if prior is None:
         return {"items": [], "total": 0, "nextOffset": None}
     by_id = {cue["id"]: cue for cue in project.get("cues") or []}
-    cues = project.get("cues") or [] if prior.get("all") else [by_id[i] for i in prior["cueIds"] if i in by_id]
+    cues = (project.get("cues") or []) if prior.get("all") else [by_id[i] for i in prior["cueIds"] if i in by_id]
     window = cues[after:after + limit]
     terms = prior.get("terms") or []
     found = {ref["cueId"]: ref for ref in _find(window, terms)} if terms else {}
@@ -641,7 +641,8 @@ def send_message(store: ProjectStore, project_id: str, conversation_id: str, bod
                     found = _find(cues, terms)
                     kind = "search"
                     data = {"query": body.search.query, "mode": body.search.mode, "terms": terms, "scope": scope_desc,
-                            "total": len(found), "truncated": len(found) > MAX_REFERENCES}
+                            "total": len(found), "cueTotal": len({ref["cueId"] for ref in found}),
+                            "truncated": len(found) > MAX_REFERENCES}
                     refs = found[:MAX_REFERENCES]
                     hit_ids = list(dict.fromkeys(ref["cueId"] for ref in found))
                     by_id = {cue["id"]: cue for cue in cues}

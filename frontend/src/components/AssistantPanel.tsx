@@ -70,10 +70,11 @@ function MoreHits({ projectId, conversationId, message, onScope }: {
 }) {
   const { t } = useI18n()
   const [more, setMore] = useState<AssistantReference[]>([])
-  const [total, setTotal] = useState(message.data.candidateTotal ?? message.data.total ?? 0)
+  const [total, setTotal] = useState(message.data.candidateTotal ?? message.data.cueTotal ?? 0)
   const [failure, setFailure] = useState<string>()
   const [loading, setLoading] = useState(false)
-  const shown = message.targetRefs.length + more.length
+  // The server pages by Cue; a Cue can have a reference per row.
+  const shown = new Set([...message.targetRefs, ...more].map((reference) => reference.cueId)).size
   const load = () => {
     setLoading(true)
     setFailure(undefined)

@@ -461,6 +461,7 @@ export type AssistantMessage = {
     query?: string
     envelope?: AssistantEditPreview
     candidateTotal?: number
+    cueTotal?: number
     callId?: string
     planId?: string
   }
