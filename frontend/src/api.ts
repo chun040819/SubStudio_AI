@@ -431,7 +431,8 @@ type AssistantEditPreview = {
 export type AssistantMessage = {
   id: string
   role: 'user' | 'assistant'
-  kind: 'text' | 'search' | 'target' | 'needsInput' | 'toolResult' | 'editApplied' | 'plan'
+  kind: 'text' | 'search' | 'target' | 'needsInput' | 'toolResult' | 'editApplied' | 'plan' | 'exportProposal'
+    | 'exportApproved' | 'reversalApplied'
   body: string
   data: {
     reason?: AssistantReason
@@ -502,6 +503,47 @@ export type PlanAction =
   | { action: 'revalidate'; revisionId: string }
   | { action: 'discard' }
   | { action: 'commit'; digest: string; draftId: string | null }
+export type ReversalStep = {
+  id: string
+  tool: PlanStep['tool']
+  state: 'active' | 'reversed'
+  dependents: string[]
+}
+export type Reversal = {
+  planId: string
+  revisionId: string
+  steps: ReversalStep[]
+  active: string[]
+  requires: string[]
+  blockers: string[]
+  conflicts: string[]
+  changes: { cueId: string }[]
+  cuts: { beforeDurationUs: number; afterDurationUs: number; changed: boolean } | null
+  digest: string | null
+  empty: boolean
+}
+export type ExportFormat = 'srt' | 'vtt' | 'ass' | 'mp4'
+export type ExportCard = {
+  format: ExportFormat
+  language: string | null
+  displayMode: DisplayMode
+  filename: string
+  durationSec: number
+  resolution: { width: number; height: number } | null
+  hasAudio: boolean | null
+  styleLimits: string[]
+  overwrite: { output: 'new'; replacesPreviousRender: boolean; previousDisplayMode: string | null; sourceProtected: boolean }
+  warnings: string[]
+  blockers: string[]
+}
+export type ExportState = {
+  messageId: string
+  view: ExportCard
+  digest: string
+  approved: boolean
+  ready: boolean
+  job: { id: string; status: string; progress: number; message: string | null; error: string | null } | null
+}
 export type Conversation = { id: string; title: string; summary: string; updatedAt: string; messageCount: number }
 export type AssistantTurn = {
   conversation: Conversation
@@ -621,6 +663,38 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ do: { ...action, expectedVersion: plan.version } }),
     })).json(),
+  previewReversal: async (id: string, conversationId: string, planId: string, stepIds: string[] = []): Promise<Reversal> =>
+    (await request(`/api/projects/${id}/conversations/${conversationId}/plans/${planId}/reversal?${
+      new URLSearchParams(stepIds.map((step) => ['stepIds', step]))}`)).json(),
+  reversePlanSteps: async (
+    id: string, conversationId: string, planId: string, stepIds: string[], preview: Reversal,
+  ): Promise<{ receipt: AssistantMessage; reversal: Reversal }> =>
+    (await request(`/api/projects/${id}/conversations/${conversationId}/plans/${planId}/reversal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stepIds, digest: preview.digest, revisionId: preview.revisionId }),
+    })).json(),
+  proposeExport: async (
+    id: string, conversationId: string,
+    body: { revisionId: string; format: ExportFormat; displayMode?: DisplayMode; filename?: string },
+  ): Promise<AssistantMessage & { data: { view: ExportCard; digest: string } }> =>
+    (await request(`/api/projects/${id}/conversations/${conversationId}/exports`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })).json(),
+  approveExport: async (
+    id: string, conversationId: string, state: Pick<ExportState, 'messageId' | 'digest'>, revisionId: string, replacePrevious: boolean,
+  ): Promise<AssistantMessage> =>
+    (await request(`/api/projects/${id}/conversations/${conversationId}/exports/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messageId: state.messageId, digest: state.digest, revisionId, replacePrevious }),
+    })).json(),
+  readExport: async (id: string, conversationId: string, messageId: string): Promise<ExportState> =>
+    (await request(`/api/projects/${id}/conversations/${conversationId}/exports/${messageId}`)).json(),
+  exportDownloadUrl: (id: string, conversationId: string, messageId: string) =>
+    `/api/projects/${id}/conversations/${conversationId}/exports/${messageId}/download`,
   clearConversation: async (id: string, conversationId: string): Promise<void> => {
     await request(`/api/projects/${id}/conversations/${conversationId}`, { method: 'DELETE' })
   },

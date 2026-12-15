@@ -7,7 +7,9 @@ import {
 import { CorrectionReview } from '@/components/CorrectionReview'
 import { Diagnostic } from '@/components/Diagnostic'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { ExportPanel } from '@/components/ExportPanel'
 import { PlanCard } from '@/components/PlanCard'
+import { ReversalPanel } from '@/components/ReversalPanel'
 import { formatDuration } from '@/lib/format'
 import { type Message, useI18n } from '@/lib/i18n'
 import { player } from '@/lib/player'
@@ -355,8 +357,16 @@ export function AssistantPanel({
           if (!plan || shownPlans.has(plan.planId)) return null
           shownPlans.add(plan.planId)
           return (
-            <PlanCard key={`${plan.planId}:${plan.version}`} plan={plan} busy={busy} revisionId={project.revisionId ?? ''} draftId={draft?.id ?? null}
-              available={!busy && plan.baseRevision === project.revisionId} onAct={(action) => actOnPlan(plan, action)} />
+            <div key={`${plan.planId}:${plan.version}`} className="space-y-2">
+              <PlanCard plan={plan} busy={busy} revisionId={project.revisionId ?? ''} draftId={draft?.id ?? null}
+                available={!busy && plan.baseRevision === project.revisionId} onAct={(action) => actOnPlan(plan, action)} />
+              {plan.status === 'committed' && current && (
+                <ReversalPanel
+                  projectId={project.id} conversationId={current} planId={plan.planId}
+                  version={`${plan.version}:${project.revisionId}`} busy={busy} onApplied={refresh}
+                />
+              )}
+            </div>
           )
         })() : message.kind === 'toolResult' || message.kind === 'editApplied' ? (
           <EditBubble key={message.id} message={message} project={project} jobLocked={startingJob || isProjectLocked(project)} approved={applied.has(message.id)} onApprove={approve}
@@ -364,6 +374,7 @@ export function AssistantPanel({
         ) : <Bubble key={message.id} message={message} onScope={addScope} />)}
         <div ref={end} />
       </div>
+      <ExportPanel projectId={project.id} conversationId={current} revisionId={project.revisionId ?? ''} busy={busy} />
       <p className="text-muted-foreground text-xs">
         {scopeLabel}
         {scope && (
