@@ -71,7 +71,7 @@ export type Job = {
   params?: object
 }
 
-export type JobType = 'generate' | 'translate' | 'polish' | 'render'
+export type JobType = 'generate' | 'translate' | 'polish' | 'correct' | 'render'
 export type JobAction = 'retry' | 'resume' | 'pause' | 'cancel' | 'discard'
 export type SourceLanguage = 'auto' | 'zh' | 'en' | 'ja' | 'ko'
 export type TargetLanguage = 'zh-TW' | 'en' | 'ja' | 'ko'
@@ -425,6 +425,7 @@ type AssistantEditPreview = {
     digest?: string
     changes?: { cueId: string; before: unknown; after: unknown; flagsBefore?: unknown; flagsAfter?: unknown }[]
     fields?: { targetLang?: string }
+    correctionReview?: string[]
   }
 }
 export type AssistantMessage = {
@@ -651,6 +652,7 @@ export const api = {
       | { type: 'generate'; params: { language: SourceLanguage; target: TargetLanguage | null } }
       | { type: 'translate'; params: TranslateParams; draftId?: string }
       | { type: 'polish' }
+      | { type: 'correct'; params: { cueIds: string[] } }
       | { type: 'render'; params: CaptionOptions & { displayMode: DisplayMode } & ReturnType<typeof fadeParams> },
   ): Promise<{ jobId: string }> => {
     const response = await request(`/api/projects/${id}/jobs`, {

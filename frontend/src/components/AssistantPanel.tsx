@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import {
-  api, type AssistantMessage, type AssistantReason, type AssistantReference, type AssistantScope,
+  api, isProjectLocked, type AssistantMessage, type AssistantReason, type AssistantReference, type AssistantScope,
   type Conversation, type Draft, type Project,
 } from '@/api'
+import { CorrectionReview } from '@/components/CorrectionReview'
 import { Diagnostic } from '@/components/Diagnostic'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { formatDuration } from '@/lib/format'
@@ -103,18 +104,23 @@ function editValue(value: unknown) {
   if (typeof value !== 'object') return String(value)
   const fields = value as Record<string, unknown>
   const visible = Object.entries(fields)
-    .filter(([key]) => ['start', 'end', 'text', 'translation', 'translationStale', 'highlights', 'color', 'scale', 'bold', 'motion'].includes(key))
+    .filter(([key]) => ['start', 'end', 'text', 'translation', 'translationStale', 'highlights', 'translationHighlights', 'protectedRanges', 'parentCueIds', 'asrProtected', 'color', 'scale', 'bold', 'motion'].includes(key))
   return visible
     .map(([key, entry]) => {
-      if (key === 'highlights' && Array.isArray(entry)) {
-        return entry.map((mark) => `${mark.text} [${mark.start}–${mark.end}] ${Object.values(mark.properties).join(', ')}`).join('\n')
+      if (['highlights', 'translationHighlights', 'protectedRanges'].includes(key) && Array.isArray(entry)) {
+        return entry.map((mark) => {
+          const properties = mark.properties ? ` ${Object.values(mark.properties).join(', ')}` : ''
+          return `${key}: ${mark.text} [${mark.start}–${mark.end}]${properties}`
+        }).join('\n')
       }
       return `${key}: ${entry ?? '∅'}`
     }).join('\n') || '∅'
 }
 
-function EditBubble({ message, approved, available, onApprove }: {
+function EditBubble({ message, approved, available, onApprove, project, jobLocked }: {
   message: AssistantMessage
+  project: Project
+  jobLocked: boolean
   approved: boolean
   available: boolean
   onApprove: (messageId: string, digest: string) => void
@@ -123,6 +129,9 @@ function EditBubble({ message, approved, available, onApprove }: {
   if (message.kind === 'editApplied') return <p role="status" className="text-sm">{t('Subtitle edit applied')}</p>
   const preview = message.data.envelope
   if (!preview) return null
+  if (preview.result?.correctionReview) {
+    return <CorrectionReview project={project} locked={jobLocked} cueIds={preview.result.correctionReview} />
+  }
   const digest = preview.result?.digest
   return (
     <div className="space-y-2 rounded border p-2 text-sm">
@@ -167,6 +176,7 @@ export function AssistantPanel({
   const [messages, setMessages] = useState<AssistantMessage[]>([])
   const flush = useStore((s) => s.flush)
   const refresh = useStore((s) => s.refresh)
+  const startingJob = useStore((s) => s.startingJob)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -314,7 +324,7 @@ export function AssistantPanel({
       {error && <Diagnostic detail={error} />}
       <div className="min-h-32 flex-1 space-y-2 overflow-y-auto" aria-live="polite">
         {messages.map((message) => message.kind === 'toolResult' || message.kind === 'editApplied' ? (
-          <EditBubble key={message.id} message={message} approved={applied.has(message.id)} onApprove={approve}
+          <EditBubble key={message.id} message={message} project={project} jobLocked={startingJob || isProjectLocked(project)} approved={applied.has(message.id)} onApprove={approve}
             available={!busy && message.revisionId === project.revisionId && message.draftId === (draft?.id ?? null)} />
         ) : <Bubble key={message.id} message={message} onScope={addScope} />)}
         <div ref={end} />

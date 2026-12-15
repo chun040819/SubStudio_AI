@@ -107,7 +107,8 @@ def _separator(left: str, right: str) -> str:
     return " "
 
 
-def _join(texts: list[str]) -> str:
+def join_text(texts: list[str]) -> str:
+    """Join adjacent Cue text without gluing Latin words together."""
     joined = ""
     for text in texts:
         joined += _separator(joined, text) + text
@@ -250,7 +251,7 @@ def _manual(cue: dict) -> bool:
 
 
 def _mergeable(a: dict, b: dict, limits: ReadingLimits) -> bool:
-    text = _join([a["text"], b["text"]])
+    text = join_text([a["text"], b["text"]])
     return (
         not _manual(a) and not _manual(b)
         and a.get("asrRunId") == b.get("asrRunId")
@@ -314,10 +315,10 @@ def _piece_cue(source: dict, piece: Piece, index: int, ident: str) -> dict:
 
 
 def _merged(a: dict, b: dict) -> dict:
-    text = _join([a["text"], b["text"]])
+    text = join_text([a["text"], b["text"]])
     offset = len(text) - len(b["text"])
     cue = {k: v for k, v in a.items() if k not in _DERIVED}
-    translation = _join([t for t in (a.get("translation"), b.get("translation")) if t]) or None
+    translation = join_text([t for t in (a.get("translation"), b.get("translation")) if t]) or None
     cue.update(
         end=b["end"], text=text, translation=translation,
         translationStale=bool(translation or a.get("translationStale") or b.get("translationStale")),
@@ -474,7 +475,7 @@ def preview(store: ProjectStore, project_id: str, request: Request) -> dict:
 
 def _check(before: list[dict], after: list[dict], length: float) -> None:
     """Last guard before committing: same text, and times that are ordered and legal."""
-    if _join([c["text"] for c in before]) != _join([c["text"] for c in after]):
+    if join_text([c["text"] for c in before]) != join_text([c["text"] for c in after]):
         raise SegmentationConflict("The proposal would change the text, so nothing was applied")
     held = {cue["id"]: cue for cue in before}
     latest = max((cue["end"] for cue in before), default=0)

@@ -130,3 +130,47 @@ def test_agent_marks_follow_only_verified_bilingual_matches(client, tmp_path, ga
     assert [(span["text"], span["properties"]["color"]) for span in item["translationSpans"]] == [
         ("three times", "#FFD400"),
     ]
+
+
+def test_explicit_cue_id_wins_over_selection_and_routes_correction_review(client, tmp_path, gateway, monkeypatch):
+    from tests.test_assistant import say
+
+    url, conversation = setup(client, tmp_path)
+    first, second, _ = project(client, url)["cues"]
+    set_ai_grant(client, f"{url}/ai", "planning", "subtitleText")
+
+    def plan(_system, payload, _check):
+        assert [cue["id"] for cue in json.loads(payload)["cues"]] == [second["id"]]
+        return '{"tool":"review_corrections","args":{}}'
+
+    monkeypatch.setattr(gateway, "plan_json", plan, raising=False)
+    result = say(client, url, conversation, f"檢查 {second['id']} 的辨識錯字", edit=True,
+                 scope={"cueIds": [first["id"]]})
+    assert result.status_code == 201, result.text
+    assert result.json()["toolResult"]["data"]["envelope"]["result"]["correctionReview"] == [second["id"]]
+
+
+def test_interval_limits_retiming_and_accepted_replacement_stays_protected(client, tmp_path):
+    from tests.test_agent import call, outcome, run
+
+    url, conversation = setup(client, tmp_path, [(0, .4, "LoRA"), (.7, 1.1, "其他")])
+    first = project(client, url)["cues"][0]
+    ident = first["id"]
+    interval = {"interval": {"startUs": 0, "endUs": 450_000, "timeBase": "source"}}
+    refused = run(client, url, conversation, call("retime", "edit_cues", operations=[
+        {"op": "retime", "cueId": ident, "start": 0, "end": .6},
+    ]), scope=interval)
+    assert outcome(refused)["error"]["code"] == "OUTSIDE_SCOPE"
+
+    def replace(call_id, before, after):
+        return run(client, url, conversation, call(call_id, "edit_cues", operations=[{
+            "op": "replace", "range": {"cueId": ident, "start": 0, "end": len(before), "text": before}, "text": after,
+        }]), scope={"cueIds": [ident]})
+
+    staged = replace("replace", "LoRA", "QLoRA")
+    preview = outcome(staged)
+    applied = client.post(f"{conversation}/approvals", json={
+        "messageId": staged.json()["message"]["id"], "digest": preview["result"]["digest"],
+    })
+    assert applied.status_code == 200, applied.text
+    assert outcome(replace("overwrite", "QLoRA", "LoRA"))["error"]["code"] == "PROTECTED_TEXT"

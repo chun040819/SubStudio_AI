@@ -453,6 +453,7 @@ const taiwanese = {
   'No scope selected': '尚未選擇範圍',
   '{count} Cues in scope': '範圍內有 {count} 句字幕',
   'Clear scope': '清除範圍',
+  'Find corrections in selected Cues': '尋找選取字幕片段中的校正建議',
   'Request edit': '提出編輯請求',
   'Apply subtitle edit': '套用字幕編輯',
   'Subtitle edit applied': '已套用字幕編輯',

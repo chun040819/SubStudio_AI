@@ -1,12 +1,13 @@
 """Prepare scoped subtitle changes without publishing a Project revision."""
 
 from collections import defaultdict
+from secrets import token_hex
 from typing import Annotated, Literal
 
 import regex
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import analysis, highlights, protection, timeline, translate
+from app import analysis, highlights, protection, segmentation, timeline, translate
 from app.assistant import TextRange
 from app.cues import mint_cue_id, to_taiwan
 
@@ -98,6 +99,7 @@ def _grapheme_boundary(text: str, offset: int) -> bool:
 
 def cue_edits(
     project: dict, scope: list[dict], selected: TextRange | None, args: CueEditArgs, *, bounded: bool,
+    time_scope: list[tuple[int, int]] | None = None,
 ) -> tuple[list[dict], int]:
     original = {cue["id"]: cue for cue in project.get("cues") or []}
     allowed = {cue["id"] for cue in scope}
@@ -177,8 +179,8 @@ def cue_edits(
             first = ordered_ids.index(ident)
             if ordered_ids[first:first + len(ids)] != ids:
                 raise Conflict("INVALID_MERGE", "Merge consecutive Cues in timeline order", *ids)
-            translations = "".join(c.get("translation") or "" for c in cues)
-            changed[ident] = {**cue, "text": "".join(c["text"] for c in cues), "end": cues[-1]["end"],
+            translations = segmentation.join_text([c.get("translation") or "" for c in cues])
+            changed[ident] = {**cue, "text": segmentation.join_text([c["text"] for c in cues]), "end": cues[-1]["end"],
                               "translation": translations or None, "translationStale": bool(translations),
                               "parentCueIds": ids, "asrProtected": True}
             for removed in ids[1:]:
@@ -209,6 +211,11 @@ def cue_edits(
             delta = len(op.text) - (end - start)
             locked = _shift_ranges(locked, end, delta)
             marks = _shift_ranges(marks, end, delta)
+            if op.text.strip() and op.text != op.range.text:
+                if len(locked) >= protection.MAX_PROTECTIONS:
+                    raise Conflict("PROTECTED_TEXT", "The Cue has reached its protection limit", ident)
+                lock = protection.make(ident, ordered_ids.index(ident), text, start, start + len(op.text), f"p_{token_hex(4)}")
+                locked.append({**lock, "source": "agent"})
             last = start
         if text == cue["text"]:
             continue
@@ -216,7 +223,7 @@ def cue_edits(
             raise Conflict("INVALID_TEXT", "A Cue needs text", ident)
         updated = {**cue, "text": text, "translationStale": bool(cue.get("translation")), "asrProtected": True}
         if locked:
-            updated["protectedRanges"] = locked
+            updated["protectedRanges"] = sorted(locked, key=lambda mark: mark["start"])
         if cue.get("highlights"):
             updated["highlights"] = marks
         changed[ident] = updated
@@ -228,6 +235,8 @@ def cue_edits(
         start, end = (timeline.microseconds(cue[key]) for key in ("start", "end"))
         if start >= end:
             raise Conflict("INVALID_TIME", "Cue timing must be inside the source video", ident)
+        if time_scope is not None and not any(lo <= start < end <= hi for lo, hi in time_scope):
+            raise Conflict("OUTSIDE_SCOPE", "The resulting Cue timing is outside the selected Source Time range", ident)
         for other in changed.values():
             if other["id"] != ident and start < timeline.microseconds(other["end"]) and timeline.microseconds(other["start"]) < end:
                 raise Conflict("OVERLAP", "The timing would overlap another Cue", ident, other["id"])

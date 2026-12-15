@@ -6,7 +6,7 @@ import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, G
 import { type Message, useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
-const names: Record<JobType, Message> = { generate: 'Generate', translate: 'Translate', polish: 'AI Polish', render: 'Render' }
+const names: Record<JobType, Message> = { generate: 'Generate', translate: 'Translate', polish: 'AI Polish', correct: 'Correction review', render: 'Render' }
 
 const steps = new Map<string, Message>([
   ['extract', 'Extracting audio'],
