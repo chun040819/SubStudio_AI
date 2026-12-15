@@ -322,8 +322,12 @@ def _highlight(ctx: Context, plan: dict, step: dict, project: dict, chosen: list
     return {"terms": args.terms, "color": args.color, "cueIds": [cue["id"] for cue in scoped], "warnings": warnings}
 
 
+def _done_translation(plan: dict) -> dict | None:
+    return next((item for item in plan["steps"] if item["tool"] == "translate_cues" and item["state"] == "done"), None)
+
+
 def _translated(ctx: Context, plan: dict, project: dict, survivors: list[dict]) -> tuple[list[dict], list[str]]:
-    step = next((item for item in plan["steps"] if item["tool"] == "translate_cues" and item["state"] == "done"), None)
+    step = _done_translation(plan)
     if step is None or not step["output"]["items"]:
         return project["cues"], []
     return _stage_translations(ctx, project, survivors, step["output"]["target"], step["output"]["items"])
@@ -404,6 +408,9 @@ def _replan(ctx: Context, plan: dict, failed: dict, error: agent.ToolError) -> b
     try:
         spec = PlanSpec.model_validate(agent.parse_fallback(planner(system, json.dumps(payload, ensure_ascii=False))))
         revised = build_steps(spec.steps, kept)
+        # A revision may change how a part is done, never drop a part: removing a step is the user's call.
+        if {step["tool"] for step in plan["steps"] if step["state"] != "done"} - {step["tool"] for step in revised}:
+            return False
     except (agent.ToolError, ValidationError, InvalidPlan, GatewayError):
         return False
     plan["steps"] = [*kept, *revised]
@@ -481,8 +488,8 @@ def stage(ctx: Context, plan: dict, project: dict) -> tuple[list[dict], dict, li
     survivors = _survivors(plan, project, chosen)
     cues, warnings = _translated(ctx, plan, project, survivors)
     fields: dict[str, Any] = {}
-    step = next((s for s in plan["steps"] if s["tool"] == "translate_cues" and s["state"] == "done" and s["output"]["items"]), None)
-    if step:
+    step = _done_translation(plan)
+    if step and step["output"]["items"]:
         fields["targetLang"] = step["output"]["target"]
     keep = {cue["id"] for cue in survivors}
     for step in plan["steps"]:
