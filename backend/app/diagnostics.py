@@ -9,11 +9,11 @@ import time
 from pathlib import Path
 from threading import Lock
 
-from app import media, projectdb, providers, review_cache
+from app import alignment, analysis, media, projectdb, providers, review_cache
 from app.config import Settings
 from app.gateway import AIGateway
 from app.project_paths import project_path
-from app.projects import ProjectStore, write_json
+from app.projects import HistoryUnavailable, ProjectNotFound, ProjectStore, write_json
 
 JOURNAL = "diagnostic-events.json"
 _LIMIT = 30
@@ -58,10 +58,10 @@ def record_failure(root: Path, job: dict) -> None:
 def _storage_category(relative: Path, size: int) -> str:
     parts = relative.parts
     name = relative.name
-    if len(parts) == 2 and parts[0] == review_cache.DIRECTORY:
-        return review_cache.category(name, size) or "other"
     if len(parts) < 3 or parts[0] != "projects":
         return "other"
+    if len(parts) == 4 and parts[2] == review_cache.DIRECTORY:
+        return review_cache.category(name, size) or "other"
     if parts[2] == "frames":
         return "evidence"
     if parts[2].startswith("job-") or parts[2] in {"chunks", "generate-state.json", "audio.mp3", "silences.json"}:
@@ -122,12 +122,20 @@ def report(settings: Settings, store: ProjectStore, gateway: AIGateway) -> dict:
     usage: dict[str, dict] = {}
     schema_versions: dict[int, int] = {}
     unreadable = 0
+    models = {task: registry.model(task) for task in providers.TASKS}
+    aligner_fingerprint = analysis.digest(alignment.environment(models["alignment"])["model"])
+    observed_alignment = False
     for project in store.list():
         if "unreadable" in project:
             unreadable += 1
             continue
         version = project["schemaVersion"]
         schema_versions[version] = schema_versions.get(version, 0) + 1
+        observed_alignment = observed_alignment or any(
+            (cue.get("alignment") or {}).get("status") == "aligned"
+            and ((cue.get("analysis") or {}).get("alignment") or {}).get("deps", {}).get("model") == aligner_fingerprint
+            for cue in project.get("cues") or []
+        )
         if not version:
             continue
         try:
@@ -137,15 +145,18 @@ def report(settings: Settings, store: ProjectStore, gateway: AIGateway) -> dict:
                 for metric in _USAGE_METRICS:
                     if (count := entry.get(metric)) is not None:
                         totals[metric] = (totals[metric] or 0) + count
-        except (projectdb.ProjectUnreadable, media.MediaError, OSError, ValueError, KeyError, TypeError):
+        except ProjectNotFound:
+            continue
+        except (projectdb.ProjectUnreadable, HistoryUnavailable, media.MediaError, OSError, ValueError, KeyError, TypeError):
             unreadable += 1
+    provider_ok = gateway.check_key().ok
     return {
         "components": {
             "ffmpeg": filters is not None, "libass": "subtitles" in (filters or ()),
-            "vad": "silencedetect" in (filters or ()), "alignment": "provider",
+            "vad": "silencedetect" in (filters or ()),
+            "alignment": "unavailable" if not provider_ok else "observed" if observed_alignment else "unprobed",
         },
-        "provider": {"ok": gateway.check_key().ok, "tasks": capabilities,
-                     "models": {task: registry.model(task) for task in providers.TASKS}},
+        "provider": {"ok": provider_ok, "tasks": capabilities, "models": models},
         "schemaVersion": projectdb.SCHEMA_VERSION,
         "projectSchemas": schema_versions,
         "unreadableProjects": unreadable,

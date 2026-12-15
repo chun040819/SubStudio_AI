@@ -22,7 +22,7 @@ Base /api. P means /api/projects/{projectId}. Use camelCase JSON. Keep existing 
 | DELETE P/cues/{cueId}/highlights/{id} | `If-Match` revision | Local reset: the manual highlight goes and the automatic emphasis there returns |
 | PATCH P/cues/{cueId}/highlight-style | `If-Match` revision; `properties` (null unlocks) | Updated Project. Properties locked for the whole Cue; a range lock still wins |
 | POST P/cues/{cueId}/plain-caption | `If-Match` revision; `confirmCount` equal to the review's `manualCount` | Updated Project. The Cue shows no highlight; its manual choices, including the Cue-level lock, are dropped. A wrong count is 409. DELETE the same route to show automatic emphasis again |
-| GET /diagnostics | Optional sanitized export flag | Component states, schema, storage totals, recent failures |
+| GET /diagnostics | Optional `export=true` | Component states, schema, storage totals, usage by model and recent failures. Export downloads a JSON event log with timestamps, Job IDs and Job types |
 | GET /usage and GET /consents | Optional provider filter | Usage totals or grants |
 | PUT /consents | providerId, dataType, allowed | Updated decision. UI only |
 | POST /jobs | type, params, baseRevision, optional draftId and expectedDraftVersion | Job accepted. Extend existing generate, translate, polish, render with analyzeVisual (params `startUs`, `endUs`, `samplingIntervalUs`, `supplementalWindowUs`, `cueIds`, and opt-in `observe` to have Nkust read each distinct slide), correct, align, semantics, detectCuts, proxy and agent |
@@ -64,7 +64,7 @@ Base /api. P means /api/projects/{projectId}. Use camelCase JSON. Keep existing 
 | POST /exports/preview | revisionId, format, displayMode, filename, settings | Bound export summary, warnings and digest |
 | POST /exports | Confirmed export preview identity | 202 with jobId and exportId |
 | GET /exports/{id} | Completed export ID | Authorized download or pending conflict |
-| POST /storage/cleanup | dryRun and eligible categories | Eligible or removed counts and bytes |
+| POST /storage/cleanup | `dryRun`, optional `categories` (`proxies`, `invalidCaches`, defaults to both), and preview `token` when applying | Preview counts and bytes by category, or removed counts and bytes. A changed eligible set returns 409 and requires a fresh preview |
 
 First open migrates legacy Projects. Existing render and export handlers must enforce the same export policy for Agent requests. Never expose a direct bypass to the model.
 

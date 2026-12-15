@@ -2,7 +2,7 @@ export type AIDataType = 'audio' | 'subtitleText' | 'ocrText' | 'images'
 
 export type DiagnosticUsage = Omit<ProjectAI['usage'][number], 'endpoint' | 'destinationId'>
 export type DiagnosticReport = {
-  components: { ffmpeg: boolean; libass: boolean; vad: boolean; alignment: 'provider' }
+  components: { ffmpeg: boolean; libass: boolean; vad: boolean; alignment: 'observed' | 'unprobed' | 'unavailable' }
   provider: {
     ok: boolean
     tasks: Record<string, Record<string, 'verified' | 'unsupported' | 'unknown'>>
@@ -16,7 +16,7 @@ export type DiagnosticReport = {
   recentFailures: { jobId: string; type: string; at: number }[]
 }
 type CleanupCount = { files: number; bytes: number }
-export type CleanupPreview = { proxies: CleanupCount; invalidCaches: CleanupCount; token: string }
+export type CleanupPreview = { proxies: CleanupCount; invalidCaches: CleanupCount; token: string; skipped: number }
 
 export type ProjectAI = {
   destinations: {
@@ -634,12 +634,16 @@ function captionQuery(options: CaptionOptions, values: Record<string, string>) {
 
 export const api = {
   diagnostics: async (): Promise<DiagnosticReport> => (await request('/api/diagnostics')).json(),
-  cleanupPreview: async (): Promise<CleanupPreview> => (await request('/api/diagnostics/cleanup')).json(),
+  cleanupPreview: async (): Promise<CleanupPreview> => (await request('/api/storage/cleanup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dryRun: true }),
+  })).json(),
   cleanup: async (token: string): Promise<{ removed: CleanupCount; skipped: number }> =>
-    (await request('/api/diagnostics/cleanup', {
+    (await request('/api/storage/cleanup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token }),
+      body: JSON.stringify({ dryRun: false, token }),
     })).json(),
   health: async (): Promise<Health> => (await request('/api/health')).json(),
   styles: async (): Promise<StyleCatalog> => (await request('/api/styles')).json(),

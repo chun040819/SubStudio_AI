@@ -24,6 +24,8 @@ const TASKS = {
 const CAPABILITIES = { images: 'Images', json: 'JSON', tools: 'Tool calls' } as const
 const STATUS = { verified: 'Verified', unsupported: 'Unsupported', unknown: 'Unknown' } as const
 
+const ALIGNMENT = { observed: 'Observed on saved Cues', unprobed: 'Unprobed', unavailable: 'Unavailable' } as const
+
 export function DiagnosticsPanel() {
   const { language, t } = useI18n()
   const [report, setReport] = useState<DiagnosticReport>()
@@ -51,9 +53,11 @@ export function DiagnosticsPanel() {
           files: removed.files, size: size(removed.bytes), skipped,
         }))
       }
-      const [next, cleanup] = await Promise.all([api.diagnostics(), api.cleanupPreview()])
-      setReport(next)
-      setPreview(cleanup)
+      const [next, cleanup] = await Promise.allSettled([api.diagnostics(), api.cleanupPreview()])
+      if (next.status === 'fulfilled') setReport(next.value)
+      if (cleanup.status === 'fulfilled') setPreview(cleanup.value)
+      if (next.status === 'rejected') setError(t('Could not load diagnostics.'))
+      else if (cleanup.status === 'rejected') setError(t('Could not preview cleanup.'))
     } catch {
       setError(t(token ? 'Cleanup could not finish. Refresh the preview.' : 'Could not load diagnostics.'))
     } finally {
@@ -84,7 +88,7 @@ export function DiagnosticsPanel() {
                       <dt>{label}</dt><dd>{t(ok ? 'Available' : 'Unavailable')}</dd>
                     </div>
                   ))}
-                  <dt>{t('Alignment')}</dt><dd>{t('Provider · unprobed')}</dd>
+                  <dt>{t('Alignment')}</dt><dd>{t(ALIGNMENT[report.components.alignment])}</dd>
                   <dt>{t('Schema version')}</dt><dd>{report.schemaVersion}</dd>
                 </dl>
                 {Object.entries(report.projectSchemas).map(([version, count]) => (
@@ -115,6 +119,7 @@ export function DiagnosticsPanel() {
                   <div className='space-y-2 rounded-lg border p-3'>
                     <h4 className='font-medium'>{t('Cleanup preview')}</h4>
                     <p>{t('Proxies expire after 7 days. Invalid caches expire after 30 days.')}</p>
+                    {preview.skipped > 0 && <p>{t('Some files could not be inspected.')}</p>}
                     <dl className='grid grid-cols-[1fr_auto] gap-x-4 gap-y-1'>
                       <dt>{t('Review proxies')}</dt><dd>{preview.proxies.files} · {size(preview.proxies.bytes)}</dd>
                       <dt>{t('Invalid caches')}</dt><dd>{preview.invalidCaches.files} · {size(preview.invalidCaches.bytes)}</dd>
@@ -163,7 +168,7 @@ export function DiagnosticsPanel() {
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
           <button type='button' className='text-sm underline underline-offset-2 disabled:opacity-50' disabled={busy} onClick={() => void refresh()}>{t('Refresh')}</button>
-          <a className='text-sm underline underline-offset-2' href='/api/diagnostics/logs' download>{t('Export sanitized logs')}</a>
+          <a className='text-sm underline underline-offset-2' href='/api/diagnostics?export=true' download>{t('Export sanitized logs')}</a>
           <GlassDialogClose className="ml-auto">{t('Close')}</GlassDialogClose>
         </div>
       </GlassDialogContent>

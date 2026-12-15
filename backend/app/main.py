@@ -37,7 +37,7 @@ async def lifespan(app: FastAPI):
 
     def expire() -> None:
         try:
-            review_cache.cleanup(settings.data_dir, automatic=True)
+            review_cache.cleanup(ProjectStore(settings), set(review_cache.EXPIRY), automatic=True)
         except OSError:
             logging.getLogger(__name__).warning("Could not expire review cache")
 
@@ -120,32 +120,32 @@ def get_store(settings: Settings = Depends(get_settings)) -> ProjectStore:
 
 @app.get("/api/diagnostics")
 def read_diagnostics(
+    response: Response, export: bool = False,
     settings: Settings = Depends(get_settings), store: ProjectStore = Depends(get_store),
     gateway: AIGateway = Depends(get_gateway),
 ) -> dict:
+    if export:
+        response.headers["Content-Disposition"] = "attachment; filename=substudio-diagnostics.json"
+        response.headers["Cache-Control"] = "no-store"
+        return diagnostics.export(settings)
     return diagnostics.report(settings, store, gateway)
 
 
-@app.get("/api/diagnostics/logs")
-def export_diagnostics(settings: Settings = Depends(get_settings)) -> JSONResponse:
-    return JSONResponse(diagnostics.export(settings), headers={
-        "Content-Disposition": "attachment; filename=substudio-diagnostics.json",
-        "Cache-Control": "no-store",
-    })
-
-
 class CleanupRequest(BaseModel):
-    token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    model_config = ConfigDict(extra="forbid")
+
+    dryRun: StrictBool
+    categories: set[Literal["proxies", "invalidCaches"]] = Field(
+        default_factory=lambda: {"proxies", "invalidCaches"}, min_length=1,
+    )
+    token: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
 
 
-@app.get("/api/diagnostics/cleanup")
-def preview_cleanup(settings: Settings = Depends(get_settings)) -> dict | None:
-    return review_cache.cleanup(settings.data_dir)
-
-
-@app.post("/api/diagnostics/cleanup")
-def clean_storage(body: CleanupRequest, settings: Settings = Depends(get_settings)) -> dict:
-    result = review_cache.cleanup(settings.data_dir, token=body.token)
+@app.post("/api/storage/cleanup")
+def clean_storage(body: CleanupRequest, store: ProjectStore = Depends(get_store)) -> dict:
+    if not body.dryRun and body.token is None:
+        raise HTTPException(422, "Preview cleanup before removing files.")
+    result = review_cache.cleanup(store, set(body.categories), token=None if body.dryRun else body.token)
     if result is None:
         raise HTTPException(409, "Storage changed. Preview cleanup again.")
     return result

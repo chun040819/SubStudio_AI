@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app import alignment, analysis, ass, cuesync, effects, media, providers, review_cache, semantic_styles, style, timeline
 from app.config import FONTS_DIR, Settings
 from app.jobs import JobError, Report, Step, StepResult
-from app.project_paths import project_path, render_outputs, source_path
+from app.project_paths import project_path, render_outputs
 from app.projects import ProjectStore
 from app.subtitles import DisplayMode
 
@@ -188,7 +188,7 @@ def edit_proxy(
     mode = params.displayMode or project.get("displayMode") or "original"
     stretches = retained_stretches(project, window)
     length = sum(stretch.end - stretch.start for stretch in stretches) / timeline.MICROSECONDS
-    source = source_path(store.folder(project_id), project["video"]["file"])
+    source, _ = store.video(project_id, project=project)
     captions_text = edit_captions(settings, store, project_id, project, mode, params)
     metadata = source.stat()
     key = analysis.digest(
@@ -197,7 +197,7 @@ def edit_proxy(
         settings.ffmpeg_bin, params.fade_us, project["video"]["hasAudio"], captions_text,
     )
     start = window[0] if window else 0
-    if content := review_cache.read(settings.data_dir, key):
+    if content := review_cache.read(source.parent, key):
         return content, start
     with TemporaryDirectory(prefix="substudio-proxy-") as directory:
         script, target = Path(directory) / "captions.ass", Path(directory) / "proxy.mp4"
@@ -207,7 +207,7 @@ def edit_proxy(
             has_audio=project["video"]["hasAudio"], fade_us=params.fade_us, proxy=True,
         )
         content = target.read_bytes()
-    review_cache.store(settings.data_dir, key, content)
+    review_cache.store(source.parent, key, content)
     return content, start
 
 
