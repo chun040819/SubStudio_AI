@@ -295,9 +295,27 @@ export type TimelineImpact = {
     cueId: string
     status: 'kept' | 'trimmed' | 'split' | 'removed' | 'review'
     review: boolean
+    translationStale: boolean
     text: string | null
   }[]
   warnings: string[]
+}
+
+export type FillerSelection = { terms: string[]; revisionId?: string; selectedIds?: string[] }
+export type FillerReport = {
+  revisionId: string
+  candidates: {
+    id: string
+    cueId: string
+    cueText: string
+    term: string
+    from: number
+    to: number
+    repeated: boolean
+    reason: 'ALIGNMENT_REQUIRED' | 'CONTEXT_REQUIRED' | 'PARTIAL_WORD' | 'PROTECTED_TEXT' | 'OVERLAPPING_CUE' | null
+    range: TimelineRange | null
+  }[]
+  impact: TimelineImpact | null
 }
 
 export type PausePacing = 'natural' | 'balanced' | 'fast' | 'custom'
@@ -469,6 +487,18 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(edit),
       signal,
+    })).json(),
+  reviewFillers: async (id: string, selection: FillerSelection): Promise<FillerReport> =>
+    (await request(`/api/projects/${id}/fillers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(selection),
+    })).json(),
+  stageFillers: async (id: string, selection: Required<FillerSelection>, name: string, requestKey: string): Promise<DraftState> =>
+    (await request(`/api/projects/${id}/fillers/draft`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': requestKey },
+      body: JSON.stringify({ ...selection, name }),
     })).json(),
   detectPauses: async (id: string, options: PauseOptions, signal?: AbortSignal): Promise<PauseReport> =>
     (await request(`/api/projects/${id}/pauses`, {

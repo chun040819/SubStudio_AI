@@ -1,4 +1,7 @@
+import json
 from random import Random
+
+from app.timeline import Timeline, cut_warnings
 
 from tests.media_fixtures import long_video
 from tests.project_api import update_project
@@ -178,3 +181,10 @@ def test_preview_time_step_keeps_source_ranges_after_revalidation(client, tmp_pa
     assert preview(client, plan, updated, ["timeline"])["cutIntervals"] == [
         span(0, 2), span(10, 15), span(35, 45),
     ]
+
+
+def test_merging_existing_cuts_reports_the_new_speech_join(tmp_path):
+    (tmp_path / "asr.json").write_text(json.dumps({"segments": [span(9, 17)]}))
+    before = Timeline(60, [span(10, 12), span(14, 16)])
+    after = before.apply(before.plan("remove", [span(12, 14)], "source"))
+    assert cut_warnings(before, after, {"originalAsrFile": "asr.json"}, tmp_path, set()) == ["SPEECH_JOIN"]

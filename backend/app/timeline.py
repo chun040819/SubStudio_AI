@@ -226,7 +226,8 @@ def cut_warnings(
     """Report new internal boundaries that divide timed source evidence."""
     old_edges = {edge for cut in before.cuts for edge in cut}
     edges = {edge for cut in after.cuts for edge in cut} - old_edges - {0, after.source_us}
-    if not edges:
+    joins = set(after.cuts) - set(before.cuts)
+    if not joins:
         return []
 
     def divides(interval: dict) -> bool:
@@ -263,10 +264,9 @@ def cut_warnings(
         if any(divides(segment) for segment in speech):
             warnings.append("SPEECH_BOUNDARY")
         if any(
-            (start in edges or end in edges)
-            and any(segment["start"] < start / MICROSECONDS <= segment["end"] for segment in speech)
+            any(segment["start"] < start / MICROSECONDS <= segment["end"] for segment in speech)
             and any(segment["start"] <= end / MICROSECONDS < segment["end"] for segment in speech)
-            for start, end in after.cuts
+            for start, end in joins
         ):
             warnings.append("SPEECH_JOIN")
     return warnings

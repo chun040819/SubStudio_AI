@@ -3,6 +3,7 @@ import { isRunning, isProjectLocked, type Cue, type DraftPreview, type CaptionOp
 import { ASRReview } from '@/components/ASRReview'
 import { ProjectAIPanel } from '@/components/ProjectAIPanel'
 import { DraftPanel } from '@/components/DraftPanel'
+import { FillerPanel } from '@/components/FillerPanel'
 import { PausePanel } from '@/components/PausePanel'
 import { JoinReview } from '@/components/JoinReview'
 import { TimelineEditor } from '@/components/TimelineEditor'
@@ -148,6 +149,7 @@ export function Workspace({ project }: { project: Project }) {
         <aside className="flex flex-col gap-6 overflow-y-auto border-l p-4">
           <ProjectAIPanel key={project.id} project={project} />
           <DraftPanel project={project} drafts={drafts} lockedDraftId={lockedDraftId} locked={locked} preview={preview} setPreview={setReview} />
+          {hasAudio && <FillerPanel key={`${project.id}:${project.revisionId}`} project={project} drafts={drafts} locked={locked} />}
           <DisplayModeToggle project={project} locked={locked} />
           <StylePanel project={project} locked={locked} />
           <dl className="grid grid-cols-2 gap-y-2 text-sm">
@@ -164,9 +166,9 @@ export function Workspace({ project }: { project: Project }) {
           </dl>
         </aside>
       </div>
-      <TimelineEditor key={project.id} project={project} cues={cues} cuts={playbackCuts} drafts={drafts} locked={locked} />
-      <JoinReview key={project.id} project={project} captions={captions} />
-      <PausePanel key={project.id} project={project} drafts={drafts} locked={locked} />
+      <TimelineEditor key={`timeline:${project.id}`} project={project} cues={cues} cuts={playbackCuts} drafts={drafts} locked={locked} />
+      <JoinReview key={`join:${project.id}`} project={project} captions={captions} />
+      <PausePanel key={`pauses:${project.id}`} project={project} drafts={drafts} locked={locked} />
     </div>
   )
 }

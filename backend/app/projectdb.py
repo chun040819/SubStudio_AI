@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from app import cuesync, timeline
+from app import cuesync, fillers, timeline
 from app.project_paths import project_path
 from app import style as styles
 
@@ -710,19 +710,39 @@ class Drafts:
                 return {"activeDraftId": None, "drafts": []}
             return self._state(db)
 
+    @staticmethod
+    def _insert_draft(db: sqlite3.Connection, draft_id: str, name: str, head: str) -> None:
+        evidence = [row[0] for row in db.execute("select id from asset where state = 'ready' order by id")]
+        db.execute(
+            "insert into draft_edit_plan (id, baseRevisionId, name, version, retainedPauseSec, cutIntervals, evidenceIds) "
+            "values (?, ?, ?, 1, 0.5, '[]', ?)",
+            (draft_id, head, name, json.dumps(evidence)),
+        )
+
+    def create_timeline_draft(
+        self, name: str, payload: dict, request_key: str, prepare: Callable[[dict], dict],
+    ) -> dict:
+        with self._write() as db:
+            route = "drafts/create-filler-timeline"
+            request_hash = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+            if (replay := _replay_request(db, route, request_key, request_hash)) is not None:
+                return replay
+            project = _document(db)
+            step = prepare(project)
+            draft_id = _new_id("draft")
+            self._insert_draft(db, draft_id, name, project["revisionId"])
+            db.execute("insert into draft_timeline values (?, ?)", (draft_id, json.dumps(step)))
+            db.execute("update project set activeDraftId = ?", (draft_id,))
+            result = self._state(db)
+            _save_request_result(db, route, request_key, request_hash, result)
+            return result
+
     def create(self, name: str, source: str | None = None) -> dict:
         with self._write() as db:
             draft_id = _new_id("draft")
             if source is None:
                 head, = db.execute("select headRevision from project").fetchone()
-                evidence = [row[0] for row in db.execute(
-                    "select id from asset where state = 'ready' order by id"
-                )]
-                db.execute(
-                    "insert into draft_edit_plan (id, baseRevisionId, name, version, retainedPauseSec, cutIntervals, evidenceIds) "
-                    "values (?, ?, ?, 1, 0.5, '[]', ?)",
-                    (draft_id, head, name, json.dumps(evidence)),
-                )
+                self._insert_draft(db, draft_id, name, head)
             else:
                 self._require_draft(db, source)
                 db.execute(
@@ -833,11 +853,12 @@ class Drafts:
             project = _document(db)
             _require_head(project["revisionId"], expected)
             self._require_unlocked(db, draft_id)
-            base, cuts, _ = self._review_draft(db, draft_id, version)
-            # The currently supported proposals depend only on immutable source time.
-            # Preview recalculates their impact against the new head's cuts and Cues.
+            base, cuts, step = self._review_draft(db, draft_id, version)
+            # Preview recalculates impact against the new head's cuts and Cues.
             _draft_cuts(cuts, project["video"]["durationSec"])
             if base != expected:
+                if step and "fillerReview" in step:
+                    _revalidate_filler_step(project, step, self.path.parent)
                 if self._translation_proposal(db, draft_id) and not _same_translation_inputs(db, base, expected):
                     db.execute(
                         "update draft_review set translationProposal = null, includeTranslations = null where draftId = ?",
@@ -997,6 +1018,23 @@ def _validate_draft_selection(
         allowed.add(_TIMELINE_CHANGE)
     if len(set(selection)) != len(selection) or not allowed.issuperset(selection):
         raise InvalidDraft("Select valid draft changes")
+
+
+def _revalidate_filler_step(project: dict, step: dict, folder: Path) -> None:
+    before = timeline.Timeline.from_project(project)
+    review = step["fillerReview"]
+    cues = project.get("cues") or []
+    try:
+        ranges, evidence = fillers.select(fillers.detect(cues, before, review["terms"]), list(review["cues"]))
+        if evidence == review["cues"] and ranges == [tuple(part) for part in step["sourceRangesUs"]]:
+            after = before.apply(step)
+            warnings = timeline.cut_warnings(before, after, project, folder, set())
+            entries = cuesync.changed_entries(cues, before, after)
+            if not fillers.needs_review(ranges, entries, warnings):
+                return
+    except timeline.InvalidTimeline:
+        pass
+    raise DraftConflict("The filler cuts need new analysis. Find fillers again")
 
 
 def _draft_preview(
