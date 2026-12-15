@@ -269,6 +269,23 @@ export type Timeline = TimelineMapping & {
   cutIntervals: CutInterval[]
 }
 
+export type Waveform = { hasAudio: boolean; sourceDurationSec: number; peaks: number[] }
+
+export type TimelineImpact = {
+  action: TimelineAction
+  sourceRangesUs: [number, number][]
+  beforeDurationUs: number
+  afterDurationUs: number
+  cutIntervals: CutInterval[]
+  cues: {
+    cueId: string
+    status: 'kept' | 'trimmed' | 'split' | 'removed' | 'review'
+    review: boolean
+    text: string | null
+  }[]
+  warnings: string[]
+}
+
 type TranslationProposal = {
   targetLang: TargetLanguage
   cues: Pick<Cue, 'id' | 'text' | 'translation' | 'translationEdited' | 'translationStale'>[]
@@ -383,6 +400,15 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(selection),
+    })).json(),
+  readWaveform: async (id: string, buckets: number, signal?: AbortSignal): Promise<Waveform> =>
+    (await request(`/api/projects/${id}/timeline/waveform?buckets=${buckets}`, { signal })).json(),
+  timelineImpact: async (id: string, edit: TimelineEdit, signal?: AbortSignal): Promise<TimelineImpact> =>
+    (await request(`/api/projects/${id}/timeline/impact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(edit),
+      signal,
     })).json(),
   readDrafts: (id: string) => draftRequest(id),
   createDraft: (id: string, name: string) => draftRequest(id, '', 'POST', { name }),

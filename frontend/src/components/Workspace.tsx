@@ -3,7 +3,7 @@ import { isRunning, isProjectLocked, type Cue, type DraftPreview, type CaptionOp
 import { ASRReview } from '@/components/ASRReview'
 import { ProjectAIPanel } from '@/components/ProjectAIPanel'
 import { DraftPanel } from '@/components/DraftPanel'
-import { CueTimeline } from '@/components/CueTimeline'
+import { TimelineEditor } from '@/components/TimelineEditor'
 import { CueList } from '@/components/CueList'
 import { DisplayModeToggle } from '@/components/DisplayModeToggle'
 import { ExportMenu } from '@/components/ExportMenu'
@@ -162,7 +162,7 @@ export function Workspace({ project }: { project: Project }) {
           </dl>
         </aside>
       </div>
-      <CueTimeline cues={cues} duration={durationSec} />
+      <TimelineEditor key={project.id} project={project} cues={cues} cuts={playbackCuts} drafts={drafts} locked={locked} />
     </div>
   )
 }
