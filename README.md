@@ -53,7 +53,7 @@ The hardest part was aligning long recordings using an ASR service that returns 
 - **Portrait workflow.** A 45-second Mandarin interview excerpt produced 15 Chinese Cues and 15 English translations. Upload, generation, two Cue edits, and the bilingual render took about 76 seconds. Export kept the 540 × 960 frame. The initial comparison found Chinese line clipping. The corrected render wraps the full text, with different line breaks possible at larger sizes.
 - **Long video.** A 30-minute keynote produced 829 Cues and an SRT in about 25 seconds of Job time. Four of five timing samples met their thresholds. [See the timings and parameter comparison](docs/ACCEPTANCE.md).
 - **Style preview.** Position, size, color, decoration, and bilingual row order changed immediately. The custom style comparison above shows matching placement, row order, color, and wrapping, with small differences in Box spacing.
-- **Failure handling and tests.** The Docker backend suite passed all 140 tests, including failure handling, retry, and real ffmpeg renders. Pyright and the TypeScript build passed. Frontend lint reported one existing Fast Refresh warning. Manual checks also exercised corrupt, silent, and no-audio uploads, invalid gateway credentials, and an unreachable gateway.
+- **Failure handling and tests.** The Docker backend suite passed all 140 tests at MVP time; the current suite is 594 tests (see release verification), including failure handling, retry, and real ffmpeg renders. The TypeScript build passed. Pyright currently fails; see [release verification](docs/RELEASE.md). Frontend lint reports warnings but no errors. Manual checks also exercised corrupt, silent, and no-audio uploads, invalid gateway credentials, and an unreachable gateway.
 
 ### Known limitations
 
@@ -108,6 +108,8 @@ docker compose --profile test run --rm --build test
 (cd backend && uv run --locked pyright)
 (cd frontend && npm ci && npm run build && npm run lint)
 ```
+
+The latest recorded results, versions, failures, and unsupported checks are in [P1 release verification](docs/RELEASE.md). Pyright currently fails and there is no browser E2E command yet.
 
 ## 6. AI tools used
 
