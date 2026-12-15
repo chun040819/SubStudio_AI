@@ -9,16 +9,17 @@ from collections.abc import Callable
 from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol, cast
 
 from fastapi import Depends
+from openai.types.chat import ChatCompletionFunctionToolParam
 from openai import APIError, APIStatusError, AuthenticationError, DefaultHttpxClient, OpenAI, omit
 
 from app.config import Settings, get_settings
 
 
 if TYPE_CHECKING:
-    from app.project_ai import ProjectAI
+    from app.project_ai import DataType, ProjectAI
 
 
 class GatewayError(Exception):
@@ -33,6 +34,20 @@ class GatewayError(Exception):
 class ConsentDenied(GatewayError):
     """The Project has not allowed this data type to go to this destination."""
 
+
+_SUBTITLE_TOOL: ChatCompletionFunctionToolParam = {
+    "type": "function",
+    "function": {
+        "name": "propose_subtitle_edit",
+        "description": "Return one subtitle action or null to ask for clarification.",
+        "parameters": {
+            "type": "object",
+            "properties": {"tool": {"type": ["string", "null"]}, "args": {"type": "object"}},
+            "required": ["tool"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 _REJECTED = "The iAI gateway rejected the API key"
 _UNREACHABLE = "Cannot reach the iAI gateway; check the network and API_BASE_URL"
@@ -228,25 +243,46 @@ class IAIGateway:
     def complete_json(
         self, system: str, user: str, before_request: Callable[[], None], data: tuple[str, ...] = (),
     ) -> str:
+        return self._complete_json("translation", self.translation_model, system, user, before_request, data)
+
+    def plan_json(self, system: str, user: str, before_request: Callable[[], None]) -> str:
+        from app.providers import ProviderRegistry
+
+        planning = ProviderRegistry(self._settings).describe("planning")
+        native = planning["capabilities"]["tools"]["status"] == "verified"
+        return self._complete_json("planning", planning["model"], system, user, before_request, (), native=native)
+
+    def _complete_json(
+        self, task: str, model: str, system: str, user: str, before_request: Callable[[], None],
+        data: tuple[str, ...], *, native: bool = False,
+    ) -> str:
         from app.project_ai import Destination, record_tokens
 
         if not self._settings.api_key:
             raise GatewayError(_NO_KEY)
         scope = self._scope()
-        destination = Destination(self._settings.api_base_url, self.translation_model)
+        destination = Destination(self._settings.api_base_url, model)
         for attempt in range(3):
             before_request()
             try:
-                with scope.request("translation", destination, "subtitleText", *data) as (admit, usage):
+                with scope.request(task, destination, "subtitleText", *cast("tuple[DataType, ...]", data)) as (admit, usage):
                     with self._client(timeout=120, max_retries=0, admit=admit) as client:
                         response = client.chat.completions.create(
-                            model=self.translation_model,
+                            model=model,
                             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                            response_format={"type": "json_object"},
+                            response_format=omit if native else {"type": "json_object"},
+                            tools=[_SUBTITLE_TOOL] if native else omit,
+                            tool_choice="required" if native else omit,
                             temperature=0.2,
                         )
                     record_tokens(usage, response.usage.model_dump() if response.usage else None)
-                    return response.choices[0].message.content or ""
+                    message = response.choices[0].message
+                    if not native:
+                        return message.content or ""
+                    calls = message.tool_calls or []
+                    if len(calls) != 1 or calls[0].type != "function" or calls[0].function.name != "propose_subtitle_edit":
+                        raise GatewayError("Expected one subtitle tool call")
+                    return calls[0].function.arguments
             except APIError as error:
                 failure = _failure(error)
                 if attempt == 2 or not failure.retryable:

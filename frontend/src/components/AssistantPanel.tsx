@@ -9,6 +9,7 @@ import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { formatDuration } from '@/lib/format'
 import { type Message, useI18n } from '@/lib/i18n'
 import { player } from '@/lib/player'
+import { useStore } from '@/store'
 
 const REASONS: Record<AssistantReason, Message> = {
   noTarget: 'Select the Cues or text first, or search and choose one result.',
@@ -97,14 +98,75 @@ function Bubble({ message, onScope }: { message: AssistantMessage; onScope: (cue
   )
 }
 
+function editValue(value: unknown) {
+  if (value == null) return '∅'
+  if (typeof value !== 'object') return String(value)
+  const fields = value as Record<string, unknown>
+  const visible = Object.entries(fields)
+    .filter(([key]) => ['start', 'end', 'text', 'translation', 'translationStale', 'highlights', 'color', 'scale', 'bold', 'motion'].includes(key))
+  return visible
+    .map(([key, entry]) => {
+      if (key === 'highlights' && Array.isArray(entry)) {
+        return entry.map((mark) => `${mark.text} [${mark.start}–${mark.end}] ${Object.values(mark.properties).join(', ')}`).join('\n')
+      }
+      return `${key}: ${entry ?? '∅'}`
+    }).join('\n') || '∅'
+}
+
+function EditBubble({ message, approved, available, onApprove }: {
+  message: AssistantMessage
+  approved: boolean
+  available: boolean
+  onApprove: (messageId: string, digest: string) => void
+}) {
+  const { t } = useI18n()
+  if (message.kind === 'editApplied') return <p role="status" className="text-sm">{t('Subtitle edit applied')}</p>
+  const preview = message.data.envelope
+  if (!preview) return null
+  const digest = preview.result?.digest
+  return (
+    <div className="space-y-2 rounded border p-2 text-sm">
+      {preview.error && <p role="alert">{preview.error.message} {preview.affectedIds.join(', ')}</p>}
+      {preview.status === 'needsInput' && <p role="status">{t('Clarify the subtitle edit or select whole Cues.')}</p>}
+      {preview.status === 'ok' && <p role="status">{t('No subtitle changes')}</p>}
+      {preview.warnings.filter((warning) => warning !== 'NO_CHANGE').map((warning, index) =>
+        <p className="text-muted-foreground" key={index}>{warning}</p>)}
+      {preview.result?.fields?.targetLang && <p>{t('Translation ({language})', { language: preview.result.fields.targetLang })}</p>}
+      {preview.result?.changes?.map((change) => (
+        <div className="space-y-1" key={change.cueId}>
+          <p className="font-medium">{change.cueId}</p>
+          <del className="block whitespace-pre-wrap break-words rounded bg-red-500/10 p-1">
+            {editValue(change.flagsBefore ?? change.before)}
+          </del>
+          <ins className="block whitespace-pre-wrap break-words rounded bg-green-500/10 p-1 no-underline">
+            {editValue(change.flagsAfter ?? change.after)}
+          </ins>
+        </div>
+      ))}
+      {digest && !approved && (
+        <GlassButton size="sm" material="tinted" disabled={!available} onClick={() => onApprove(message.id, digest)}>
+          {t('Apply subtitle edit')}
+        </GlassButton>
+      )}
+    </div>
+  )
+}
+
 export function AssistantPanel({
-  project, draft, onClose,
-}: { project: Project; draft?: Draft; onClose: () => void }) {
+  project, draft, scope, setScope, onClose,
+}: {
+  project: Project
+  draft?: Draft
+  scope?: AssistantScope
+  setScope: (scope?: AssistantScope) => void
+  onClose: () => void
+}) {
   const { t } = useI18n()
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [current, setCurrent] = useState<string>()
   const [messages, setMessages] = useState<AssistantMessage[]>([])
-  const [scope, setScope] = useState<string[]>([])
+  const flush = useStore((s) => s.flush)
+  const refresh = useStore((s) => s.refresh)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -149,7 +211,7 @@ export function AssistantPanel({
     }
   }
 
-  const send = (search: boolean) => {
+  const send = (mode: 'target' | 'search' | 'edit') => {
     const body = text.trim()
     if (!body || busy) return
     void run(async () => {
@@ -159,16 +221,19 @@ export function AssistantPanel({
         id = created.id
         setCurrent(id)
       }
-      const selected: AssistantScope | undefined = scope.length ? { cueIds: scope } : undefined
+      await flush()
+      const state = useStore.getState()
+      if (state.current?.id !== project.id || state.saveState !== 'saved') return
       const turn = await api.sendMessage(project.id, id, {
         text: body,
-        revisionId: project.revisionId ?? '',
+        revisionId: state.current.revisionId ?? '',
         draftId: draft?.id ?? null,
-        ...(selected && { scope: selected }),
+        ...(scope && { scope }),
+        ...(mode === 'edit' && { edit: true }),
         ...(player.video && { playheadUs: Math.round(player.video.currentTime * 1_000_000) }),
-        ...(search && { search: { query: body, mode: 'term' as const } }),
+        ...(mode === 'search' && { search: { query: body, mode: 'term' as const } }),
       })
-      setMessages((all) => [...all, turn.user, turn.assistant])
+      setMessages((all) => [...all, turn.user, turn.assistant, ...(turn.toolResult ? [turn.toolResult] : [])])
       setConversations((all) => [turn.conversation, ...all.filter((item) => item.id !== turn.conversation.id)])
       setText('')
     })
@@ -181,7 +246,7 @@ export function AssistantPanel({
       await api.clearConversation(project.id, id)
       const rest = conversations.filter((item) => item.id !== id)
       setConversations(rest)
-      setScope([])
+      setScope()
       if (rest[0]) await open(rest[0].id)
       else {
         setCurrent(undefined)
@@ -196,11 +261,30 @@ export function AssistantPanel({
       setConversations((all) => [created, ...all])
       setCurrent(created.id)
       setMessages([])
-      setScope([])
+      setScope()
     })
   }
 
-  const addScope = (cueId: string) => setScope((all) => (all.includes(cueId) ? all : [...all, cueId]))
+  const approve = (messageId: string, digest: string) => {
+    if (!current || busy) return
+    void run(async () => {
+      await flush()
+      if (useStore.getState().saveState !== 'saved') return
+      const receipt = await api.approveAssistantEdit(project.id, current, messageId, digest, draft?.id ?? null)
+      setMessages((all) => all.some((message) => message.id === receipt.id) ? all : [...all, receipt])
+      await refresh()
+    })
+  }
+  const addScope = (cueId: string) => {
+    const ids = scope && 'cueIds' in scope ? scope.cueIds : []
+    setScope({ cueIds: [...new Set([...ids, cueId])] })
+  }
+  const scopeLabel = !scope ? t('No scope selected')
+    : 'cueIds' in scope ? t('{count} Cues in scope', { count: scope.cueIds.length })
+    : 'textRange' in scope ? scope.textRange.text
+    : 'interval' in scope ? `${formatDuration(scope.interval.startUs / 1_000_000)}–${formatDuration(scope.interval.endUs / 1_000_000)}`
+    : t('All Cues')
+  const applied = new Set(messages.filter((message) => message.kind === 'editApplied').map((message) => message.data.callId))
 
   return (
     <aside aria-label={t('Assistant')} className="flex min-h-0 flex-col gap-2 border-l p-3">
@@ -229,18 +313,21 @@ export function AssistantPanel({
       </div>
       {error && <Diagnostic detail={error} />}
       <div className="min-h-32 flex-1 space-y-2 overflow-y-auto" aria-live="polite">
-        {messages.map((message) => <Bubble key={message.id} message={message} onScope={addScope} />)}
+        {messages.map((message) => message.kind === 'toolResult' || message.kind === 'editApplied' ? (
+          <EditBubble key={message.id} message={message} approved={applied.has(message.id)} onApprove={approve}
+            available={!busy && message.revisionId === project.revisionId && message.draftId === (draft?.id ?? null)} />
+        ) : <Bubble key={message.id} message={message} onScope={addScope} />)}
         <div ref={end} />
       </div>
       <p className="text-muted-foreground text-xs">
-        {scope.length ? t('{count} Cues in scope', { count: scope.length }) : t('No scope selected')}
-        {scope.length > 0 && (
-          <button type="button" className="ml-2 underline" onClick={() => setScope([])}>{t('Clear scope')}</button>
+        {scopeLabel}
+        {scope && (
+          <button type="button" className="ml-2 underline" onClick={() => setScope()}>{t('Clear scope')}</button>
         )}
       </p>
       <form
-        className="flex gap-2"
-        onSubmit={(event) => { event.preventDefault(); send(false) }}
+        className="flex flex-wrap gap-2"
+        onSubmit={(event) => { event.preventDefault(); send('target') }}
       >
         <input
           aria-label={t('Ask about this Project')}
@@ -253,7 +340,10 @@ export function AssistantPanel({
           }}
         />
         <GlassButton size="sm" material="tinted" type="submit" disabled={busy || !text.trim()}>{t('Send')}</GlassButton>
-        <GlassButton size="sm" material="tinted" disabled={busy || !text.trim()} onClick={() => send(true)}>{t('Search Cues')}</GlassButton>
+        <GlassButton size="sm" material="tinted" disabled={busy || !text.trim()} onClick={() => send('search')}>{t('Search Cues')}</GlassButton>
+        <GlassButton size="sm" material="tinted" disabled={busy || !text.trim()} onClick={() => send('edit')}>
+          {t('Request edit')}
+        </GlassButton>
       </form>
     </aside>
   )

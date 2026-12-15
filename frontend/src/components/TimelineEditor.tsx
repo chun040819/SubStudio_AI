@@ -81,13 +81,14 @@ function TimeField({ label, value, disabled, onCommit }: {
   )
 }
 
-export function TimelineEditor({ project, cues, cuts, drafts, locked }: {
+export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistantRange }: {
   project: Project
   cues: Cue[]
   /** Every cut applied to playback: committed plus the active draft's. */
   cuts: CutInterval[]
   drafts: ReturnType<typeof useDrafts>
   locked: boolean
+  onAssistantRange?: (range: { startUs: number; endUs: number; timeBase: 'source' }) => void
 }) {
   const { t } = useI18n()
   const duration = project.video.durationSec
@@ -396,6 +397,13 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked }: {
         <GlassButton size="sm" disabled={!ranges.length} onClick={() => { setRanges([]); setSelectedCues([]); setLoop(false) }}>
           {t('Clear selection')}
         </GlassButton>
+        {onAssistantRange && (
+          <GlassButton size="sm" disabled={!single || !!problem} onClick={() => {
+            if (single) onAssistantRange({
+              startUs: Math.round(single.start * US), endUs: Math.round(single.end * US), timeBase: 'source',
+            })
+          }}>{t('Use time range as scope')}</GlassButton>
+        )}
         <GlassButton
           size="sm"
           material="tinted"

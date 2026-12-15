@@ -121,6 +121,7 @@ class MessageBody(BaseModel):
     """What the user has selected in the editor right now."""
     playheadUs: Annotated[int, Field(ge=0)] | None = None
     search: Search | None = None
+    edit: bool = False
 
 
 def _now() -> str:
@@ -289,7 +290,7 @@ def _from_scope(project: dict, scope: Scope) -> tuple[list[dict], str | None, li
         cue = by_id.get(found.cueId)
         if cue is None:
             return [], "staleTarget", [found.cueId]
-        if cue["text"][found.start:found.end] != found.text:
+        if found.end > len(cue["text"]) or cue["text"][found.start:found.end] != found.text:
             return [], "staleSelection", [found.cueId]
         return [cue], None, []
     assert scope.interval is not None
@@ -350,6 +351,12 @@ def _resolve(project: dict, body: MessageBody, prior: dict | None, draft_changed
         cues, reason, affected = _recheck_prior(project, prior)
         if reason or cues is None:
             return {"status": "needsInput", "reason": reason or "stalePrior", "source": "prior", "affectedIds": affected}
+        if prior.get("textRange"):
+            scope = Scope(textRange=TextRange.model_validate(prior["textRange"]))
+            _, reason, affected = _from_scope(project, scope)
+            if reason:
+                return {"status": "needsInput", "reason": reason, "source": "prior", "affectedIds": affected}
+            return {"status": "resolved", "source": "prior", "scope": _describe_scope(scope), "cues": cues, "all": False}
         return {"status": "resolved", "source": "prior", "scope": {"all": True} if prior.get("all") else {"cueIds": prior["cueIds"]},
                 "cues": cues, "all": bool(prior.get("all"))}
     if body.playheadUs is not None:
@@ -491,33 +498,46 @@ def find_message(store: ProjectStore, project_id: str, conversation_id: str, kin
     return None if row is None else _message(row)
 
 
-def append_result(
-    store: ProjectStore, project_id: str, conversation_id: str, *, revision_id: str, draft_id: str | None,
+def append_result_row(
+    db: sqlite3.Connection, conversation_id: str, *, revision_id: str, draft_id: str | None,
     kind: str, body: str, data: dict, operation_ids: list[str], refs: list[dict], next_target: dict | None,
 ) -> dict:
+    """Append inside the caller's write transaction."""
+    _conversation(db, conversation_id)
+    ordinal = db.execute(
+        "select coalesce(max(ordinal), 0) from message where conversationId = ?", (conversation_id,)
+    ).fetchone()[0]
+    now = _now()
+    row = (
+        f"m_{secrets.token_hex(6)}", conversation_id, ordinal + 1, revision_id, draft_id, "assistant", kind,
+        body, json.dumps(data, ensure_ascii=False), json.dumps(operation_ids),
+        json.dumps(refs, ensure_ascii=False), now,
+    )
+    db.execute(f"insert into message ({_MESSAGE_COLUMNS}) values (?,?,?,?,?,?,?,?,?,?,?,?)", row)
+    if next_target is not None:
+        db.execute("update conversation set lastTarget = ? where id = ?", (json.dumps(next_target), conversation_id))
+    db.execute("update conversation set updatedAt = ? where id = ?", (now, conversation_id))
+    return _message(row)
+
+
+def append_result(store: ProjectStore, project_id: str, conversation_id: str, **fields) -> dict:
     """One assistant message. The target stays unless `next_target` replaces it."""
     with closing(_connect(_database(store, project_id))) as db:
         db.execute("begin immediate")
-        try:
-            _conversation(db, conversation_id)
-            ordinal = db.execute(
-                "select coalesce(max(ordinal), 0) from message where conversationId = ?", (conversation_id,)
-            ).fetchone()[0]
-            now = _now()
-            row = (
-                f"m_{secrets.token_hex(6)}", conversation_id, ordinal + 1, revision_id, draft_id, "assistant", kind,
-                body, json.dumps(data, ensure_ascii=False), json.dumps(operation_ids),
-                json.dumps(refs, ensure_ascii=False), now,
-            )
-            db.execute(f"insert into message ({_MESSAGE_COLUMNS}) values (?,?,?,?,?,?,?,?,?,?,?,?)", row)
-            if next_target is not None:
-                db.execute("update conversation set lastTarget = ? where id = ?", (json.dumps(next_target), conversation_id))
-            db.execute("update conversation set updatedAt = ? where id = ?", (now, conversation_id))
-            db.execute("commit")
-        except BaseException:
-            if db.in_transaction:
-                db.execute("rollback")
-            raise
+        result = append_result_row(db, conversation_id, **fields)
+        db.execute("commit")
+        return result
+
+
+def read_message(store: ProjectStore, project_id: str, conversation_id: str, message_id: str) -> dict:
+    with closing(_connect(_database(store, project_id))) as db:
+        _conversation(db, conversation_id)
+        row = db.execute(
+            f"select {_MESSAGE_COLUMNS} from message where conversationId = ? and id = ?",
+            (conversation_id, message_id),
+        ).fetchone()
+    if row is None:
+        raise ConversationNotFound("This preview does not exist in this conversation")
     return _message(row)
 
 
@@ -586,6 +606,8 @@ def send_message(store: ProjectStore, project_id: str, conversation_id: str, bod
                 data = {"source": resolved["source"], "scope": resolved["scope"], "count": len(chosen)}
                 refs = _cue_references(chosen)
                 next_target = _target_state(chosen, all_cues=resolved["all"])
+                if selected := resolved["scope"].get("textRange"):
+                    next_target["textRange"] = selected
             else:
                 kind = "needsInput"
                 data = {"reason": resolved["reason"], "source": resolved["source"], "affectedIds": resolved["affectedIds"]}

@@ -168,7 +168,7 @@ def manual_annotations(cue: dict) -> list[dict]:
         {
             "id": h["id"], "range": {"start": h["start"], "end": h["end"]}, "text": h["text"], "category": MANUAL,
             "priority": h.get("importance") or 100, "reason": "Chosen by hand", "origin": MANUAL,
-            "locked": dict(h["properties"]),
+            "locked": dict(h["properties"]), **({"agent": True} if h.get("agent") else {}),
         }
         for h in active(cue) if h["kind"] == "span"
     ]

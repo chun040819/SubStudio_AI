@@ -415,10 +415,22 @@ export type AssistantReference = {
 export type AssistantReason =
   | 'noTarget' | 'ambiguousPrior' | 'ambiguousPlayhead' | 'stalePrior' | 'staleTarget'
   | 'staleSelection' | 'emptySelection' | 'draftChanged'
+type AssistantEditPreview = {
+  status: 'ok' | 'needsApproval' | 'needsInput' | 'failed'
+  affectedIds: string[]
+  warnings: string[]
+  error?: { message: string }
+  result?: {
+    reason?: string
+    digest?: string
+    changes?: { cueId: string; before: unknown; after: unknown; flagsBefore?: unknown; flagsAfter?: unknown }[]
+    fields?: { targetLang?: string }
+  }
+}
 export type AssistantMessage = {
   id: string
   role: 'user' | 'assistant'
-  kind: 'text' | 'search' | 'target' | 'needsInput'
+  kind: 'text' | 'search' | 'target' | 'needsInput' | 'toolResult' | 'editApplied'
   body: string
   data: {
     reason?: AssistantReason
@@ -427,6 +439,8 @@ export type AssistantMessage = {
     total?: number
     truncated?: boolean
     query?: string
+    envelope?: AssistantEditPreview
+    callId?: string
   }
   revisionId: string
   draftId: string | null
@@ -438,10 +452,12 @@ export type AssistantTurn = {
   conversation: Conversation
   user: AssistantMessage
   assistant: AssistantMessage
+  toolResult?: AssistantMessage
   context: { revisionId: string; draft: { id: string; name: string | null } | null; draftChanged: boolean }
 }
 export type AssistantSend = {
   text: string
+  edit?: boolean
   revisionId: string
   draftId?: string | null
   scope?: AssistantScope
@@ -530,6 +546,14 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+    })).json(),
+  approveAssistantEdit: async (
+    id: string, conversationId: string, messageId: string, digest: string, draftId: string | null,
+  ): Promise<AssistantMessage> =>
+    (await request(`/api/projects/${id}/conversations/${conversationId}/approvals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messageId, digest, draftId }),
     })).json(),
   clearConversation: async (id: string, conversationId: string): Promise<void> => {
     await request(`/api/projects/${id}/conversations/${conversationId}`, { method: 'DELETE' })

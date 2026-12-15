@@ -139,6 +139,27 @@ def _translated(annotations: list[dict], marks: dict[str, tuple[int, int]], tran
     ]
 
 
+def _linked_spans(chosen: list[dict], annotations: list[dict], marks: dict[str, tuple[int, int]],
+                  translation: str) -> list[dict]:
+    automatic = _translated(chosen, marks, translation)
+    # An Agent mark can reuse an existing exact bilingual link. An unmatched or ambiguous
+    # range remains original-only. A later manual edit clears the Agent marker.
+    by_range: dict[tuple[int, int], list[dict]] = {}
+    for item in annotations:
+        span = (item["range"]["start"], item["range"]["end"])
+        by_range.setdefault(span, []).append(item)
+    for item in chosen:
+        if not item.get("agent"):
+            continue
+        span = (item["range"]["start"], item["range"]["end"])
+        matches = by_range.get(span) or []
+        if len(matches) == 1 and matches[0]["id"] in marks:
+            start, end = marks[matches[0]["id"]]
+            if not any(start < other["range"]["end"] and other["range"]["start"] < end for other in automatic):
+                automatic.append({**item, "range": {"start": start, "end": end}, "text": translation[start:end]})
+    return sorted(automatic, key=lambda item: item["range"]["start"])
+
+
 def _spans(cue: dict, annotations: list[dict], choice: dict) -> list[dict]:
     """One Cue's emphasis with every property resolved: manual range, manual Cue, semantic style, base style."""
     if cue.get("plainCaption"):
@@ -191,7 +212,7 @@ def apply(
             translation = cue.get("translation") or ""
             marks = link["marks"] if link else {}
             if linked:
-                moved = _translated([a for a in chosen if a["origin"] != MANUAL], marks, translation)
+                moved = _linked_spans(chosen, item["annotations"], marks, translation)
             else:
                 moved = select(translation, _translated(item["annotations"], marks, translation), semantic_style, intensity)
             entry["translationSpans"] = moved

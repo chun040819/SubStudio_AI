@@ -51,6 +51,11 @@ function joinText(left: string, right: string, language: string | null) {
 }
 
 type ListProps = {
+  assistantSelection?: {
+    ids: string[]
+    toggle: (id: string) => void
+    selectText: (range: { cueId: string; start: number; end: number; text: string }) => void
+  }
   cues: Cue[]
   locked: boolean
   sourceLang: string | null
@@ -58,7 +63,7 @@ type ListProps = {
   targetLang: TargetLanguage | null
 }
 
-export function CueList({ cues, locked, sourceLang, targetLang }: ListProps) {
+export function CueList({ cues, locked, sourceLang, targetLang, assistantSelection }: ListProps) {
   const { t } = useI18n()
   const edit = useStore((s) => s.edit)
   const undo = useStore((s) => s.undo)
@@ -145,6 +150,9 @@ export function CueList({ cues, locked, sourceLang, targetLang }: ListProps) {
               key={cue.id}
               ref={cue.id === active ? activeRow : undefined}
               cue={cue}
+              assistantSelected={assistantSelection?.ids.includes(cue.id)}
+              onAssistantToggle={assistantSelection ? () => assistantSelection.toggle(cue.id) : undefined}
+              onAssistantText={assistantSelection ? (range) => assistantSelection.selectText({ ...range, cueId: cue.id }) : undefined}
               active={cue.id === active}
               overlaps={overlaps.has(cue.id)}
               targetLang={targetLang}
@@ -164,6 +172,9 @@ export function CueList({ cues, locked, sourceLang, targetLang }: ListProps) {
 }
 
 type RowProps = {
+  assistantSelected?: boolean
+  onAssistantToggle?: () => void
+  onAssistantText?: (range: { start: number; end: number; text: string }) => void
   ref?: React.Ref<HTMLLIElement>
   cue: Cue
   active: boolean
@@ -179,7 +190,7 @@ type RowProps = {
   onRetranslate?: () => void
 }
 
-function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onMerge, onDelete, onProtect, onUnlock, onRetranslate }: RowProps) {
+function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onMerge, onDelete, onProtect, onUnlock, onRetranslate, assistantSelected, onAssistantToggle, onAssistantText }: RowProps) {
   const { t } = useI18n()
   const translation = cue.translation ?? ''
   const selection = useRef<{ text: string; cursor: number } | null>(null)
@@ -206,6 +217,9 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
       className={`flex flex-col gap-1 border-b px-4 py-2 ${active ? 'bg-accent' : ''}`}
     >
       <div className="flex items-center gap-1 text-xs tabular-nums" onClick={(event) => event.stopPropagation()}>
+        {onAssistantToggle && (
+          <input type="checkbox" checked={assistantSelected} onChange={onAssistantToggle} aria-label={t('Select Cue for Assistant')} />
+        )}
         <TimeInput key={`s${cue.start}`} field="start" value={cue.start} onCommit={(v) => setTime('start', v)} />
         <TimeInput key={`e${cue.end}`} field="end" value={cue.end} onCommit={(v) => setTime('end', v)} />
         <Button size="sm" variant="ghost" className="ml-auto" aria-label={t('Delete Cue')} onClick={onDelete}>
@@ -227,6 +241,16 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
         }}
         className="bg-background w-full resize-none rounded border px-2 py-1"
       />
+      {range && onAssistantText && (
+        <button type="button" className="self-start text-xs underline" onClick={(event) => {
+          event.stopPropagation()
+          onAssistantText({
+            start: Array.from(cue.text.slice(0, range.start)).length,
+            end: Array.from(cue.text.slice(0, range.end)).length,
+            text: cue.text.slice(range.start, range.end),
+          })
+        }}>{t('Use selected text as scope')}</button>
+      )}
       {(targetLang || cue.translation !== null) && (
         <textarea
           aria-label={t('Translation')}

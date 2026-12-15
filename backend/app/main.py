@@ -73,6 +73,7 @@ app.add_exception_handler(highlights.InvalidHighlight, _error(422))
 app.add_exception_handler(highlights.HighlightNotFound, _error(404))
 app.add_exception_handler(highlights.ReviewRequired, _error(409))
 app.add_exception_handler(glossary.GlossaryConflict, _error(409))
+app.add_exception_handler(agent.ApprovalConflict, _error(409))
 app.add_exception_handler(assistant.ConversationNotFound, _error(404))
 app.add_exception_handler(assistant.InvalidAssistantRequest, _error(422))
 app.add_exception_handler(segmentation.InvalidSegmentation, _error(422))
@@ -903,6 +904,7 @@ def change_highlight(
         updated = {**target, "properties": highlights.merge_properties(
             target["properties"], highlights.check_properties(request.properties),
         )}
+        updated.pop("agent", None)
         if request.importance is not None:
             updated["importance"] = highlights.check_importance(request.importance)
         return {"highlights": [updated if h["id"] == highlight_id else h for h in cue["highlights"]]}
@@ -1439,7 +1441,10 @@ def read_messages(
 @app.post("/api/projects/{project_id}/conversations/{conversation_id}/messages", status_code=201)
 def send_message(
     project_id: str, conversation_id: str, body: assistant.MessageBody, store: ProjectStore = Depends(get_store),
+    settings: Settings = Depends(get_settings), gateway: AIGateway = Depends(get_gateway),
 ) -> dict:
+    if body.edit and not body.search:
+        return agent.converse(store, settings, gateway, project_id, conversation_id, body)
     return assistant.send_message(store, project_id, conversation_id, body)
 
 
@@ -1451,6 +1456,15 @@ def run_tool_call(
     """One model tool call, native (`call`) or JSON fallback (`raw`), through the one registry."""
     with runner.idle(project_id):
         return agent.invoke(store, settings, project_id, conversation_id, body)
+
+
+@app.post("/api/projects/{project_id}/conversations/{conversation_id}/approvals")
+def approve_subtitle_edit(
+    project_id: str, conversation_id: str, body: agent.Approval, store: ProjectStore = Depends(get_store),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    with runner.idle(project_id):
+        return agent.approve(store, project_id, conversation_id, body)
 
 
 @app.delete("/api/projects/{project_id}/conversations/{conversation_id}", status_code=204)

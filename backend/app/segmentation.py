@@ -502,8 +502,16 @@ def apply(store: ProjectStore, project_id: str, decision: Apply, expected: str) 
     by_change = {g.before[0]["id"]: g for g in groups}
     if unknown := [i for i in decision.changeIds if i not in by_change]:
         raise InvalidSegmentation(f"Unknown change {', '.join(unknown)}")
+    result, number = _materialize(project, [by_change[i] for i in decision.changeIds])
+    store.update(project_id, expected=expected, actor="user", kind="resegment", cues=result, nextCueNumber=number,
+                 **({"readingLimits": override.model_dump()} if override else {}))
+    return store.read(project_id)
+
+
+
+def _materialize(project: dict, groups: list[_Group]) -> tuple[list[dict], int]:
     cues = sorted(project.get("cues") or [], key=lambda c: c["start"])
-    chosen = {i: by_change[i] for i in decision.changeIds}
+    chosen = {group.before[0]["id"]: group for group in groups}
     replaced = {c["id"] for g in chosen.values() for c in g.before}
     number = project.get("nextCueNumber", 1)
     taken = {cue["id"] for cue in cues}
@@ -524,7 +532,22 @@ def apply(store: ProjectStore, project_id: str, decision: Apply, expected: str) 
                 number += 1
             result.append(made)
     _check(cues, result, project["video"]["durationSec"])
-    store.update(project_id, expected=expected, actor="user", kind="resegment", cues=result, nextCueNumber=number,
-                 **({"readingLimits": override.model_dump()} if override else {}))
-    return store.read(project_id)
+    return result, number
 
+
+def scoped_cues(
+    store: ProjectStore, project_id: str, project: dict, cue_ids: list[str],
+) -> tuple[list[dict], int, list[str]]:
+    """Reuse lossless segmentation while keeping reviewed settings and boundaries intact."""
+    request = _effective(project, Request(cueIds=cue_ids))
+    groups, kept = _propose(store, project_id, project, request)
+    accepted, warnings = [], [f"{item['cueId']}: {', '.join(item['warnings'])}" for item in kept]
+    for group in groups:
+        blocked = [cue["id"] for cue in group.before if _manual(cue) or cue.get("translationEdited")
+                   or cue.get("highlights") or cue.get("highlightStyle") or cue.get("plainCaption")]
+        if blocked:
+            warnings.extend(f"{cue_id}: protected boundary or manual override" for cue_id in blocked)
+        else:
+            accepted.append(group)
+    result, number = _materialize(project, accepted)
+    return result, number, warnings
