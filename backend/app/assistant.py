@@ -506,6 +506,18 @@ def find_message(store: ProjectStore, project_id: str, conversation_id: str, kin
     return None if row is None else _message(row)
 
 
+def latest_plan(store: ProjectStore, project_id: str, conversation_id: str, plan_id: str) -> dict | None:
+    """The newest version of a compound plan; every change to a plan appends a new `plan` message."""
+    with closing(_connect(_database(store, project_id))) as db:
+        _conversation(db, conversation_id)
+        row = db.execute(
+            f"select {_MESSAGE_COLUMNS} from message where conversationId = ? and kind = 'plan' "
+            "and json_extract(data, '$.planId') = ? order by ordinal desc limit 1",
+            (conversation_id, plan_id),
+        ).fetchone()
+    return None if row is None else _message(row)
+
+
 def append_result_row(
     db: sqlite3.Connection, conversation_id: str, *, revision_id: str, draft_id: str | None,
     kind: str, body: str, data: dict, operation_ids: list[str], refs: list[dict], next_target: dict | None,

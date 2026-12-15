@@ -11,9 +11,10 @@ its Cue.
 import math
 import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 
 from app import analysis
-from app.timeline import MICROSECONDS, Timeline, subtract
+from app.timeline import MICROSECONDS, Action, TimeBase, Timeline, bounds, cut_warnings, subtract
 
 type Interval = tuple[int, int]
 
@@ -222,3 +223,19 @@ def changed_entries(cues: list[dict], before: Timeline, after: Timeline) -> list
         {**entry, "translationStale": True} if entry["cueId"] in stale else entry
         for entry, old in zip(sync(cues, after), sync(cues, before)) if entry != old
     ]
+
+
+def edit_impact(project: dict, folder: Path, action: Action, ranges: list[dict], time_base: TimeBase) -> dict:
+    """What an edit would do, without staging it: durations, cuts, Cues and boundary warnings."""
+    before = Timeline.from_project(project)
+    step = before.plan(action, ranges, time_base)
+    after = before.apply(step)
+    cues = changed_entries(project.get("cues") or [], before, after)
+    warnings = cut_warnings(before, after, project, folder, set())
+    if any(entry["review"] for entry in cues):
+        warnings.append("CUE_REVIEW_REQUIRED")
+    return {
+        "action": action, "timeBase": time_base, "sourceRangesUs": step["sourceRangesUs"],
+        "beforeDurationUs": before.preview_us, "afterDurationUs": after.preview_us,
+        "cutIntervals": [bounds(cut) for cut in after.cuts], "cues": cues, "warnings": warnings,
+    }

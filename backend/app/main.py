@@ -17,7 +17,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import agent, alignment, analysis, asr_runs, ass, assistant, bilingual, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
+from app import agent, agent_plan, alignment, analysis, asr_runs, ass, assistant, bilingual, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
 from app import cuesync, fillers, highlights, pauses, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
@@ -74,6 +74,7 @@ app.add_exception_handler(highlights.HighlightNotFound, _error(404))
 app.add_exception_handler(highlights.ReviewRequired, _error(409))
 app.add_exception_handler(glossary.GlossaryConflict, _error(409))
 app.add_exception_handler(agent.ApprovalConflict, _error(409))
+app.add_exception_handler(agent_plan.InvalidPlan, _error(422))
 app.add_exception_handler(assistant.ConversationNotFound, _error(404))
 app.add_exception_handler(assistant.InvalidAssistantRequest, _error(422))
 app.add_exception_handler(segmentation.InvalidSegmentation, _error(422))
@@ -351,18 +352,7 @@ def read_waveform(
 
 
 def _edit_impact(project: dict, folder: Path, action: timeline.Action, ranges: list[dict], time_base: timeline.TimeBase) -> dict:
-    before = timeline.Timeline.from_project(project)
-    step = before.plan(action, ranges, time_base)
-    after = before.apply(step)
-    cues = cuesync.changed_entries(project.get("cues") or [], before, after)
-    warnings = timeline.cut_warnings(before, after, project, folder, set())
-    if any(entry["review"] for entry in cues):
-        warnings.append("CUE_REVIEW_REQUIRED")
-    return {
-        "action": action, "timeBase": time_base, "sourceRangesUs": step["sourceRangesUs"],
-        "beforeDurationUs": before.preview_us, "afterDurationUs": after.preview_us,
-        "cutIntervals": [timeline.bounds(cut) for cut in after.cuts], "cues": cues, "warnings": warnings,
-    }
+    return cuesync.edit_impact(project, folder, action, ranges, time_base)
 
 
 @app.post("/api/projects/{project_id}/timeline/impact")
@@ -1465,6 +1455,58 @@ def approve_subtitle_edit(
 ) -> dict:
     with runner.idle(project_id):
         return agent.approve(store, project_id, conversation_id, body)
+
+
+def _plan_context(
+    store: ProjectStore, settings: Settings, gateway: AIGateway, project_id: str, conversation_id: str,
+) -> agent_plan.Context:
+    assistant.read_messages(store, project_id, conversation_id, 0, 1)  # 404 for another Project's conversation
+    return agent_plan.Context(store, settings, agent_plan.scoped_gateway(store, settings, project_id, gateway),
+                              project_id, conversation_id)
+
+
+@app.post("/api/projects/{project_id}/conversations/{conversation_id}/plans", status_code=201)
+def create_plan(
+    project_id: str, conversation_id: str, body: agent_plan.PlanRequest, store: ProjectStore = Depends(get_store),
+    settings: Settings = Depends(get_settings), gateway: AIGateway = Depends(get_gateway),
+    runner: JobRunner = Depends(get_runner),
+) -> dict:
+    """Stage a compound edit from typed steps. Nothing is written until the user approves the plan."""
+    ctx = _plan_context(store, settings, gateway, project_id, conversation_id)
+    message = assistant.MessageBody(
+        text="plan", revisionId=body.revisionId, draftId=body.draftId, target=body.target, scope=body.scope,
+        playheadUs=body.playheadUs,
+    )
+    with runner.idle(project_id):
+        state = assistant.turn_state(store, project_id, conversation_id, message)
+        resolved = assistant.resolve_target(state["project"], message, state["prior"], state["draftChanged"])
+        if resolved["status"] != "resolved":
+            raise agent_plan.InvalidPlan("NEEDS_INPUT", f"Say which Cues the plan covers ({resolved['reason']})")
+        return agent_plan.create(
+            ctx, state["project"], request=body.request, scope=resolved.get("scope"),
+            cue_ids=[cue["id"] for cue in resolved["cues"]], specs=body.steps, draft=state["context"]["draft"],
+            draft_id=state["draftId"],
+        )
+
+
+@app.get("/api/projects/{project_id}/conversations/{conversation_id}/plans/{plan_id}")
+def read_plan(
+    project_id: str, conversation_id: str, plan_id: str, store: ProjectStore = Depends(get_store),
+    settings: Settings = Depends(get_settings), gateway: AIGateway = Depends(get_gateway),
+) -> dict:
+    return agent_plan.read(_plan_context(store, settings, gateway, project_id, conversation_id), plan_id)
+
+
+@app.post("/api/projects/{project_id}/conversations/{conversation_id}/plans/{plan_id}/actions")
+def act_on_plan(
+    project_id: str, conversation_id: str, plan_id: str, body: agent_plan.ActionRequest,
+    store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
+    gateway: AIGateway = Depends(get_gateway), runner: JobRunner = Depends(get_runner),
+) -> dict:
+    """Select cuts, retry, resume, remove a step, revalidate, discard or commit. Only the user approves."""
+    ctx = _plan_context(store, settings, gateway, project_id, conversation_id)
+    with runner.idle(project_id):
+        return agent_plan.act(ctx, plan_id, body.do)
 
 
 @app.delete("/api/projects/{project_id}/conversations/{conversation_id}", status_code=204)
