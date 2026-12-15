@@ -166,9 +166,9 @@ export function Workspace({ project }: { project: Project }) {
           </dl>
         </aside>
       </div>
-      <TimelineEditor key={project.id} project={project} cues={cues} cuts={playbackCuts} drafts={drafts} locked={locked} />
-      <JoinReview key={project.id} project={project} captions={captions} />
-      <PausePanel key={project.id} project={project} drafts={drafts} locked={locked} />
+      <TimelineEditor key={`timeline:${project.id}`} project={project} cues={cues} cuts={playbackCuts} drafts={drafts} locked={locked} />
+      <JoinReview key={`join:${project.id}`} project={project} captions={captions} />
+      <PausePanel key={`pauses:${project.id}`} project={project} drafts={drafts} locked={locked} />
     </div>
   )
 }
