@@ -1,6 +1,6 @@
 # P1 release verification
 
-Recorded 2026-12-15 on commit `6691820` plus the test fix in this change. Every result below was observed in this run unless marked otherwise.
+Recorded 2026-12-15 on top of commit `6691820` (#39), including the test fix in the same change. Every result below was observed in this run unless marked otherwise.
 
 ## Environment
 
@@ -29,13 +29,14 @@ Recorded 2026-12-15 on commit `6691820` plus the test fix in this change. Every 
 Each runs against generated media and a fake gateway. The misrecognition is an injected, labeled fixture.
 
 1. **Correction (LoRA).** `tests/test_corrections.py`: slide evidence supports replacing 蘿拉 with LoRA, a batch is one revision, undo restores every Cue, and the original ASR Run stays retrievable (`tests/test_asr_runs.py`).
-2. **Semantics.** `tests/test_semantics.py`, `tests/test_semantic_styles.py`, `tests/test_effects.py`: number outranks term, restyling and effect switching make zero provider calls, and text is unchanged by segmentation. Decoded-frame comparison with the precise preview (T8) is only partly covered; see `tests/test_render.py`.
-3. **Agent compound edit.** `tests/test_agent_plan.py::test_a_compound_plan_is_staged_reviewed_then_committed_and_undone_once` and `tests/test_agent_reversal.py` cover staging, candidate deselection, one commit, export confirmation, and undo. The "undo after restart" step is covered at the database level, not through a browser.
+2. **Semantics.** `tests/test_semantics.py`, `tests/test_semantic_styles.py`, `tests/test_effects.py`: number outranks term, restyling and effect switching make zero provider calls, and Resegmentation leaves Cue text unchanged. Decoded-frame comparison with the precise preview (T8) was not run as a demonstration.
+3. **Agent compound edit.** `tests/test_agent_plan.py::test_a_compound_plan_is_staged_reviewed_then_committed_and_undone_once` and `tests/test_agent_reversal.py` cover staging, candidate deselection, one commit, export confirmation, and undo. Undo after an app restart was **not** demonstrated here; no test in these files reopens the Project. Persistence across restarts (T1) is not cited as evidence. The "three or more tool families" check is also not evidenced.
 4. **Negative evidence.** `tests/test_corrections.py::test_unrelated_transformer_slide_cannot_justify_correcting_laura` and `test_an_unrelated_slide_cannot_justify_a_replacement`: an unrelated slide term is never inserted.
 
 ## Unsupported or unresolved
 
 - Pyright errors above.
+- The full bilingual workflow was not reproduced on macOS or Docker, and recovery, security and operations suites (T1, T12) have no separate evidence beyond the unit tests in the passing suite.
 - No browser automation; no live-API evidence for P1 features.
 - 33 tests skip on hosts without libass; run the Docker suite for full coverage.
-- Out of scope per Q32: research experiments, model benchmarks, CER/WER reports.
+- Out of scope per spec Q32 (no research experiments): research experiments, model benchmarks, CER/WER reports.
