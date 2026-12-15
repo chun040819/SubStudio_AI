@@ -5,9 +5,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from app import alignment, ass, effects, media, providers, semantic_styles, style
+from app import alignment, ass, cuesync, effects, media, providers, semantic_styles, style, timeline
 from app.config import FONTS_DIR, Settings
 from app.jobs import JobError, Report, Step, StepResult
 from app.project_paths import project_path, render_outputs
@@ -29,6 +29,13 @@ class CaptionOptions(BaseModel):
 class RenderParams(CaptionOptions):
     # Left out, the Project's saved Display Mode.
     displayMode: DisplayMode | None = None
+    # Soft audio fades beside each join of a cut edit; they never change timing.
+    audioFades: bool = True
+    audioFadeMs: int = Field(default=10, ge=1, le=100)
+
+    @property
+    def fade_us(self) -> int:
+        return self.audioFadeMs * 1000 if self.audioFades else 0
 
 
 def caption_spans(
@@ -68,6 +75,70 @@ def caption_spans(
     return result
 
 
+def _shifted(spans: list[dict], offset: int, length: int) -> list[dict]:
+    """Spans lying wholly inside a surviving part of a Cue, re-anchored to the part's text."""
+    result = []
+    for span in spans:
+        bounds = span["range"]
+        if bounds["start"] < offset or offset + length < bounds["end"]:
+            continue
+        timing = span["timing"] and {
+            **span["timing"],
+            "words": [{**word, "from": word["from"] - offset, "to": word["to"] - offset} for word in span["timing"]["words"]],
+        }
+        result.append({**span, "range": {"start": bounds["start"] - offset, "end": bounds["end"] - offset}, "timing": timing})
+    return result
+
+
+def edit_view(project: dict, spans: dict, edl: timeline.Timeline) -> tuple[dict, dict]:
+    """The Project and caption spans as the cut edit shows them, still in Source Time.
+
+    Captions are burned into the source before it is cut, so every word keeps its
+    exact Source Time anchor. A Cue that lost words shows only what survives, once
+    per retained stretch; a Translation always travels with its Cue.
+    """
+    cues = {cue["id"]: cue for cue in project.get("cues") or []}
+    shown, shown_spans = [], {}
+    for entry in cuesync.sync(list(cues.values()), edl):
+        cue = cues[entry["cueId"]]
+        if entry["status"] in ("kept", "review"):
+            shown.append(cue)
+            shown_spans[cue["id"]] = spans.get(cue["id"], {})
+            continue
+        cursor = 0
+        for index, part in enumerate(entry["parts"]):
+            offset = max(cue["text"].find(part["text"], cursor), 0)
+            cursor = offset + len(part["text"])
+            identifier = f"{cue['id']}#{index}"
+            shown.append({
+                **cue, "id": identifier, "text": part["text"],
+                "start": part["source"]["startUs"] / timeline.MICROSECONDS, "end": part["source"]["endUs"] / timeline.MICROSECONDS,
+            })
+            rows = spans.get(cue["id"], {})
+            shown_spans[identifier] = {
+                "original": _shifted(rows.get("original", []), offset, len(part["text"])),
+                "translation": rows.get("translation", []),
+            }
+    return {**project, "cues": shown}, shown_spans
+
+
+def edit_captions(
+    settings: Settings, store: ProjectStore, project_id: str, project: dict, mode: DisplayMode, options: CaptionOptions,
+) -> str:
+    """The ASS for the cut edit: exactly what both the proxy and the exported video burn in."""
+    spans = caption_spans(settings, store, project_id, project, mode, options)
+    view, view_spans = edit_view(project, spans, timeline.Timeline.from_project(project))
+    return ass.render(view, mode, view_spans)
+
+
+def retained_stretches(project: dict, window: tuple[int, int] | None = None) -> list[media.Retained]:
+    """The retained source intervals in order; the single plan behind proxy review and export."""
+    return [
+        media.Retained(start, end, before, after)
+        for (start, end), before, after in timeline.Timeline.from_project(project).retained(window)
+    ]
+
+
 def captions(
     settings: Settings, store: ProjectStore, project_id: str, project: dict, mode: DisplayMode, options: CaptionOptions,
 ) -> str:
@@ -96,6 +167,36 @@ def precise_preview(
         return target.read_bytes(), start
 
 
+def edit_proxy(
+    settings: Settings, store: ProjectStore, project_id: str, window: tuple[int, int] | None, params: RenderParams,
+) -> tuple[bytes, int]:
+    """A small MP4 of the cut edit, optionally only a Preview Time window, built on demand for review.
+
+    Uses the same retained intervals and captions as the export. Returns the clip
+    and the Preview Time (µs) where it starts.
+    """
+    project = store.read(project_id)
+    edl = timeline.Timeline.from_project(project)
+    if not edl.cuts:
+        raise media.MediaError("The video has no cuts to review")
+    if window and not 0 <= window[0] < window[1] <= edl.preview_us:
+        raise media.MediaError("The review window is outside the edited video")
+    if not media.has_subtitles_filter(settings.ffmpeg_bin):
+        raise media.ToolMissingError(media.NO_LIBASS)
+    mode = params.displayMode or project.get("displayMode") or "original"
+    stretches = retained_stretches(project, window)
+    length = sum(stretch.end - stretch.start for stretch in stretches) / timeline.MICROSECONDS
+    source, _ = store.video(project_id)
+    with TemporaryDirectory(prefix="substudio-proxy-") as directory:
+        script, target = Path(directory) / "captions.ass", Path(directory) / "proxy.mp4"
+        script.write_text(edit_captions(settings, store, project_id, project, mode, params), "utf-8")
+        media.render_edit(
+            settings.ffmpeg_bin, source, script, FONTS_DIR, target, stretches, length, lambda _: None,
+            has_audio=project["video"]["hasAudio"], fade_us=params.fade_us, proxy=True,
+        )
+        return target.read_bytes(), window[0] if window else 0
+
+
 def steps(settings: Settings, store: ProjectStore, project_id: str, params: RenderParams) -> list[Step]:
     store.read(project_id)
     # Refused up front, so the user learns what to install before waiting on anything.
@@ -109,7 +210,10 @@ def steps(settings: Settings, store: ProjectStore, project_id: str, params: Rend
         scope = report.scope or secrets.token_hex(6)
         subtitles = project_path(folder, "render.ass")
         # The very text the ASS download serves.
-        subtitles.write_text(captions(settings, store, project_id, project, mode, params), "utf-8")
+        edl = timeline.Timeline.from_project(project)
+        cut = bool(edl.cuts)
+        text = edit_captions if cut else captions
+        subtitles.write_text(text(settings, store, project_id, project, mode, params), "utf-8")
         partial, finished = render_outputs(folder, scope)
         result = StepResult({"render": {"file": finished.name, "displayMode": mode}})
         if report.saved("render") and finished.is_file():
@@ -126,10 +230,17 @@ def steps(settings: Settings, store: ProjectStore, project_id: str, params: Rend
 
         try:
             source, _ = store.video(project_id)
-            media.burn_in(
-                settings.ffmpeg_bin, source, subtitles, FONTS_DIR,
-                partial, project["video"]["durationSec"], progress,
-            )
+            if cut:
+                media.render_edit(
+                    settings.ffmpeg_bin, source, subtitles, FONTS_DIR, partial, retained_stretches(project),
+                    edl.preview_us / timeline.MICROSECONDS, progress,
+                    has_audio=project["video"]["hasAudio"], fade_us=params.fade_us,
+                )
+            else:
+                media.burn_in(
+                    settings.ffmpeg_bin, source, subtitles, FONTS_DIR,
+                    partial, project["video"]["durationSec"], progress,
+                )
         except (media.MediaError, media.ToolMissingError) as error:
             raise JobError(str(error)) from None
         else:

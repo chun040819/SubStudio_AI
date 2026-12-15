@@ -4,6 +4,7 @@ import { ASRReview } from '@/components/ASRReview'
 import { ProjectAIPanel } from '@/components/ProjectAIPanel'
 import { DraftPanel } from '@/components/DraftPanel'
 import { PausePanel } from '@/components/PausePanel'
+import { JoinReview } from '@/components/JoinReview'
 import { TimelineEditor } from '@/components/TimelineEditor'
 import { CueList } from '@/components/CueList'
 import { DisplayModeToggle } from '@/components/DisplayModeToggle'
@@ -164,6 +165,7 @@ export function Workspace({ project }: { project: Project }) {
         </aside>
       </div>
       <TimelineEditor key={project.id} project={project} cues={cues} cuts={playbackCuts} drafts={drafts} locked={locked} />
+      <JoinReview key={project.id} project={project} captions={captions} />
       <PausePanel key={project.id} project={project} drafts={drafts} locked={locked} />
     </div>
   )
