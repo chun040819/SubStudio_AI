@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import {
   api, isProjectLocked, type AssistantMessage, type AssistantReason, type AssistantReference, type AssistantScope,
-  type Conversation, type Draft, type Project,
+  type Conversation, type Draft, type PlanAction, type PlanView, type Project,
 } from '@/api'
 import { CorrectionReview } from '@/components/CorrectionReview'
 import { Diagnostic } from '@/components/Diagnostic'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { PlanCard } from '@/components/PlanCard'
 import { formatDuration } from '@/lib/format'
 import { type Message, useI18n } from '@/lib/i18n'
 import { player } from '@/lib/player'
@@ -178,6 +179,7 @@ export function AssistantPanel({
   const refresh = useStore((s) => s.refresh)
   const startingJob = useStore((s) => s.startingJob)
   const [text, setText] = useState('')
+  const [plans, setPlans] = useState<Record<string, PlanView>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const end = useRef<HTMLDivElement>(null)
@@ -194,6 +196,9 @@ export function AssistantPanel({
     }
     setCurrent(id)
     setMessages(items)
+    const ids = [...new Set(items.flatMap((message) => message.kind === 'plan' && message.data.planId ? [message.data.planId] : []))]
+    const found = await Promise.all(ids.map((planId) => api.readPlan(project.id, id, planId)))
+    setPlans(Object.fromEntries(found.map((plan) => [plan.planId, plan])))
   }, [project.id])
 
   // Reopening the Project restores its most recent chat.
@@ -243,7 +248,13 @@ export function AssistantPanel({
         ...(player.video && { playheadUs: Math.round(player.video.currentTime * 1_000_000) }),
         ...(mode === 'search' && { search: { query: body, mode: 'term' as const } }),
       })
-      setMessages((all) => [...all, turn.user, turn.assistant, ...(turn.toolResult ? [turn.toolResult] : [])])
+      const made = turn.plan
+      if (made) setPlans((all) => ({ ...all, [made.planId]: made }))
+      const planMessage: AssistantMessage[] = made ? [{
+        id: made.id, role: 'assistant', kind: 'plan', body: '', data: { planId: made.planId },
+        revisionId: made.baseRevision, draftId: draft?.id ?? null, targetRefs: [], ordinal: 0,
+      }] : []
+      setMessages((all) => [...all, turn.user, turn.assistant, ...(turn.toolResult ? [turn.toolResult] : []), ...planMessage])
       setConversations((all) => [turn.conversation, ...all.filter((item) => item.id !== turn.conversation.id)])
       setText('')
     })
@@ -285,6 +296,21 @@ export function AssistantPanel({
       await refresh()
     })
   }
+  const actOnPlan = (plan: PlanView, action: PlanAction) => {
+    if (!current || busy) return
+    void run(async () => {
+      await flush()
+      if (useStore.getState().saveState !== 'saved') return
+      const reply = await api.actOnPlan(project.id, current, plan, action)
+      const next = 'planId' in reply ? reply : reply.plan
+      setPlans((all) => ({ ...all, [next.planId]: next }))
+      if (!('planId' in reply) && reply.receipt) {
+        const receipt = reply.receipt
+        setMessages((all) => all.some((message) => message.id === receipt.id) ? all : [...all, receipt])
+      }
+      if (action.action === 'commit' || action.action === 'revalidate') await refresh()
+    })
+  }
   const addScope = (cueId: string) => {
     const ids = scope && 'cueIds' in scope ? scope.cueIds : []
     setScope({ cueIds: [...new Set([...ids, cueId])] })
@@ -296,6 +322,7 @@ export function AssistantPanel({
     : t('All Cues')
   const applied = new Set(messages.filter((message) => message.kind === 'editApplied').map((message) => message.data.callId))
 
+  const shownPlans = new Set<string>()
   return (
     <aside aria-label={t('Assistant')} className="flex min-h-0 flex-col gap-2 border-l p-3">
       <div className="flex items-center gap-2">
@@ -323,7 +350,15 @@ export function AssistantPanel({
       </div>
       {error && <Diagnostic detail={error} />}
       <div className="min-h-32 flex-1 space-y-2 overflow-y-auto" aria-live="polite">
-        {messages.map((message) => message.kind === 'toolResult' || message.kind === 'editApplied' ? (
+        {messages.map((message) => message.kind === 'plan' ? (() => {
+          const plan = message.data.planId ? plans[message.data.planId] : undefined
+          if (!plan || shownPlans.has(plan.planId)) return null
+          shownPlans.add(plan.planId)
+          return (
+            <PlanCard key={`${plan.planId}:${plan.version}`} plan={plan} busy={busy} revisionId={project.revisionId ?? ''} draftId={draft?.id ?? null}
+              available={!busy && plan.baseRevision === project.revisionId} onAct={(action) => actOnPlan(plan, action)} />
+          )
+        })() : message.kind === 'toolResult' || message.kind === 'editApplied' ? (
           <EditBubble key={message.id} message={message} project={project} jobLocked={startingJob || isProjectLocked(project)} approved={applied.has(message.id)} onApprove={approve}
             available={!busy && message.revisionId === project.revisionId && message.draftId === (draft?.id ?? null)} />
         ) : <Bubble key={message.id} message={message} onScope={addScope} />)}

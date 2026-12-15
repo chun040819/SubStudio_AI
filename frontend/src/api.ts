@@ -431,7 +431,7 @@ type AssistantEditPreview = {
 export type AssistantMessage = {
   id: string
   role: 'user' | 'assistant'
-  kind: 'text' | 'search' | 'target' | 'needsInput' | 'toolResult' | 'editApplied'
+  kind: 'text' | 'search' | 'target' | 'needsInput' | 'toolResult' | 'editApplied' | 'plan'
   body: string
   data: {
     reason?: AssistantReason
@@ -442,18 +442,73 @@ export type AssistantMessage = {
     query?: string
     envelope?: AssistantEditPreview
     callId?: string
+    planId?: string
   }
   revisionId: string
   draftId: string | null
   targetRefs: AssistantReference[]
   ordinal: number
 }
+export type PlanStep = {
+  id: string
+  tool: 'find_pauses' | 'find_fillers' | 'translate_cues' | 'highlight_terms'
+  args: Record<string, unknown>
+  dependsOn: string[]
+  state: 'pending' | 'done' | 'failed'
+  attempts: number
+  blockedBy: string | null
+  error: { code: string; message: string; retryable: boolean } | null
+  result: { count: number; target?: string; terms?: string[]; hasAudio?: boolean; warnings?: string[] } | null
+}
+export type PlanCut = {
+  id: string
+  stepId: string
+  kind: 'pause' | 'opening' | 'closing' | 'filler'
+  startUs: number | null
+  endUs: number | null
+  durationUs: number | null
+  selectable: boolean
+  selected: boolean
+  uncertain: boolean
+  needsConfirmation: boolean
+  reasons: string[]
+  term?: string
+  cueText?: string
+}
+export type PlanView = {
+  id: string
+  planId: string
+  version: number
+  status: 'ready' | 'paused' | 'failed' | 'discarded' | 'committed'
+  baseRevision: string
+  stale: boolean
+  request: string
+  steps: PlanStep[]
+  pause: { reason: string; message: string; resumable: boolean } | null
+  usage: { calls: number; replans: number; retries: number }
+  limits: { calls: number; replans: number; retries: number }
+  cuts: { cards: PlanCut[]; selectedIds: string[]; beforeDurationUs: number; afterDurationUs: number } | null
+  changes: { cueId: string }[]
+  blockers: string[]
+  warnings: string[]
+  digest: string | null
+  empty: boolean
+}
+export type PlanAction =
+  | { action: 'select'; cutIds: string[] }
+  | { action: 'retry'; stepId?: string }
+  | { action: 'resume' }
+  | { action: 'removeStep'; stepId: string }
+  | { action: 'revalidate'; revisionId: string }
+  | { action: 'discard' }
+  | { action: 'commit'; digest: string; draftId: string | null }
 export type Conversation = { id: string; title: string; summary: string; updatedAt: string; messageCount: number }
 export type AssistantTurn = {
   conversation: Conversation
   user: AssistantMessage
   assistant: AssistantMessage
   toolResult?: AssistantMessage
+  plan?: PlanView
   context: { revisionId: string; draft: { id: string; name: string | null } | null; draftChanged: boolean }
 }
 export type AssistantSend = {
@@ -555,6 +610,16 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messageId, digest, draftId }),
+    })).json(),
+  readPlan: async (id: string, conversationId: string, planId: string): Promise<PlanView> =>
+    (await request(`/api/projects/${id}/conversations/${conversationId}/plans/${planId}`)).json(),
+  actOnPlan: async (
+    id: string, conversationId: string, plan: PlanView, action: PlanAction,
+  ): Promise<{ plan: PlanView; receipt?: AssistantMessage } | PlanView> =>
+    (await request(`/api/projects/${id}/conversations/${conversationId}/plans/${plan.planId}/actions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ do: { ...action, expectedVersion: plan.version } }),
     })).json(),
   clearConversation: async (id: string, conversationId: string): Promise<void> => {
     await request(`/api/projects/${id}/conversations/${conversationId}`, { method: 'DELETE' })
