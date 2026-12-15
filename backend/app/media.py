@@ -160,7 +160,7 @@ Chunk = tuple[float, float]
 
 CHUNK_LIMIT_SEC = 25.0
 _CUT_WINDOW_SEC = 8.0
-_SILENCE = "silencedetect=noise=-35dB:d=0.3"
+_SILENCE_DB = -35
 _SAMPLE_RATE = 16000
 _FRAME = _SAMPLE_RATE // 10
 # ffprobe's mp3 duration is an estimate that can overshoot the decoded audio
@@ -172,11 +172,15 @@ def duration(ffprobe_bin: str, path: Path) -> float:
     return float(_ffprobe(ffprobe_bin, path, "-show_format")["format"]["duration"])
 
 
+def _silence_filter(min_sec: float) -> str:
+    return f"silencedetect=noise={_SILENCE_DB}dB:d={min_sec:.6f}"
+
+
 def detect_silences(
     ffmpeg_bin: str, audio: Path, length: float, *, min_sec: float = 0.3, source: bool = False,
 ) -> list[Silence]:
     """Pauses of at least `min_sec`, in time order. `source` reads a Project video on its own clock."""
-    detector = f"silencedetect=noise=-35dB:d={min_sec}" if min_sec != 0.3 else _SILENCE
+    detector = _silence_filter(min_sec)
     command = [ffmpeg_bin, "-hide_banner", "-nostats"]
     if source:
         command += [*_SOURCE_INPUT, "-i", str(audio), "-map", "0:a:0", "-af", f"aresample=async=1:first_pts=0,{detector}"]
@@ -200,7 +204,7 @@ def detect_silences(
 
 
 _LEVEL_RATE = 8000
-_LEVEL_WINDOW_SEC = 20.0
+_LEVEL_WINDOW_SEC = 120.0
 SILENT_DB = -96.0
 
 

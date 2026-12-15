@@ -93,11 +93,13 @@ def detect(
     for found in silences:
         whole = microseconds(found[0]), microseconds(found[1])
         for piece in subtract(whole, cuts):
+            level = None
             kind = edge_kind(piece, source_us) or "pause"
             edge = edges.get(kind)
             removal = shorten_edge(kind, piece, edge.rule) if edge else shorten(piece, rule)
             for start, end in clip(removal, ranges, cuts) if removal else []:
-                level = media.silence_level_db(ffmpeg_bin, source, piece[0] / 1_000_000, piece[1] / 1_000_000) if verify else None
+                if verify and level is None:  # one probe per silence, however many parts of it are removed
+                    level = media.silence_level_db(ffmpeg_bin, source, piece[0] / 1_000_000, piece[1] / 1_000_000)
                 uncertain = level is not None and level > NOISY_DB
                 needs_confirmation = edge is not None and not edge.confirmed
                 candidates.append({
