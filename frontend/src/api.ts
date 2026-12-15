@@ -286,6 +286,41 @@ export type TimelineImpact = {
   warnings: string[]
 }
 
+export type PausePacing = 'natural' | 'balanced' | 'fast' | 'custom'
+export type PauseEdgeOptions = { thresholdSec?: number; retainSec?: number; confirmed?: boolean }
+export type PauseOptions = {
+  pacing?: PausePacing
+  thresholdSec?: number
+  retainSec?: number
+  ranges?: TimelineRange[]
+  opening?: PauseEdgeOptions
+  closing?: PauseEdgeOptions
+}
+export type PauseCandidate = {
+  id: string
+  kind: 'pause' | 'opening' | 'closing'
+  startUs: number
+  endUs: number
+  removeStartUs: number
+  removeEndUs: number
+  levelDb: number | null
+  uncertain: boolean
+  needsConfirmation: boolean
+  reasons: string[]
+  selected: boolean
+}
+export type PauseReport = {
+  hasAudio: boolean
+  pacing: PausePacing
+  thresholdSec: number
+  retainSec: number
+  candidates: PauseCandidate[]
+  selectedRangesUs: [number, number][]
+  beforeDurationUs: number
+  afterDurationUs: number
+  warnings: string[]
+}
+
 type TranslationProposal = {
   targetLang: TargetLanguage
   cues: Pick<Cue, 'id' | 'text' | 'translation' | 'translationEdited' | 'translationStale'>[]
@@ -408,6 +443,13 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(edit),
+      signal,
+    })).json(),
+  detectPauses: async (id: string, options: PauseOptions, signal?: AbortSignal): Promise<PauseReport> =>
+    (await request(`/api/projects/${id}/pauses`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options),
       signal,
     })).json(),
   readDrafts: (id: string) => draftRequest(id),
