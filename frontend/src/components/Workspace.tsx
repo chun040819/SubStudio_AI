@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { isRunning, isProjectLocked, type Cue, type DraftPreview, type Project } from '@/api'
+import { isRunning, isProjectLocked, type Cue, type DraftPreview, type CaptionOptions, type Project } from '@/api'
 import { ASRReview } from '@/components/ASRReview'
 import { ProjectAIPanel } from '@/components/ProjectAIPanel'
 import { DraftPanel } from '@/components/DraftPanel'
@@ -69,6 +69,7 @@ export function Workspace({ project }: { project: Project }) {
   const error = useStore((s) => s.error)
   const startingJob = useStore((s) => s.startingJob)
   const { width, height, durationSec, codec, hasAudio } = project.video
+  const [captions, setCaptions] = useState<CaptionOptions>({ semanticStyle: 'minimal' })
   const cues = project.cues ?? NO_CUES
   const running = isRunning(project)
   const locked = isProjectLocked(project) || startingJob
@@ -118,7 +119,7 @@ export function Workspace({ project }: { project: Project }) {
           <PolishControl key={project.id} project={project} locked={locked} />
           <CorrectionReview key={`fix-${project.id}`} project={project} locked={locked} />
           <ResegmentReview key={`seg-${project.id}`} project={project} locked={locked} />
-          <ExportMenu project={project} />
+          <ExportMenu project={project} captions={captions} />
           <LanguageControl />
         </div>
       </header>
@@ -138,7 +139,7 @@ export function Workspace({ project }: { project: Project }) {
               {t('Draft playback: {name}', { name: previewDraft.name })}
             </span>
           )}
-          <Preview key={project.id} project={project} cues={cues} cuts={playbackCuts} />
+          <Preview key={project.id} project={project} cues={cues} cuts={playbackCuts} captions={captions} setCaptions={setCaptions} />
           {project.lastJob && <JobStatus job={project.lastJob} cueCount={cues.length} />}
         </main>
 

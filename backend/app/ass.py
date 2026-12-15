@@ -79,15 +79,77 @@ def _style_line(kind: RowKind, style: dict, width: int, height: int) -> str:
     return "Style: " + ",".join(values)
 
 
-def render(project: dict, mode: DisplayMode) -> str:
+def _inline(text: str) -> str:
+    return text.replace("\\", "＼").replace("{", "｛").replace("}", "｝").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\N")
+
+
+def _tags(properties: dict, effect: str) -> str:
+    scale = properties["scale"] * 100
+    size = rf"\fscx{_ass_number(scale)}\fscy{_ass_number(scale)}"
+    color = _colour(properties["color"])[4:]
+    tags = rf"\1c&H{color}&\b{int(properties['bold'])}"
+    if effect == "pop":
+        peak = _ass_number(scale * 1.15)
+        return tags + size + rf"\t(0,120,\fscx{peak}\fscy{peak})\t(120,260,{size})"
+    if effect == "fade":
+        tags += r"\1a&HFF&\t(0,220,\1a&H00&)"
+    return tags + size
+
+
+def _span_text(text: str, span: dict, cue_start: float, base_color: str) -> str:
+    bounds, effect = span["range"], span["effect"]
+    start, end = bounds["start"], bounds["end"]
+    tags = _tags(span["properties"], effect)
+    timing = span["timing"]
+    if effect == "colorReveal":
+        base = _colour(base_color)[4:]
+        color = _colour(span["properties"]["color"])[4:]
+        offset = round(cue_start * 100) * 10
+        onset = max(0, round(timing["start"] * 1000) - offset)
+        finish = max(onset + 1, round(timing["end"] * 1000) - offset)
+        tags += rf"\1c&H{base}&\t({onset},{finish},\1c&H{color}&)"
+    if effect != "karaoke":
+        return "{" + tags + "}" + _inline(text[start:end])
+    secondary = _colour(base_color)[4:]
+    parts = ["{" + tags + rf"\2c&H{secondary}&" + "}"]
+    offset = round(cue_start * 100)
+    for word in timing["words"]:
+        word_start, word_end = max(start, word["from"]), min(end, word["to"])
+        if start < word_start:
+            parts.append(r"{\kt0\k0}" + _inline(text[start:word_start]))
+        onset = max(0, round(word["start"] * 100) - offset)
+        finish = max(onset + 1, round(word["end"] * 100) - offset)
+        parts.append(rf"{{\kt{onset}\kf{finish - onset}}}" + _inline(text[word_start:word_end]))
+        start = word_end
+    return "".join(parts) + r"{\kt0\k0}" + _inline(text[start:end])
+
+
+def _row_text(text: str, spans: list[dict], kind: RowKind, cue_start: float, base_color: str) -> str:
+    if not spans:
+        return _text(text)
+    parts = []
+    at = 0
+    for span in spans:
+        start, end = span["range"]["start"], span["range"]["end"]
+        parts.extend((_inline(text[at:start]), _span_text(text, span, cue_start, base_color), rf"{{\r{_STYLE_NAMES[kind]}}}"))
+        at = end
+    return "".join(parts) + _inline(text[at:])
+
+
+def render(project: dict, mode: DisplayMode, spans: dict | None = None) -> str:
     """The ASS file for a Project in a Display Mode. One Dialogue per Cue; in
     Bilingual the second row switches style with `\\N{\\r<style>}`."""
     style, video = project["style"], project["video"]
     width, height = video["width"], video["height"]
     dialogues = []
     for cue, shown in in_time_order(project.get("cues") or [], mode, style["order"]):
-        (first_kind, first_text), *rest = shown
-        body = _text(first_text) + "".join(f"\\N{{\\r{_STYLE_NAMES[k]}}}{_text(t)}" for k, t in rest)
+        marks = (spans or {}).get(cue.get("id"), {})
+        styled: list[tuple[RowKind, str]] = [
+            (kind, _row_text(text, marks.get(kind, []), kind, cue["start"], style[kind]["color"]))
+            for kind, text in shown
+        ]
+        (first_kind, first_text), *rest = styled
+        body = first_text + "".join(f"\\N{{\\r{_STYLE_NAMES[k]}}}{text}" for k, text in rest)
         timing = f"{_time(cue['start'])},{_time(cue['end'])}"
         dialogues.append(f"Dialogue: 0,{timing},{_STYLE_NAMES[first_kind]},,0,0,0,,{body}")
     lines = [

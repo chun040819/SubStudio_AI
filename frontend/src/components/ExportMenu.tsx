@@ -1,4 +1,4 @@
-import { api, isRunning, type Project } from '@/api'
+import { api, isRunning, type CaptionOptions, type Project } from '@/api'
 import { UntranslatedNote } from '@/components/DisplayModeToggle'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassMenu, GlassMenuContent, GlassMenuGroup, GlassMenuItem, GlassMenuSeparator, GlassMenuTrigger } from '@/components/liquid-glass/glass-menu'
@@ -9,9 +9,9 @@ import { ChevronDown } from 'lucide-react'
 
 const itemLayout = 'h-auto! min-h-10 py-2 whitespace-normal!'
 const formats = [
-  { kind: 'srt', label: 'SRT subtitles' },
-  { kind: 'vtt', label: 'WebVTT subtitles' },
-  { kind: 'ass', label: 'ASS subtitles (styled)' },
+  { kind: 'srt', label: 'SRT subtitles', warning: 'Text and timing only.' },
+  { kind: 'vtt', label: 'WebVTT subtitles', warning: 'This export contains text and timing. WebVTT styling depends on the player.' },
+  { kind: 'ass', label: 'ASS subtitles (styled)', warning: 'Includes effects supported by ASS. Fonts and effect playback depend on the player.' },
 ] as const
 
 function download(href: string) {
@@ -20,11 +20,10 @@ function download(href: string) {
 }
 
 /** Top-bar menu for the current Display Mode; the backend names each download `<project>.<lang>.<ext>`. */
-export function ExportMenu({ project }: { project: Project }) {
+export function ExportMenu({ project, captions }: { project: Project; captions: CaptionOptions }) {
   const { t } = useI18n()
   const flush = useStore((state) => state.flush)
   const render = useStore((state) => state.render)
-  const mode = project.displayMode ?? 'original'
   const rendered = project.render
 
   return (
@@ -33,18 +32,23 @@ export function ExportMenu({ project }: { project: Project }) {
         <GlassButton size="sm" material="tinted" icon={<ChevronDown />} iconPosition="end">{t('Export')}</GlassButton>
       </GlassMenuTrigger>
       <GlassMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
-        {formats.map(({ kind, label }) => (
+        {formats.map(({ kind, label, warning }) => (
           <GlassMenuItem key={kind} className={itemLayout} onSelect={async () => {
             // Pending edits are saved first so the download is never an older copy.
             await flush()
-            download(api.exportUrl(project.id, kind, mode))
+            const state = useStore.getState()
+            if (state.current?.id !== project.id || state.saveState !== 'saved') return
+            download(api.exportUrl(project.id, kind, state.current.displayMode ?? 'original', captions))
           }}>
-            {t(label)}
+            <span className="flex max-w-72 flex-col gap-0.5">
+              <span>{t(label)}</span>
+              <span className="text-muted-foreground text-xs">{t(warning)}</span>
+            </span>
           </GlassMenuItem>
         ))}
         <GlassMenuSeparator />
         {/* Progress shows over the preview while the Render Job runs. */}
-        <GlassMenuItem className={itemLayout} disabled={isRunning(project)} onSelect={() => void render()}>
+        <GlassMenuItem className={itemLayout} disabled={isRunning(project)} onSelect={() => void render(captions)}>
           {t('Render MP4 with burned-in subtitles')}
         </GlassMenuItem>
         {rendered && (

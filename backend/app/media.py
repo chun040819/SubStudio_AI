@@ -319,6 +319,7 @@ def burn_in(
     target: Path,
     length: float,
     on_progress: Callable[[float], None],
+    *, window: tuple[float, float] | None = None,
 ) -> None:
     """H.264 + AAC MP4 at the source resolution with the ASS subtitles drawn in by
     libass using only the bundled fonts. Reports the share of `length` encoded."""
@@ -328,9 +329,11 @@ def burn_in(
     options = _run([ffmpeg_bin, "-hide_banner", "-h", "filter=subtitles"], "FFMPEG_BIN")
     if any(line.split()[:1] == ["wrap_unicode"] for line in options.stdout.splitlines()):
         graph += ":wrap_unicode=1"
+    # Output seeking keeps the original time at the subtitles filter.
+    clip = ["-ss", str(window[0]), "-t", str(window[1])] if window else []
     command = [
         ffmpeg_bin, "-v", "error", "-nostats", "-y", *_SOURCE_INPUT, "-i", str(source),
-        "-map", "0:v:0", "-map", "0:a:0?", "-vf", graph,
+        "-map", "0:v:0", "-map", "0:a:0?", "-vf", graph, *clip,
         "-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
         "-progress", "pipe:1", "-f", "mp4", str(target),
