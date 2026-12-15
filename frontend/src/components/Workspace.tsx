@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { isRunning, isProjectLocked, type Cue, type DraftPreview, type CaptionOptions, type Project } from '@/api'
+import { AssistantPanel } from '@/components/AssistantPanel'
 import { ASRReview } from '@/components/ASRReview'
 import { ProjectAIPanel } from '@/components/ProjectAIPanel'
 import { DraftPanel } from '@/components/DraftPanel'
@@ -80,6 +81,7 @@ export function Workspace({ project }: { project: Project }) {
   const lockedDraftId = running ? project.lastJob?.draftId : undefined
   const previewDraft = drafts.active?.baseRevisionId === project.revisionId ? drafts.active : undefined
   const [review, setReview] = useState<DraftPreview | null>(null)
+  const [assistant, setAssistant] = useState(false)
   const preview = review && previewDraft && review.identity.draftId === previewDraft.id
     && review.identity.draftVersion === previewDraft.version
     && review.identity.baseRevision === project.revisionId ? review : null
@@ -122,13 +124,16 @@ export function Workspace({ project }: { project: Project }) {
           <PolishControl key={project.id} project={project} locked={locked} />
           <CorrectionReview key={`fix-${project.id}`} project={project} locked={locked} />
           <ResegmentReview key={`seg-${project.id}`} project={project} locked={locked} />
+          <GlassButton size="sm" material="tinted" aria-pressed={assistant} onClick={() => setAssistant((open) => !open)}>
+            {t('Assistant')}
+          </GlassButton>
           <ExportMenu project={project} captions={captions} />
           <LanguageControl />
         </div>
       </header>
       {error && <Diagnostic detail={error} className="border-b px-4 py-2" />}
 
-      <div className="grid min-h-0 flex-1 overflow-y-auto lg:grid-cols-[18rem_minmax(0,1fr)_17rem] lg:overflow-hidden">
+      <div className={`grid min-h-0 flex-1 overflow-y-auto lg:overflow-hidden ${assistant ? 'lg:grid-cols-[18rem_minmax(0,1fr)_17rem_20rem]' : 'lg:grid-cols-[18rem_minmax(0,1fr)_17rem]'}`}>
         <CueList
           cues={cues}
           locked={locked}
@@ -165,6 +170,7 @@ export function Workspace({ project }: { project: Project }) {
             <dd>{t(hasAudio ? 'Yes' : 'No audio track')}</dd>
           </dl>
         </aside>
+        {assistant && <AssistantPanel key={project.id} project={project} draft={drafts.active} onClose={() => setAssistant(false)} />}
       </div>
       <TimelineEditor key={`timeline:${project.id}`} project={project} cues={cues} cuts={playbackCuts} drafts={drafts} locked={locked} />
       <JoinReview key={`join:${project.id}`} project={project} captions={captions} />
