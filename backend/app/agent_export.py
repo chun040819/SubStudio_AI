@@ -189,4 +189,6 @@ def download(store: ProjectStore, project_id: str, conversation_id: str, message
     receipt = assistant.find_message(store, project_id, conversation_id, "exportApproved", message_id)
     if receipt is None or not state["ready"]:
         raise agent.ApprovalConflict("This export is not finished")
+    if (jid := receipt["data"].get("jobId")) and job_status(jid).get("id") != jid:
+        raise agent.ApprovalConflict("A later render replaced this export")
     return receipt["data"]

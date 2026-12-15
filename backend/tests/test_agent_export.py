@@ -109,3 +109,25 @@ def test_an_mp4_export_confirms_the_replacement_and_downloads_only_when_the_job_
     assert again["data"]["view"]["overwrite"]["replacesPreviousRender"] is True
     assert approve(client, conversation, again).status_code == 409  # replacing the earlier video must be confirmed
     assert approve(client, conversation, again, replacePrevious=True).status_code == 200
+
+
+@needs_libass
+def test_a_failed_render_keeps_the_previous_video_downloadable(client, tmp_path, monkeypatch):
+    from app import media
+
+    url, conversation = setup(client, tmp_path)
+    first = propose(client, url, conversation, format="mp4").json()
+    assert finish(client, approve(client, conversation, first).json()["data"]["jobId"])["status"] == "done"
+    kept = client.get(f"{url}/render").content
+
+    def fail(*args, **kwargs):
+        raise media.MediaError("boom")
+
+    monkeypatch.setattr(media, "burn_in", fail)
+    second = propose(client, url, conversation, format="mp4").json()
+    started = approve(client, conversation, second, replacePrevious=True)
+    assert finish(client, started.json()["data"]["jobId"])["status"] == "failed"
+
+    assert client.get(f"{conversation}/exports/{second['id']}").json()["ready"] is False
+    assert client.get(f"{conversation}/exports/{second['id']}/download").status_code == 409
+    assert client.get(f"{url}/render").content == kept

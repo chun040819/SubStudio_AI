@@ -195,7 +195,7 @@ def preview(ctx: Context, plan_id: str, step_ids: list[str] | None = None) -> di
 
 
 def public(shown: dict) -> dict:
-    return {key: value for key, value in shown.items() if key not in ("patch",)}
+    return {key: value for key, value in shown.items() if key != "patch"}
 
 
 def reverse(ctx: Context, plan_id: str, request: ReversalRequest) -> dict:
@@ -213,9 +213,7 @@ def reverse(ctx: Context, plan_id: str, request: ReversalRequest) -> dict:
         raise agent.ApprovalConflict("Approve the exact reversal preview shown in this conversation")
     patch = shown["patch"]
     project = ctx.store.read(ctx.project_id)
-    by_id = {cue["id"]: cue for cue in project["cues"]}
     cues = [patch["cues"].get(cue["id"], cue) for cue in project["cues"]]
-    assert by_id.keys() == {cue["id"] for cue in cues}
     chosen = list(dict.fromkeys(request.stepIds))
     receipt: list[dict] = []
 
