@@ -172,12 +172,17 @@ def duration(ffprobe_bin: str, path: Path) -> float:
     return float(_ffprobe(ffprobe_bin, path, "-show_format")["format"]["duration"])
 
 
-def detect_silences(ffmpeg_bin: str, audio: Path, length: float) -> list[Silence]:
-    """Pauses of at least 0.3 s, in time order."""
-    result = _run(
-        [ffmpeg_bin, "-hide_banner", "-nostats", "-i", str(audio), "-af", _SILENCE, "-f", "null", "-"],
-        "FFMPEG_BIN",
-    )
+def detect_silences(
+    ffmpeg_bin: str, audio: Path, length: float, *, min_sec: float = 0.3, source: bool = False,
+) -> list[Silence]:
+    """Pauses of at least `min_sec`, in time order. `source` reads a Project video on its own clock."""
+    detector = f"silencedetect=noise=-35dB:d={min_sec}" if min_sec != 0.3 else _SILENCE
+    command = [ffmpeg_bin, "-hide_banner", "-nostats"]
+    if source:
+        command += [*_SOURCE_INPUT, "-i", str(audio), "-map", "0:a:0", "-af", f"aresample=async=1:first_pts=0,{detector}"]
+    else:
+        command += ["-i", str(audio), "-af", detector]
+    result = _run([*command, "-f", "null", "-"], "FFMPEG_BIN")
     if result.returncode != 0:
         raise MediaError("The audio could not be analysed")
     silences: list[Silence] = []
@@ -192,6 +197,31 @@ def detect_silences(ffmpeg_bin: str, audio: Path, length: float) -> list[Silence
     if start is not None:
         silences.append((start, length))
     return silences
+
+
+_LEVEL_RATE = 8000
+_LEVEL_WINDOW_SEC = 20.0
+SILENT_DB = -96.0
+
+
+def silence_level_db(ffmpeg_bin: str, source: Path, start: float, end: float) -> float:
+    """RMS level in dBFS of the start of [start, end) in the source audio; -96 for digital silence."""
+    span = min(end - start, _LEVEL_WINDOW_SEC)
+    command = [
+        ffmpeg_bin, "-v", "error", *_SOURCE_INPUT, "-ss", f"{start:.3f}", "-t", f"{span:.3f}", "-i", str(source),
+        "-map", "0:a:0", "-f", "s16le", "-ac", "1", "-ar", str(_LEVEL_RATE), "pipe:1",
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True)
+    except OSError:
+        raise ToolMissingError(f"Cannot run {ffmpeg_bin}; check FFMPEG_BIN in .env") from None
+    if result.returncode != 0:
+        raise MediaError("The audio could not be analysed")
+    samples = array("h", result.stdout[: len(result.stdout) // 2 * 2])
+    if not samples:
+        return SILENT_DB
+    energy = sum(sample * sample for sample in samples) / len(samples)
+    return max(10 * math.log10(energy / 32768**2), SILENT_DB) if energy else SILENT_DB
 
 
 def plan_chunks(ffmpeg_bin: str, audio: Path, length: float, silences: list[Silence]) -> list[Chunk]:

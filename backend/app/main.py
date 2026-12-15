@@ -5,6 +5,7 @@ import secrets
 import sqlite3
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
@@ -17,7 +18,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
 from app import alignment, analysis, asr_runs, ass, bilingual, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
-from app import cuesync, highlights, protection
+from app import cuesync, highlights, pauses, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
@@ -346,26 +347,108 @@ def read_waveform(
     }
 
 
+def _edit_impact(project: dict, folder: Path, action: timeline.Action, ranges: list[dict], time_base: timeline.TimeBase) -> dict:
+    before = timeline.Timeline.from_project(project)
+    step = before.plan(action, ranges, time_base)
+    after = before.apply(step)
+    cues = cuesync.changed_entries(project.get("cues") or [], before, after)
+    warnings = timeline.cut_warnings(before, after, project, folder, set())
+    if any(entry["review"] for entry in cues):
+        warnings.append("CUE_REVIEW_REQUIRED")
+    return {
+        "action": action, "timeBase": time_base, "sourceRangesUs": step["sourceRangesUs"],
+        "beforeDurationUs": before.preview_us, "afterDurationUs": after.preview_us,
+        "cutIntervals": [timeline.bounds(cut) for cut in after.cuts], "cues": cues, "warnings": warnings,
+    }
+
+
 @app.post("/api/projects/{project_id}/timeline/impact")
 def timeline_impact(
     project_id: str, edit: TimelineEdit, response: Response, store: ProjectStore = Depends(get_store),
 ) -> dict:
     """What an edit would do, without staging it: durations, cuts, Cues and boundary warnings."""
     project = store.read(project_id)
-    before = timeline.Timeline.from_project(project)
-    step = before.plan(edit.action, edit.intervals(), edit.timeBase)
-    after = before.apply(step)
-    cues = cuesync.changed_entries(project.get("cues") or [], before, after)
-    warnings = timeline.cut_warnings(before, after, project, store.folder(project_id), set())
-    if any(entry["review"] for entry in cues):
-        warnings.append("CUE_REVIEW_REQUIRED")
-    return _with_etag(response, {
-        "action": edit.action, "timeBase": edit.timeBase,
-        "sourceRangesUs": step["sourceRangesUs"],
-        "beforeDurationUs": before.preview_us, "afterDurationUs": after.preview_us,
-        "cutIntervals": [timeline.bounds(cut) for cut in after.cuts],
-        "cues": cues, "warnings": warnings, "revisionId": project.get("revisionId"),
-    })
+    impact = _edit_impact(project, store.folder(project_id), edit.action, edit.intervals(), edit.timeBase)
+    return _with_etag(response, {**impact, "revisionId": project.get("revisionId")})
+
+
+class PauseEdge(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thresholdSec: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    retainSec: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    confirmed: StrictBool = False
+
+
+class PauseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pacing: Literal["natural", "balanced", "fast", "custom"] = pauses.DEFAULT_PACING
+    thresholdSec: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    retainSec: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    ranges: list[TimelineRange] | None = Field(default=None, min_length=1)
+    opening: PauseEdge = PauseEdge()
+    closing: PauseEdge = PauseEdge()
+    verify: StrictBool = True
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        if self.pacing != "custom" and (self.thresholdSec is not None or self.retainSec is not None):
+            raise ValueError("Use pacing custom to set a threshold or retention")
+        if any(item.endUs <= item.startUs for item in self.ranges or []):
+            raise ValueError("A range must end after it starts")
+        return self
+
+    def rule(self) -> pauses.Rule:
+        if self.pacing == "custom":
+            if self.thresholdSec is None or self.retainSec is None:
+                raise ValueError("Custom pacing needs thresholdSec and retainSec")
+            return pauses.custom_rule(self.thresholdSec, self.retainSec)
+        return pauses.rule_for(self.pacing)
+
+    def edge(self, edge: PauseEdge, base: pauses.Rule) -> pauses.Edge:
+        threshold = base.thresholdUs if edge.thresholdSec is None else timeline.microseconds(edge.thresholdSec)
+        retain = base.retainUs if edge.retainSec is None else timeline.microseconds(edge.retainSec)
+        if retain >= threshold:
+            raise ValueError("The Retained Pause must be shorter than the pause threshold")
+        return pauses.Edge(pauses.Rule(threshold, retain), edge.confirmed)
+
+
+@app.post("/api/projects/{project_id}/pauses")
+async def detect_pauses(
+    project_id: str, request: PauseRequest, response: Response,
+    store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
+) -> dict:
+    """Cut Candidates that shorten pauses. Read-only: stage `selectedRangesUs` as a source `remove` edit."""
+    try:
+        rule = request.rule()
+        opening, closing = request.edge(request.opening, rule), request.edge(request.closing, rule)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    project = store.read(project_id)
+    edl = timeline.Timeline.from_project(project)
+    found: list[dict] = []
+    if project["video"]["hasAudio"]:
+        path, _ = store.video(project_id)
+        found = await run_in_threadpool(
+            pauses.detect, settings.ffmpeg_bin, path, source_duration=project["video"]["durationSec"], cuts=edl.cuts,
+            rule=rule, opening=opening, closing=closing, verify=request.verify,
+            ranges=[(item.startUs, item.endUs) for item in request.ranges] if request.ranges else None,
+        )
+    selected = [[item["removeStartUs"], item["removeEndUs"]] for item in found if item["selected"]]
+    body = {
+        "hasAudio": bool(project["video"]["hasAudio"]), "pacing": request.pacing,
+        "thresholdSec": rule.thresholdUs / timeline.MICROSECONDS, "retainSec": rule.retainUs / timeline.MICROSECONDS,
+        "candidates": found, "selectedRangesUs": selected,
+        "beforeDurationUs": edl.preview_us, "afterDurationUs": edl.preview_us, "warnings": [], "cues": [],
+    }
+    if selected:
+        impact = _edit_impact(
+            project, store.folder(project_id), "remove",
+            [timeline.bounds((start, end)) for start, end in selected], "source",
+        )
+        body.update({key: impact[key] for key in ("afterDurationUs", "warnings", "cues")})
+    return _with_etag(response, {**body, "revisionId": project.get("revisionId")})
 
 
 class DraftEdit(BaseModel):
