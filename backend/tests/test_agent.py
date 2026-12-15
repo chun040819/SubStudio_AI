@@ -290,3 +290,15 @@ def test_a_request_must_carry_exactly_one_form_of_call(client, tmp_path):
     })
 
     assert neither.status_code == both.status_code == 422
+
+
+def test_a_multi_cue_style_target_needs_approval_even_when_one_cue_differs(client, tmp_path):
+    url, conversation = setup(client, tmp_path)
+    cue_ids = ids(client, url)
+    client.patch(f"{url}/cues/{cue_ids[0]}/highlight-style", headers={"If-Match": f'"{project(client, url)["revisionId"]}"'},
+                 json={"properties": {"bold": True}})
+
+    result = outcome(run(client, url, conversation, call("c1", "edit_style", scope={"cueIds": cue_ids[:2]}, properties={"bold": True})))
+
+    assert result["status"] == "needsApproval" and result["result"]["reason"] == "bulk"
+    assert style_of(client, url, 1) == {}

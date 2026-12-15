@@ -254,7 +254,7 @@ def _needs_approval(turn: Turn, tool: str, changes: list[dict], reason: str, **e
 
 
 def edit_style(turn: Turn, args: StyleArgs) -> dict:
-    highlights.check_properties(args.properties)  # a bad property is a schema error, never a staged change
+    # A bad property raises InvalidHighlight, reported as INVALID_SCHEMA before any change is staged.
     resolved = turn.target(args.scope)
     cues = resolved["cues"]
     changes = _style_changes(cues, args)
@@ -263,7 +263,7 @@ def edit_style(turn: Turn, args: StyleArgs) -> dict:
     cue = {c["id"]: c for c in cues}[changes[0]["cueId"]]
     if args.action != "set":
         return _needs_approval(turn, "edit_style", changes, "unlock" if args.action == "unlock" else "reset")
-    if len(changes) > 1:
+    if len(cues) > 1:  # the size of the target decides, not how many Cues happen to differ
         return _needs_approval(turn, "edit_style", changes, "bulk")
     if len(args.properties) > 1:
         return _needs_approval(turn, "edit_style", changes, "compound")
@@ -439,7 +439,9 @@ def invoke(
         by_id = {cue["id"]: cue for cue in store.read(project_id).get("cues") or []}
         next_target = assistant.target_state([by_id[cue_id] for cue_id in envelope["affectedIds"]])
     # A call refused before it could run does not use up its callId, so the model may send it again fixed.
-    refused = envelope["status"] == "failed" and envelope["error"]["code"] in {"INVALID_JSON", "INVALID_SCHEMA", "UNKNOWN_TOOL"}
+    refused = envelope["status"] == "failed" and (
+        envelope["error"]["retryable"] or envelope["error"]["code"] in {"INVALID_JSON", "INVALID_SCHEMA", "UNKNOWN_TOOL"}
+    )
     reserved = None if refused else envelope["callId"]
     summary = {
         "ok": "Done", "needsApproval": "Waiting for your confirmation", "needsInput": "Which Cues do you mean?",
