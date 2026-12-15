@@ -4,7 +4,7 @@
 
 **Blocked by:** #01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] Job runner: in-process thread, one Job at a time, ordered named steps, status/step/progress/message/error persisted with the Project
 - [x] Job polling endpoint; frontend polls every 1 s, shows step + progress over the preview; video still playable; Cue list locked during a Job

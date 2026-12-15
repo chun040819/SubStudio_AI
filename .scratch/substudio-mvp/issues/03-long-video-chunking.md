@@ -4,7 +4,7 @@
 
 **Blocked by:** #02
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] Silence detection pass stored with the Project
 - [x] Chunk planner: ≤ ~25 s, cut at longest silence in the final ~8 s before the limit, else energy minimum; no overlap

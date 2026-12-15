@@ -5,6 +5,7 @@ import pytest
 from tests.project_api import update_project
 from tests.test_agent_plan import PLAN, act, english, planned, setup, stage  # noqa: F401  (english is an autouse fixture)
 from tests.test_assistant import project
+from tests.test_revision_history import restart
 
 
 def committed(client, tmp_path, steps=PLAN):
@@ -106,3 +107,22 @@ def test_an_uncommitted_or_foreign_plan_cannot_be_reversed(client, tmp_path):
     plan = planned(stage(client, url, conversation))
     assert preview(client, conversation, plan, "mark").status_code == 409
     assert client.get(f"{conversation}/plans/plan_nope/reversal").status_code == 404
+
+
+def test_a_compound_edit_spans_three_tool_families_and_is_undone_after_a_restart(client, settings, tmp_path):
+    url, conversation, plan, before = committed(client, tmp_path)
+    after = project(client, url)
+    assert {step["tool"] for step in PLAN} == {"find_pauses", "translate_cues", "highlight_terms"}
+    assert after["revisionId"] != before["revisionId"] and after["cutIntervals"] and after["targetLang"] == "en"
+    assert after["cues"][2]["highlights"]
+
+    with restart(settings) as reopened:
+        reloaded = reopened.get(url).json()
+        assert reloaded["revisionId"] == after["revisionId"] and reloaded["canUndo"]
+        undone = reopened.post(f"{url}/history/undo", headers={"If-Match": f'"{after["revisionId"]}"'})
+        assert undone.status_code == 200, undone.text
+        restored = undone.json()
+        assert restored["cues"] == before["cues"] and not restored.get("cutIntervals")
+        assert restored.get("targetLang") == before.get("targetLang")  # one Undo reverts every step of the task
+        redone = reopened.post(f"{url}/history/redo", headers={"If-Match": f'"{restored["revisionId"]}"'}).json()
+        assert redone["cutIntervals"] == after["cutIntervals"] and redone["cues"][2]["highlights"] == after["cues"][2]["highlights"]

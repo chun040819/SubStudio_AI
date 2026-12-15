@@ -4,7 +4,7 @@ import json
 import secrets
 import shutil
 from collections.abc import Callable
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -97,7 +97,7 @@ def steps(
             segments=state["segments"], chunks=state.get("originalChunks"), cues=shaped,
         )
         write_json(archive, run.model_dump())
-        fields = {"asrRunAsset": {
+        fields: dict[str, Any] = {"asrRunAsset": {
             "id": run_id, "kind": "original-asr" if original else "asr-run",
             "file": archive.name, "checksum": projectdb.digest(archive), "size": archive.stat().st_size,
             "media": {"model": run.model, "language": run.language, "cueCount": len(shaped), "rawAvailable": raw_available},

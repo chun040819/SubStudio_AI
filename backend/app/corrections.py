@@ -613,7 +613,7 @@ def review(store: ProjectStore, project_id: str, decision: Review, expected: str
             cue = by_id.get(cue_id)
             if cue is None or _hash(cue["text"]) != base:
                 raise ReviewConflict("A Cue changed after this was suggested. Reload the review and try again.")
-            text = decision.edits.get(cid, replacement).strip()
+            text = (decision.edits.get(cid) or replacement or "").strip()
             if not text:
                 raise InvalidCorrectionRequest("A replacement cannot be empty")
             if text != replacement and not _plausible(

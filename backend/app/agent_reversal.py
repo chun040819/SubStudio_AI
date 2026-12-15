@@ -202,8 +202,8 @@ def reverse(ctx: Context, plan_id: str, request: ReversalRequest) -> dict:
     """Commit the previewed reversal as one revision with its own Undo. The digest binds it to the preview."""
     message, plan = _committed(ctx, plan_id)
     key = f"reverse-{plan_id}-{request.digest[7:23]}"
-    if receipt := assistant.find_message(ctx.store, ctx.project_id, ctx.conversation_id, "reversalApplied", key):
-        return {"receipt": receipt, "reversal": public(preview(ctx, plan_id))}
+    if prior := assistant.find_message(ctx.store, ctx.project_id, ctx.conversation_id, "reversalApplied", key):
+        return {"receipt": prior, "reversal": public(preview(ctx, plan_id))}
     if request.revisionId not in (None, ctx.store.read(ctx.project_id)["revisionId"]):
         raise projectdb.RevisionConflict("The Project changed. Review the reversal again")
     shown = preview(ctx, plan_id, request.stepIds)

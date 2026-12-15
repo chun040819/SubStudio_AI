@@ -15,9 +15,9 @@ Recorded 2026-12-15 on top of commit `6691820` (#39), including the test fix in 
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Backend tests, Docker | `docker compose --profile test run --rm --build test` | First run: 591 passed, **3 failed**. All three were `test_render_job_exports_the_edit_with_captions_at_the_proxy_intervals` reading the nonexistent `client.app.state.store`. Fixed in the test; `tests/test_cut_render.py` then passed (20 passed). |
-| Backend tests, macOS | `cd backend && uv run --locked pytest` | 561 passed, 33 skipped. The skips are real-FFmpeg render tests that need a libass build, which the host ffmpeg lacks. Docker runs them. |
-| Type check | `cd backend && uv run --locked pyright` | **Fails: 21 errors, 0 warnings.** 16 are in `app/` (`evidence.py`, `corrections.py`, `agent_reversal.py`, `generate.py`, `glossary.py`, `main.py`, `translate.py`) and 5 in `tests/`. Unresolved. The earlier README claim that Pyright passed no longer holds. |
+| Backend tests, Docker | `docker compose --profile test run --rm --build test` | First run: 591 passed, 3 failed (a test read the nonexistent `client.app.state.store`; fixed). Re-run on 2026-12-16 after the gap fixes below: **600 passed, 0 failed**, including the real-FFmpeg render tests. |
+| Backend tests, macOS | `cd backend && uv run --locked pytest` | 566 passed, 33 skipped (2026-12-16). The skips are real-FFmpeg render tests that need a libass build, which the host ffmpeg lacks. Docker runs them. |
+| Type check | `cd backend && uv run --locked pyright` | **0 errors, 0 warnings.** The 21 errors found on 2026-12-15 (Optional narrowing, dict/list typing, `Target`/`DisplayMode` literals) were fixed with no behavior change. |
 | Frontend build | `cd frontend && npm ci && npm run build` | Passes. Vite warns that one chunk exceeds 500 kB. |
 | Frontend lint | `npm run lint` | 0 errors, 9 warnings (`react/set-state-in-effect` in `CorrectionReview`, `ASRReview`, `TimelineEditor` and others). |
 | Browser flows | none | **Not run.** No browser E2E command exists yet (test plan calls it a future deliverable). Stateful UI flows, keyboard navigation, both interface languages and multi-select have no automated browser coverage. |
@@ -30,13 +30,13 @@ Each runs against generated media and a fake gateway. The misrecognition is an i
 
 1. **Correction (LoRA).** `tests/test_corrections.py`: slide evidence supports replacing 蘿拉 with LoRA, a batch is one revision, undo restores every Cue, and the original ASR Run stays retrievable (`tests/test_asr_runs.py`).
 2. **Semantics.** `tests/test_semantics.py`, `tests/test_semantic_styles.py`, `tests/test_effects.py`: number outranks term, restyling and effect switching make zero provider calls, and Resegmentation leaves Cue text unchanged. Decoded-frame comparison with the precise preview (T8) was not run as a demonstration.
-3. **Agent compound edit.** `tests/test_agent_plan.py::test_a_compound_plan_is_staged_reviewed_then_committed_and_undone_once` and `tests/test_agent_reversal.py` cover staging, candidate deselection, one commit, export confirmation, and undo. Undo after an app restart was **not** demonstrated here; no test in these files reopens the Project. Persistence across restarts (T1) is not cited as evidence. The "three or more tool families" check is also not evidenced.
+3. **Agent compound edit.** `tests/test_agent_plan.py::test_a_compound_plan_is_staged_reviewed_then_committed_and_undone_once` and `tests/test_agent_reversal.py` cover staging, candidate deselection, one commit, export confirmation, and undo. `tests/test_agent_reversal.py::test_a_compound_edit_spans_three_tool_families_and_is_undone_after_a_restart` now reopens the app, undoes the whole task in one step and redoes it, and asserts the plan spans three tool families (`find_pauses`, `translate_cues`, `highlight_terms`).
 4. **Negative evidence.** `tests/test_corrections.py::test_unrelated_transformer_slide_cannot_justify_correcting_laura` and `test_an_unrelated_slide_cannot_justify_a_replacement`: an unrelated slide term is never inserted.
 
 ## Unsupported or unresolved
 
-- Pyright errors above.
+- Frontend lint still reports 9 `react/set-state-in-effect` and `only-export-components` warnings. They are not refactored without browser coverage, which could change behavior unseen.
 - The full bilingual workflow was not reproduced on macOS or Docker, and recovery, security and operations suites (T1, T12) have no separate evidence beyond the unit tests in the passing suite.
-- No browser automation; no live-API evidence for P1 features.
+- No browser automation (no E2E command); no live-API evidence for P1 features. Decoded-frame comparison of the precise preview with burn-in (T8) is not a recorded demonstration.
 - 33 tests skip on hosts without libass; run the Docker suite for full coverage.
 - Out of scope per spec Q32 (no research experiments): research experiments, model benchmarks, CER/WER reports.

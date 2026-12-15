@@ -154,7 +154,7 @@ def parse_csv(text: str) -> list[dict]:
                 continue
             if len(row) != len(names):
                 raise InvalidGlossary([{"path": f"entries[{len(entries)}]", "message": f"Expected {len(names)} columns, got {len(row)}"}])
-            cells = dict(zip(names, row))
+            cells: dict[str, Any] = dict(zip(names, row))
             for key in LIST_COLUMNS:
                 if key in cells:
                     cells[key] = [item for item in cells[key].replace("\r\n", "\n").split("\n") if item.strip()]

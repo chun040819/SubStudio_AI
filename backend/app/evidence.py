@@ -70,7 +70,7 @@ def _region(box: object) -> dict | None:
     numbers = [_number(item) for item in box]
     if any(item is None for item in numbers):
         return None
-    x, y, width, height = numbers
+    x, y, width, height = (item for item in numbers if item is not None)
     if x < 0 or y < 0 or width <= 0 or height <= 0 or x + width > 1 + _EDGE or y + height > 1 + _EDGE:
         return None
     return {"x": x, "y": y, "width": min(width, 1 - x), "height": min(height, 1 - y)}
