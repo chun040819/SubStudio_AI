@@ -10,6 +10,7 @@ import pytest
 
 from app import media, render, timeline
 from app.config import FONTS_DIR
+from app.projects import ProjectStore
 from tests import media_fixtures as fixtures
 from tests.project_api import update_project
 from tests.test_generate import finish, upload
@@ -252,7 +253,7 @@ def test_the_proxy_refuses_an_uncut_video_and_a_window_outside_the_edit(client, 
 
 @pytest.mark.parametrize("fade", [{}, {"audioFades": False}, {"audioFadeMs": 30}])
 @needs_libass
-def test_render_job_exports_the_edit_with_captions_at_the_proxy_intervals(client, tmp_path, fade):
+def test_render_job_exports_the_edit_with_captions_at_the_proxy_intervals(client, settings, tmp_path, fade):
     source = fixtures.tones(tmp_path / "tones.mp4", (3, 0.5), (3, 0.5), (3, 0.5))
     project = upload(client, source).json()
     url = clean_url(project)
@@ -267,7 +268,7 @@ def test_render_job_exports_the_edit_with_captions_at_the_proxy_intervals(client
     path = tmp_path / "rendered.mp4"
     path.write_bytes(exported.content)
     assert abs(float(probe(path)["format"]["duration"]) - 6) < 0.3
-    script = (client.app.state.store.folder(project["id"]) / "render.ass").read_text("utf-8")
+    script = (ProjectStore(settings).folder(project["id"]) / "render.ass").read_text("utf-8")
     dialogue = [line for line in script.splitlines() if line.startswith("Dialogue")]
     assert [line.split(",")[1:3] for line in dialogue] == [["0:00:00.50", "0:00:02.50"], ["0:00:06.00", "0:00:08.00"]]
     assert hash_of(source) == before
