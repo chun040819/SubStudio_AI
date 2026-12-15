@@ -571,6 +571,8 @@ const taiwanese = {
   'Jump to {time}': '跳到 {time}',
   'Search results: {total}': '搜尋結果：{total} 筆',
   'Showing the first matches only': '僅顯示前幾筆結果',
+  'Show more matches ({shown} of {total})': '顯示更多結果（{shown} / {total}）',
+  'Select all Cues': '選取全部字幕',
   'Target: {count} Cues': '目標：{count} 句字幕',
   'From your target': '來自你指定的目標',
   'From your selection': '來自你的選取',

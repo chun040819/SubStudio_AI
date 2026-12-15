@@ -460,6 +460,7 @@ export type AssistantMessage = {
     truncated?: boolean
     query?: string
     envelope?: AssistantEditPreview
+    candidateTotal?: number
     callId?: string
     planId?: string
   }
@@ -669,6 +670,10 @@ export const api = {
     id: string, conversationId: string, after = 0,
   ): Promise<{ conversation: Conversation; items: AssistantMessage[]; nextCursor: number | null }> =>
     (await request(`/api/projects/${id}/conversations/${conversationId}/messages?after=${after}`)).json(),
+  readTarget: async (
+    id: string, conversationId: string, after = 0,
+  ): Promise<{ items: AssistantReference[]; total: number; nextOffset: number | null }> =>
+    (await request(`/api/projects/${id}/conversations/${conversationId}/target?after=${after}`)).json(),
   sendMessage: async (id: string, conversationId: string, body: AssistantSend): Promise<AssistantTurn> =>
     (await request(`/api/projects/${id}/conversations/${conversationId}/messages`, {
       method: 'POST',

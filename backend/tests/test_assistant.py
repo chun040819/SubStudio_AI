@@ -205,3 +205,79 @@ def test_empty_search_after_a_draft_switch_drops_the_old_target(client, tmp_path
     say(client, url, conversation, "找", search={"query": "不存在的詞"})
 
     assert say(client, url, conversation, "改成紅色").json()["assistant"]["data"]["reason"] == "noTarget"
+
+
+def test_simultaneous_sends_in_one_conversation_are_serialized(client, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    url = make_project(client, tmp_path, "a")
+    a, b, c = ids(client, url)
+    conversation = chat(client, url)
+    revision = project(client, url)["revisionId"]
+
+    def send(cue):
+        body = {"text": f"選 {cue}", "revisionId": revision, "scope": {"cueIds": [cue]}}
+        return client.post(f"{conversation}/messages", json=body)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        replies = list(pool.map(send, [a, b, c]))
+
+    assert [reply.status_code for reply in replies] == [201, 201, 201]
+    listed = client.get(f"{conversation}/messages").json()["items"]
+    assert [m["ordinal"] for m in listed] == [1, 2, 3, 4, 5, 6]
+    # The last message to commit leaves its own target, never a mix of several.
+    last = listed[-1]["targetRefs"]
+    follow = say(client, url, conversation, "再來").json()["assistant"]
+    assert follow["data"]["source"] == "prior" and [r["cueId"] for r in follow["targetRefs"]] == [r["cueId"] for r in last]
+
+
+def many(count=30):
+    return [(i, i + 1, f"LoRA 第 {i} 句") for i in range(count)]
+
+
+def test_a_follow_up_can_pick_from_every_hit_of_a_long_search(client, tmp_path):
+    url = make_project(client, tmp_path, "a", many())
+    conversation = chat(client, url)
+    searched = say(client, url, conversation, "找 LoRA", search={"query": "LoRA"}).json()["assistant"]
+    assert searched["data"]["total"] == 30 and searched["data"]["truncated"] and len(searched["targetRefs"]) == 20
+
+    follow = say(client, url, conversation, "把它改成紅色").json()["assistant"]
+    assert follow["data"]["reason"] == "ambiguousPrior" and follow["data"]["candidateTotal"] == 30
+
+    page = client.get(f"{conversation}/target", params={"after": 20, "limit": 20}).json()
+    assert page["total"] == 30 and page["nextOffset"] is None and len(page["items"]) == 10
+    assert page["items"][0]["matched"] == "LoRA" and page["items"][0]["excerpt"]["to"] > page["items"][0]["excerpt"]["from"]
+    late = page["items"][-1]["cueId"]
+    assert late == ids(client, url)[29]
+
+    picked = say(client, url, conversation, "這句", scope={"cueIds": [late]}).json()["assistant"]
+    assert picked["kind"] == "target" and picked["data"]["count"] == 1
+    assert client.get(f"{conversation}/target").json()["total"] == 1
+
+
+def test_the_whole_project_target_survives_a_draft_switch_and_cue_edits(client, tmp_path):
+    url = make_project(client, tmp_path, "a")
+    client.post(f"{url}/drafts", json={"name": "A"})
+    conversation = chat(client, url)
+    say(client, url, conversation, "全部", scope={"all": True})
+    client.post(f"{url}/drafts", json={"name": "B"})
+    cues = project(client, url)["cues"]
+    cues[1]["text"] = "已被手動改過"
+    cues.append({"start": 12, "end": 14, "text": "新增的一句"})
+    update_project(client, url, json={"cues": cues})
+
+    turn = say(client, url, conversation, "改成紅色").json()["assistant"]
+
+    assert turn["kind"] == "target" and turn["data"]["source"] == "prior" and turn["data"]["count"] == 4
+    assert say(client, url, conversation, "x", search={"query": "不存在的詞"}).status_code == 201
+    assert say(client, url, conversation, "再來").json()["assistant"]["data"]["count"] == 4
+
+
+def test_the_chat_picker_lists_a_summary_per_conversation(client, tmp_path):
+    url = make_project(client, tmp_path, "a")
+    conversation = chat(client, url)
+    say(client, url, conversation, "找 LoRA", search={"query": "LoRA"})
+
+    items = client.get(f"{url}/conversations").json()["items"]
+
+    assert items[0]["summary"].startswith("找 LoRA") and items[0]["title"] == "找 LoRA"
