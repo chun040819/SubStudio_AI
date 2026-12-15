@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type AIDataType, type Project, type ProjectAI } from '@/api'
+import { api, type AIDataType, type DiagnosticUsage, type Project, type ProjectAI } from '@/api'
 import { Diagnostic } from '@/components/Diagnostic'
 import { useI18n } from '@/lib/i18n'
 
@@ -30,8 +30,25 @@ const METRICS = {
   points: 'Estimated points',
 } as const
 
-export function ProjectAIPanel({ project }: { project: Project }) {
+export function UsageMetrics({ entry }: { entry: DiagnosticUsage }) {
   const { t, language } = useI18n()
+  const number = new Intl.NumberFormat(language, { maximumFractionDigits: 2 })
+  return (
+    <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1">
+      {(Object.keys(METRICS) as (keyof typeof METRICS)[]).map((metric) => (
+        <div key={metric} className="contents">
+          <dt className="text-muted-foreground">{t(METRICS[metric])}</dt>
+          <dd className="text-right tabular-nums">
+            {entry[metric] === null ? t('Not available') : number.format(entry[metric])}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+export function ProjectAIPanel({ project }: { project: Project }) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [data, setData] = useState<ProjectAI>()
   const [destinationId, setDestinationId] = useState<string>()
@@ -65,7 +82,6 @@ export function ProjectAIPanel({ project }: { project: Project }) {
   }
 
   const destination = data?.destinations.find((item) => item.id === destinationId) ?? data?.destinations[0]
-  const number = new Intl.NumberFormat(language, { maximumFractionDigits: 2 })
   return (
     <details className="border-y py-3" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer text-sm font-medium">{t('AI permissions & usage')}</summary>
@@ -114,16 +130,7 @@ export function ProjectAIPanel({ project }: { project: Project }) {
             <div key={entry.destinationId} className="space-y-1 border-t pt-2">
               <h4 className="break-words font-medium">{entry.model}</h4>
               <p className="break-all text-muted-foreground">{entry.endpoint}</p>
-              <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1">
-                {(Object.keys(METRICS) as (keyof typeof METRICS)[]).map((metric) => (
-                  <div key={metric} className="contents">
-                    <dt className="text-muted-foreground">{t(METRICS[metric])}</dt>
-                    <dd className="text-right tabular-nums">
-                      {entry[metric] === null ? t('Not available') : number.format(entry[metric])}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
+              <UsageMetrics entry={entry} />
             </div>
           ))}
         </div>

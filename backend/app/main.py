@@ -1,9 +1,12 @@
+import asyncio
 import errno
 import hashlib
 import json
+import logging
 import secrets
 import sqlite3
 from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -18,7 +21,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
 from app import agent, agent_export, agent_plan, agent_reversal, alignment, analysis, asr_runs, ass, assistant, bilingual, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
-from app import cuesync, fillers, highlights, pauses, protection
+from app import cuesync, diagnostics, fillers, highlights, pauses, protection, review_cache
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
@@ -28,7 +31,32 @@ from app.migration import MigrationError
 from app.projects import HistoryUnavailable, ProjectNotFound, ProjectStore, ProjectUnreadable, RevisionConflict, upload_limit_message
 from app.style import SubtitleStyle
 
-app = FastAPI(title="SubStudio AI")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = app.dependency_overrides.get(get_settings, get_settings)()
+
+    def expire() -> None:
+        try:
+            review_cache.cleanup(settings.data_dir, automatic=True)
+        except OSError:
+            logging.getLogger(__name__).warning("Could not expire review cache")
+
+    async def expire_daily() -> None:
+        while True:
+            await asyncio.sleep(86400)
+            await run_in_threadpool(expire)
+
+    await run_in_threadpool(expire)
+    task = asyncio.create_task(expire_daily())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(title="SubStudio AI", lifespan=lifespan)
 # The browser preview and libass load the very same font files.
 app.mount("/api/fonts", StaticFiles(directory=FONTS_DIR), name="fonts")
 
@@ -88,6 +116,39 @@ def _invalid_glossary(_: Request, error: glossary.InvalidGlossary) -> JSONRespon
 
 def get_store(settings: Settings = Depends(get_settings)) -> ProjectStore:
     return ProjectStore(settings)
+
+
+@app.get("/api/diagnostics")
+def read_diagnostics(
+    settings: Settings = Depends(get_settings), store: ProjectStore = Depends(get_store),
+    gateway: AIGateway = Depends(get_gateway),
+) -> dict:
+    return diagnostics.report(settings, store, gateway)
+
+
+@app.get("/api/diagnostics/logs")
+def export_diagnostics(settings: Settings = Depends(get_settings)) -> JSONResponse:
+    return JSONResponse(diagnostics.export(settings), headers={
+        "Content-Disposition": "attachment; filename=substudio-diagnostics.json",
+        "Cache-Control": "no-store",
+    })
+
+
+class CleanupRequest(BaseModel):
+    token: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@app.get("/api/diagnostics/cleanup")
+def preview_cleanup(settings: Settings = Depends(get_settings)) -> dict | None:
+    return review_cache.cleanup(settings.data_dir)
+
+
+@app.post("/api/diagnostics/cleanup")
+def clean_storage(body: CleanupRequest, settings: Settings = Depends(get_settings)) -> dict:
+    result = review_cache.cleanup(settings.data_dir, token=body.token)
+    if result is None:
+        raise HTTPException(409, "Storage changed. Preview cleanup again.")
+    return result
 
 
 @app.get("/api/health")

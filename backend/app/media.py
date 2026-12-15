@@ -362,8 +362,14 @@ NO_LIBASS = "ffmpeg was built without libass, so it cannot burn in subtitles; in
 
 def has_subtitles_filter(ffmpeg_bin: str) -> bool:
     """True when this ffmpeg build includes libass."""
+    return "subtitles" in (ffmpeg_filters(ffmpeg_bin) or ())
+
+
+def ffmpeg_filters(ffmpeg_bin: str) -> set[str] | None:
     result = _run([ffmpeg_bin, "-hide_banner", "-filters"], "FFMPEG_BIN")
-    return any(line.split()[1:2] == ["subtitles"] for line in result.stdout.splitlines())
+    if result.returncode:
+        return None
+    return {parts[1] for line in result.stdout.splitlines() if len(parts := line.split()) >= 2}
 
 
 def _filter_value(value: str) -> str:

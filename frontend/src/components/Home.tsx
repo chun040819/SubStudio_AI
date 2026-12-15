@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
 import type { Project } from '@/api'
 import { Diagnostic } from '@/components/Diagnostic'
+import { DiagnosticsPanel } from '@/components/DiagnosticsPanel'
 import { LanguageControl } from '@/components/LanguageControl'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
@@ -27,7 +28,10 @@ export function Home() {
     <main className="mx-auto w-full max-w-3xl flex-1 space-y-6 overflow-y-auto p-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold tracking-tight">SubStudio AI</h1>
-        <LanguageControl />
+        <div className="flex items-center gap-2">
+          <DiagnosticsPanel />
+          <LanguageControl />
+        </div>
       </header>
 
       <section

@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from app import projectdb
+from app import diagnostics, projectdb
 from app.projects import ProjectStore, RevisionConflict
 from app.media import MediaError
 from app.project_paths import job_scratch, project_path, render_outputs
@@ -343,6 +343,8 @@ class JobRunner:
             next_job.update(status="done", progress=1, message=next_job.pop("completionMessage", "Done"))
         if job.get("draftId"):
             store.drafts(project_id).finish_job(job, next_job, fields if not error else None)
+            if error:
+                diagnostics.record_failure(store.data_dir, next_job)
             self._active = None
             return
         previous_render = (store.read(project_id).get("render") or {}).get("file") if fields.get("render") else None
@@ -361,6 +363,8 @@ class JobRunner:
                     log.exception("Could not remove the previous render for Project %s", project_id)
         if next_job["status"] == "done" or "params" not in next_job:
             self._remove_scratch(store, project_id, job, remove_render=next_job["status"] != "done")
+        if next_job["status"] == "failed":
+            diagnostics.record_failure(store.data_dir, next_job)
         self._active = None
 
     @staticmethod

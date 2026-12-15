@@ -48,6 +48,10 @@ class ProjectStore:
         self._settings = settings
         self._root = settings.data_dir / "projects"
 
+    @property
+    def data_dir(self) -> Path:
+        return self._settings.data_dir
+
     def create(self, filename: str, content: BinaryIO, size: int | None = None) -> dict:
         limit = self._settings.max_upload_bytes
         if size is not None and size > limit:
