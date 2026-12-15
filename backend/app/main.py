@@ -17,7 +17,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import alignment, analysis, asr_runs, ass, bilingual, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
+from app import alignment, analysis, asr_runs, ass, assistant, bilingual, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
 from app import cuesync, fillers, highlights, pauses, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
@@ -73,6 +73,8 @@ app.add_exception_handler(highlights.InvalidHighlight, _error(422))
 app.add_exception_handler(highlights.HighlightNotFound, _error(404))
 app.add_exception_handler(highlights.ReviewRequired, _error(409))
 app.add_exception_handler(glossary.GlossaryConflict, _error(409))
+app.add_exception_handler(assistant.ConversationNotFound, _error(404))
+app.add_exception_handler(assistant.InvalidAssistantRequest, _error(422))
 app.add_exception_handler(segmentation.InvalidSegmentation, _error(422))
 app.add_exception_handler(segmentation.SegmentationConflict, _error(409))
 
@@ -1406,6 +1408,45 @@ def read_glossary(
 def replace_glossary(project_id: str, body: GlossaryBody, store: ProjectStore = Depends(get_store)) -> dict:
     entries = glossary.parse_csv(body.csv) if body.csv is not None else body.entries
     return glossary.replace(store, project_id, entries, body.expectedVersion)
+
+
+class ConversationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(default="", max_length=200)
+
+
+@app.get("/api/projects/{project_id}/conversations")
+def list_conversations(project_id: str, store: ProjectStore = Depends(get_store)) -> dict:
+    return assistant.list_conversations(store, project_id)
+
+
+@app.post("/api/projects/{project_id}/conversations", status_code=201)
+def create_conversation(
+    project_id: str, body: ConversationBody | None = None, store: ProjectStore = Depends(get_store),
+) -> dict:
+    return assistant.create_conversation(store, project_id, body.title if body else "")
+
+
+@app.get("/api/projects/{project_id}/conversations/{conversation_id}/messages")
+def read_messages(
+    project_id: str, conversation_id: str, after: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100),
+    store: ProjectStore = Depends(get_store),
+) -> dict:
+    return assistant.read_messages(store, project_id, conversation_id, after, limit)
+
+
+@app.post("/api/projects/{project_id}/conversations/{conversation_id}/messages", status_code=201)
+def send_message(
+    project_id: str, conversation_id: str, body: assistant.MessageBody, store: ProjectStore = Depends(get_store),
+) -> dict:
+    return assistant.send_message(store, project_id, conversation_id, body)
+
+
+@app.delete("/api/projects/{project_id}/conversations/{conversation_id}", status_code=204)
+def delete_conversation(project_id: str, conversation_id: str, store: ProjectStore = Depends(get_store)) -> Response:
+    assistant.delete_conversation(store, project_id, conversation_id)
+    return Response(status_code=204)
 
 
 @app.get("/api/projects/{project_id}/frames/{frame_id}/image")

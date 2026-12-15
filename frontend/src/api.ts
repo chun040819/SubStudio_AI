@@ -397,6 +397,58 @@ export type DraftPreview = {
   warnings: string[]
 }
 
+export type AssistantScope =
+  | { all: true }
+  | { cueIds: string[] }
+  | { textRange: { cueId: string; start: number; end: number; text: string } }
+  | { interval: { startUs: number; endUs: number; timeBase: 'source' | 'preview' } }
+export type AssistantReference = {
+  cueId: string
+  row: 'original' | 'translation'
+  startUs: number
+  endUs: number
+  timeBase: 'source'
+  matched?: string
+  matches: number
+  excerpt: { text: string; from: number; to: number }
+}
+export type AssistantReason =
+  | 'noTarget' | 'ambiguousPrior' | 'ambiguousPlayhead' | 'stalePrior' | 'staleTarget'
+  | 'staleSelection' | 'emptySelection' | 'draftChanged'
+export type AssistantMessage = {
+  id: string
+  role: 'user' | 'assistant'
+  kind: 'text' | 'search' | 'target' | 'needsInput'
+  body: string
+  data: {
+    reason?: AssistantReason
+    source?: string
+    count?: number
+    total?: number
+    truncated?: boolean
+    query?: string
+  }
+  revisionId: string
+  draftId: string | null
+  targetRefs: AssistantReference[]
+  ordinal: number
+}
+export type Conversation = { id: string; title: string; summary: string; updatedAt: string; messageCount: number }
+export type AssistantTurn = {
+  conversation: Conversation
+  user: AssistantMessage
+  assistant: AssistantMessage
+  context: { revisionId: string; draft: { id: string; name: string | null } | null; draftChanged: boolean }
+}
+export type AssistantSend = {
+  text: string
+  revisionId: string
+  draftId?: string | null
+  scope?: AssistantScope
+  playheadUs?: number
+  search?: { query: string; mode: 'literal' | 'term' }
+}
+
 type Check = { ok: boolean; message: string }
 export type Health = { ffmpeg: Check; apiKey: Check }
 
@@ -461,6 +513,27 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ allowed }),
     })).json(),
+  listConversations: async (id: string): Promise<{ items: Conversation[] }> =>
+    (await request(`/api/projects/${id}/conversations`)).json(),
+  createConversation: async (id: string): Promise<Conversation> =>
+    (await request(`/api/projects/${id}/conversations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })).json(),
+  readConversation: async (
+    id: string, conversationId: string, after = 0,
+  ): Promise<{ conversation: Conversation; items: AssistantMessage[]; nextCursor: number | null }> =>
+    (await request(`/api/projects/${id}/conversations/${conversationId}/messages?after=${after}`)).json(),
+  sendMessage: async (id: string, conversationId: string, body: AssistantSend): Promise<AssistantTurn> =>
+    (await request(`/api/projects/${id}/conversations/${conversationId}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })).json(),
+  clearConversation: async (id: string, conversationId: string): Promise<void> => {
+    await request(`/api/projects/${id}/conversations/${conversationId}`, { method: 'DELETE' })
+  },
   readTimeline: async (id: string): Promise<Timeline> => (await request(`/api/projects/${id}/timeline`)).json(),
   mapTimeline: async (id: string, selection: TimelineSelection): Promise<TimelineMapping> =>
     (await request(`/api/projects/${id}/timeline/map`, {
