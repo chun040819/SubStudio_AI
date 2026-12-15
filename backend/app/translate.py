@@ -45,7 +45,7 @@ def _system(target: Target) -> str:
     )
 
 
-def _parse_reply(reply: str, wanted: set[str], allow_empty: bool) -> tuple[dict[str, str], bool]:
+def parse_reply(reply: str, wanted: set[str], allow_empty: bool) -> tuple[dict[str, str], bool]:
     """Usable text in a reply, and whether it answered exactly the wanted IDs."""
     try:
         items = json.loads(reply)["items"]
@@ -100,7 +100,7 @@ def suggest_text(
             "after": [text_of(c) for c in ordered[last + 1 : last + 1 + _CONTEXT]],
         }
         reply = gateway.complete_json(system, json.dumps(payload, ensure_ascii=False), report.check)
-        found, exact = _parse_reply(reply, set(ids), allow_empty)
+        found, exact = parse_reply(reply, set(ids), allow_empty)
         results.update(found)
         return exact
 

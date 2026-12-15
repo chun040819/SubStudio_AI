@@ -111,10 +111,15 @@ function Row({
   )
 }
 
-export function CorrectionReview({ project, locked }: { project: Project; locked: boolean }) {
+export function CorrectionReview({ project, locked, cueIds }: {
+  project: Project
+  locked: boolean
+  cueIds?: string[]
+}) {
   const { t } = useI18n()
   const review = useStore((s) => s.reviewCandidates)
   const error = useStore((s) => s.error)
+  const findCorrections = useStore((s) => s.findCorrections)
   const [open, setOpen] = useState(false)
   const [items, setItems] = useState<Candidate[]>([])
   const [grade, setGrade] = useState<CandidateGrade | ''>('')
@@ -133,17 +138,18 @@ export function CorrectionReview({ project, locked }: { project: Project; locked
       const found = await api.listCandidates(project.id, {
         grade: grade || undefined, type: type || undefined, startUs: seconds(from), endUs: seconds(to),
       })
-      setItems(found.filter((c) => ['pending', 'inspect', 'blocked'].includes(c.status)))
+      setItems(found.filter((c) => (!cueIds || cueIds.includes(c.cueId))
+        && ['pending', 'inspect', 'blocked'].includes(c.status)))
       setLoadError(null)
     } catch (failure) {
       setLoadError(failure instanceof Error ? failure.message : String(failure))
     }
-  }, [project.id, grade, type, from, to])
+  }, [project.id, grade, type, from, to, cueIds])
 
   // Reload on open, on every filter change and after any Project revision (a review or an edit).
   useEffect(() => {
     if (open) void load()
-  }, [open, load, project.revisionId])
+  }, [open, load, project.revisionId, project.lastJob?.status])
   // The confirmation always names the exact selection, so it cannot outlive a change to it.
   useEffect(() => setConfirming(false), [selected])
   const visible = new Set(items.map((c) => c.id))
@@ -170,6 +176,10 @@ export function CorrectionReview({ project, locked }: { project: Project; locked
         <p className="text-muted-foreground text-xs">
           {t('Corrections come from video and Glossary evidence, separate from AI Polish. Nothing changes until you confirm.')}
         </p>
+        {cueIds && (
+          <GlassButton size="sm" material="tinted" disabled={locked || !cueIds.length}
+            onClick={() => void findCorrections(cueIds)}>{t('Find corrections in selected Cues')}</GlassButton>
+        )}
         <div className="flex flex-wrap items-end gap-2 text-xs">
           <label className="grid gap-1">{t('Grade')}
             <select className="bg-muted rounded px-2 py-1" value={grade} onChange={(e) => setGrade(e.target.value as CandidateGrade | '')}>

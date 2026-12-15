@@ -1,3 +1,4 @@
+import type { AssistantScope } from '@/api'
 import { useEffect, useState } from 'react'
 import { isRunning, isProjectLocked, type Cue, type DraftPreview, type CaptionOptions, type Project } from '@/api'
 import { AssistantPanel } from '@/components/AssistantPanel'
@@ -82,6 +83,12 @@ export function Workspace({ project }: { project: Project }) {
   const previewDraft = drafts.active?.baseRevisionId === project.revisionId ? drafts.active : undefined
   const [review, setReview] = useState<DraftPreview | null>(null)
   const [assistant, setAssistant] = useState(false)
+  const [assistantScope, setAssistantScope] = useState<AssistantScope>()
+  const assistantCueIds = assistantScope && 'cueIds' in assistantScope ? assistantScope.cueIds : []
+  const toggleAssistantCue = (id: string) => {
+    const ids = assistantCueIds.includes(id) ? assistantCueIds.filter((cueId) => cueId !== id) : [...assistantCueIds, id]
+    setAssistantScope(ids.length ? { cueIds: ids } : undefined)
+  }
   const preview = review && previewDraft && review.identity.draftId === previewDraft.id
     && review.identity.draftVersion === previewDraft.version
     && review.identity.baseRevision === project.revisionId ? review : null
@@ -136,6 +143,11 @@ export function Workspace({ project }: { project: Project }) {
       <div className={`grid min-h-0 flex-1 overflow-y-auto lg:overflow-hidden ${assistant ? 'lg:grid-cols-[18rem_minmax(0,1fr)_17rem_20rem]' : 'lg:grid-cols-[18rem_minmax(0,1fr)_17rem]'}`}>
         <CueList
           cues={cues}
+          assistantSelection={assistant ? {
+            ids: assistantCueIds,
+            toggle: toggleAssistantCue,
+            selectText: (textRange) => setAssistantScope({ textRange }),
+          } : undefined}
           locked={locked}
           sourceLang={project.sourceLang ?? null}
           targetLang={project.targetLang ?? null}
@@ -170,9 +182,10 @@ export function Workspace({ project }: { project: Project }) {
             <dd>{t(hasAudio ? 'Yes' : 'No audio track')}</dd>
           </dl>
         </aside>
-        {assistant && <AssistantPanel key={project.id} project={project} draft={drafts.active} onClose={() => setAssistant(false)} />}
+        {assistant && <AssistantPanel key={project.id} project={project} draft={drafts.active} scope={assistantScope} setScope={setAssistantScope} onClose={() => setAssistant(false)} />}
       </div>
-      <TimelineEditor key={`timeline:${project.id}`} project={project} cues={cues} cuts={playbackCuts} drafts={drafts} locked={locked} />
+      <TimelineEditor key={`timeline:${project.id}`} project={project} cues={cues} cuts={playbackCuts} drafts={drafts} locked={locked}
+        onAssistantRange={assistant ? (interval) => setAssistantScope({ interval }) : undefined} />
       <JoinReview key={`join:${project.id}`} project={project} captions={captions} />
       <PausePanel key={`pauses:${project.id}`} project={project} drafts={drafts} locked={locked} />
     </div>

@@ -46,6 +46,7 @@ type State = {
   generate: (language: SourceLanguage, target: TargetLanguage | null) => Promise<void>
   translate: (params: TranslateParams, draftId?: string) => Promise<void>
   polish: () => Promise<void>
+  findCorrections: (cueIds: string[]) => Promise<void>
   applyASRRun: (runId: string, decision: ASRApply, previewRevision: string) => Promise<void>
   applySegmentation: (decision: SegmentationApply, previewRevision: string) => Promise<boolean>
   reviewCandidates: (decision: { action: 'accept' | 'reject'; candidateIds: string[]; edits?: Record<string, string> }) => Promise<boolean>
@@ -310,6 +311,9 @@ export const useStore = create<State>((set, get) => ({
   generate: (language, target) => startJob(get, set, { type: 'generate', params: { language, target } }),
   translate: (params, draftId) => startJob(get, set, { type: 'translate', params, draftId }),
   polish: () => startJob(get, set, { type: 'polish' }),
+  findCorrections: (cueIds) => cueIds.length
+    ? startJob(get, set, { type: 'correct', params: { cueIds } })
+    : Promise.resolve(),
   applyASRRun: async (runId, decision, previewRevision) => {
     const { current, startingJob } = get()
     if (!current || isProjectLocked(current) || startingJob) return
