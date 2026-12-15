@@ -112,8 +112,16 @@ export function AssistantPanel({
 
   const open = useCallback(async (id: string) => {
     const read = await api.readConversation(project.id, id)
+    // A long chat spans several pages.
+    let items = read.items
+    let cursor = read.nextCursor
+    while (cursor) {
+      const next = await api.readConversation(project.id, id, cursor)
+      items = [...items, ...next.items]
+      cursor = next.nextCursor
+    }
     setCurrent(id)
-    setMessages(read.items)
+    setMessages(items)
   }, [project.id])
 
   // Reopening the Project restores its most recent chat.
@@ -167,7 +175,7 @@ export function AssistantPanel({
   }
 
   const clear = () => {
-    if (!current) return
+    if (!current || !window.confirm(t('Clearing the chat keeps edit history'))) return
     const id = current
     void run(async () => {
       await api.clearConversation(project.id, id)

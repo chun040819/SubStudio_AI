@@ -192,3 +192,16 @@ def test_stale_revision_is_refused_and_bad_scope_is_422(client, tmp_path):
     assert client.post(f"{conversation}/messages", json={"text": " ", "revisionId": current}).status_code == 422
     assert client.post(f"{conversation}/messages", json={**body, "revisionId": current, "tool": "sql"}).status_code == 422
     assert len(client.get(f"{conversation}/messages").json()["items"]) == 0
+
+
+def test_empty_search_after_a_draft_switch_drops_the_old_target(client, tmp_path):
+    url = make_project(client, tmp_path, "a")
+    _, b, _ = ids(client, url)
+    client.post(f"{url}/drafts", json={"name": "A"})
+    conversation = chat(client, url)
+    say(client, url, conversation, "x", scope={"cueIds": [b]})
+    client.post(f"{url}/drafts", json={"name": "B"})
+
+    say(client, url, conversation, "找", search={"query": "不存在的詞"})
+
+    assert say(client, url, conversation, "改成紅色").json()["assistant"]["data"]["reason"] == "noTarget"

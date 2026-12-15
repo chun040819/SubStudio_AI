@@ -521,8 +521,10 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
     })).json(),
-  readConversation: async (id: string, conversationId: string): Promise<{ conversation: Conversation; items: AssistantMessage[] }> =>
-    (await request(`/api/projects/${id}/conversations/${conversationId}/messages`)).json(),
+  readConversation: async (
+    id: string, conversationId: string, after = 0,
+  ): Promise<{ conversation: Conversation; items: AssistantMessage[]; nextCursor: number | null }> =>
+    (await request(`/api/projects/${id}/conversations/${conversationId}/messages?after=${after}`)).json(),
   sendMessage: async (id: string, conversationId: string, body: AssistantSend): Promise<AssistantTurn> =>
     (await request(`/api/projects/${id}/conversations/${conversationId}/messages`, {
       method: 'POST',

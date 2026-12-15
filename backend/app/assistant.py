@@ -469,13 +469,17 @@ def send_message(store: ProjectStore, project_id: str, conversation_id: str, bod
         next_target: dict | None = prior
         if body.search is not None:
             scoped = body.target or body.scope
+            if draft_changed:
+                next_target = None
             if scoped is not None:
                 cues, reason, affected = _from_scope(project, scoped)
                 scope_desc: dict = _describe_scope(scoped)
             else:
                 cues, reason, affected, scope_desc = project.get("cues") or [], None, [], {"all": True}
             if reason:
-                kind, data, refs = "needsInput", {"reason": reason, "source": "selection", "affectedIds": affected}, []
+                kind, data, refs = "needsInput", {
+                    "reason": reason, "source": "explicit" if body.target else "selection", "affectedIds": affected,
+                }, []
             else:
                 terms = _terms(store, project_id, body.search)
                 found = _find(cues, terms)
@@ -488,6 +492,8 @@ def send_message(store: ProjectStore, project_id: str, conversation_id: str, bod
                 hits = [by_id[cue_id] for cue_id in hit_ids]
                 if hits:
                     next_target = _target_state(hits, ambiguous=len(hits) > 1)
+                elif draft_changed:
+                    next_target = None
         else:
             resolved = _resolve(project, body, prior, draft_changed)
             if resolved["status"] == "resolved":
