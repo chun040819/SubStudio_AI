@@ -243,6 +243,34 @@ def _quietest(ffmpeg_bin: str, audio: Path, start: float, end: float) -> float:
     return start + (quietest + _FRAME / 2) / _SAMPLE_RATE
 
 
+_WAVEFORM_RATE = 4000
+
+
+def waveform_peaks(ffmpeg_bin: str, source: Path, length: float, buckets: int) -> list[float]:
+    """Loudest sample (0 to 1) in each of `buckets` equal slices of the source audio."""
+    command = [
+        ffmpeg_bin, "-v", "error", *_SOURCE_INPUT, "-i", str(source), "-map", "0:a:0",
+        "-af", "aresample=async=1:first_pts=0", "-f", "s16le", "-ac", "1", "-ar", str(_WAVEFORM_RATE), "pipe:1",
+    ]
+    try:
+        with TemporaryFile() as out:
+            result = subprocess.run(command, stdout=out, stderr=subprocess.PIPE)
+            out.seek(0)
+            data = out.read()
+    except OSError:
+        raise ToolMissingError(f"Cannot run {ffmpeg_bin}; check FFMPEG_BIN in .env") from None
+    if result.returncode != 0:
+        raise MediaError("The audio could not be analysed")
+    samples = array("h", data[: len(data) // 2 * 2])
+    total = max(length * _WAVEFORM_RATE, 1)
+    peaks = [0.0] * buckets
+    for bucket in range(buckets):
+        chunk = samples[int(bucket * total / buckets) : int((bucket + 1) * total / buckets)]
+        if chunk:
+            peaks[bucket] = round(max(max(chunk), -min(chunk)) / 32768, 4)
+    return peaks
+
+
 SCENE_THRESHOLD = 0.3
 SIGNATURE_SIDE = 8
 

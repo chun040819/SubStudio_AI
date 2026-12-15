@@ -330,6 +330,44 @@ def read_timeline_cues(project_id: str, response: Response, store: ProjectStore 
     })
 
 
+@app.get("/api/projects/{project_id}/timeline/waveform")
+def read_waveform(
+    project_id: str, buckets: Annotated[int, Query(ge=1, le=8000)] = 1000,
+    store: ProjectStore = Depends(get_store), settings: Settings = Depends(get_settings),
+) -> dict:
+    project = store.read(project_id)
+    duration = project["video"]["durationSec"]
+    if not project["video"]["hasAudio"]:
+        return {"hasAudio": False, "sourceDurationSec": duration, "peaks": []}
+    path, _ = store.video(project_id)
+    return {
+        "hasAudio": True, "sourceDurationSec": duration,
+        "peaks": media.waveform_peaks(settings.ffmpeg_bin, path, duration, buckets),
+    }
+
+
+@app.post("/api/projects/{project_id}/timeline/impact")
+def timeline_impact(
+    project_id: str, edit: TimelineEdit, response: Response, store: ProjectStore = Depends(get_store),
+) -> dict:
+    """What an edit would do, without staging it: durations, cuts, Cues and boundary warnings."""
+    project = store.read(project_id)
+    before = timeline.Timeline.from_project(project)
+    step = before.plan(edit.action, edit.intervals(), edit.timeBase)
+    after = before.apply(step)
+    cues = cuesync.changed_entries(project.get("cues") or [], before, after)
+    warnings = timeline.cut_warnings(before, after, project, store.folder(project_id), set())
+    if any(entry["review"] for entry in cues):
+        warnings.append("CUE_REVIEW_REQUIRED")
+    return _with_etag(response, {
+        "action": edit.action, "timeBase": edit.timeBase,
+        "sourceRangesUs": step["sourceRangesUs"],
+        "beforeDurationUs": before.preview_us, "afterDurationUs": after.preview_us,
+        "cutIntervals": [timeline.bounds(cut) for cut in after.cuts],
+        "cues": cues, "warnings": warnings, "revisionId": project.get("revisionId"),
+    })
+
+
 class DraftEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

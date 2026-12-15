@@ -39,6 +39,8 @@ Base /api. P means /api/projects/{projectId}. Use camelCase JSON. Keep existing 
 | GET /timeline | Current Project revision | Source and Preview durations, retained segment pairs and source cuts |
 | POST /timeline/map | ranges with startUs/endUs and optional timeBase (defaults to preview) | Retained intersections in both time bases, bound to a revision |
 | GET /timeline/cues | Current Project revision | Per Cue: `status` (`kept`, `trimmed`, `split`, `removed`, `review`), `parts`, `hidden`, `reasons`, Source and Preview times, surviving `text`, attached `translation`, `translationStale`, shifted `protectedRanges` |
+| GET /timeline/waveform | `buckets` (1–8000, default 1000) | `hasAudio`, `sourceDurationSec` and `peaks`: the loudest sample (0–1) in each equal slice of the source audio, on the video clock |
+| POST /timeline/impact | `action`, `ranges` and optional `timeBase` as in a draft `timelineEdit` | Dry run that never writes: `sourceRangesUs`, `beforeDurationUs`, `afterDurationUs`, resulting `cutIntervals`, changed Cue entries as in `cueSync`, and boundary `warnings` |
 | GET /history and GET /revisions/{id} | Optional cursor | Grouped history or immutable snapshot |
 | POST /history/{action} | undo or redo, operationId, optional stepIds | New revision for whole action, preview draft for partial compensation |
 | GET /frames and GET /frames/{id}/image | Optional `startUs` and `endUs` (Source Time, half-open) | Frames with `sourceUs`, `reasons` (`sample`, `scene`, `suspect`), `cueIds`, `slideId`, `imageUrl` and a `playback` link (`url`, `startUs`, `fragment`), plus `slides` listing every occurrence of each deduplicated slide, or the JPEG |
