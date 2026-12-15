@@ -710,11 +710,16 @@ class Drafts:
                 return {"activeDraftId": None, "drafts": []}
             return self._state(db)
 
-    def create(self, name: str, source: str | None = None) -> dict:
+    def create(
+        self, name: str, source: str | None = None, *,
+        expected_revision: str | None = None, timeline_step: dict | None = None,
+    ) -> dict:
         with self._write() as db:
             draft_id = _new_id("draft")
             if source is None:
                 head, = db.execute("select headRevision from project").fetchone()
+                if expected_revision is not None and head != expected_revision:
+                    raise DraftConflict("The Project changed. Find fillers again")
                 evidence = [row[0] for row in db.execute(
                     "select id from asset where state = 'ready' order by id"
                 )]
@@ -740,6 +745,8 @@ class Drafts:
                     "insert into draft_timeline (draftId, step) select ?, step from draft_timeline where draftId = ?",
                     (draft_id, source),
                 )
+            if timeline_step is not None:
+                db.execute("insert into draft_timeline values (?, ?)", (draft_id, json.dumps(timeline_step)))
             db.execute("update project set activeDraftId = ?", (draft_id,))
             return self._state(db)
 

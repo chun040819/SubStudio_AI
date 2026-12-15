@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactP
 import { api, type Cue, type CutInterval, type Draft, type Project, type TimelineImpact, type Waveform } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import type { useDrafts } from '@/lib/drafts'
+import { timelineWarnings } from '@/lib/timeline-warnings'
 import { formatTime } from '@/lib/format'
 import { useI18n, type Message } from '@/lib/i18n'
 import { player, usePlayhead } from '@/lib/player'
@@ -21,15 +22,6 @@ const PROBLEMS: Record<NonNullable<ReturnType<typeof rangeProblem>>, Message> = 
   INVALID_NUMBER: 'Enter a valid time',
   ORDER: 'The start must be before the end',
   BOUNDS: 'The range must lie inside the video',
-}
-const WARNINGS: Record<string, Message> = {
-  CUE_BOUNDARY: 'A cut boundary divides a Cue',
-  TRANSLATION_BOUNDARY: 'A cut boundary divides a Translation',
-  WORD_BOUNDARY: 'A cut boundary divides a timed word',
-  SPEECH_BOUNDARY: 'A cut boundary divides speech',
-  SPEECH_JOIN: 'The join sits between two stretches of speech',
-  SPEECH_EVIDENCE_UNAVAILABLE: 'Speech evidence is unavailable',
-  CUE_REVIEW_REQUIRED: 'Some Cues need review after this cut',
 }
 
 const toEdit = (action: Action, ranges: Range[]) => ({
@@ -425,7 +417,7 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked }: {
             <span>{t('Hidden Cues: {count}', { count: impact.cues.filter((entry) => entry.status === 'removed').length })}</span>
             {impact.warnings.map((warning) => (
               <span key={warning} className="text-amber-600 dark:text-amber-400">
-                {WARNINGS[warning] ? t(WARNINGS[warning]) : warning}
+                {timelineWarnings[warning] ? t(timelineWarnings[warning]) : warning}
               </span>
             ))}
           </>

@@ -18,7 +18,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
 from app import alignment, analysis, asr_runs, ass, bilingual, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
-from app import cuesync, highlights, pauses, protection
+from app import cuesync, fillers, highlights, pauses, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
 from app.config import FONTS_DIR, REPO_ROOT, Settings, get_settings
@@ -449,6 +449,55 @@ async def detect_pauses(
         )
         body.update({key: impact[key] for key in ("afterDurationUs", "warnings", "cues")})
     return _with_etag(response, {**body, "revisionId": project.get("revisionId")})
+
+
+class FillerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    terms: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(default_factory=list, max_length=50)
+    selectedIds: list[str] = Field(default_factory=list)
+    revisionId: str | None = None
+
+
+def _filler_review(project: dict, folder: Path, request: FillerRequest) -> dict:
+    revision = project.get("revisionId")
+    if request.selectedIds and request.revisionId != revision:
+        raise HTTPException(409, "The Project changed. Find fillers again")
+    edl = timeline.Timeline.from_project(project)
+    candidates = fillers.detect(project.get("cues") or [], edl, request.terms) if project["video"]["hasAudio"] else []
+    impact = None
+    if request.selectedIds:
+        by_id = {item["id"]: item["range"] for item in candidates if item["range"] is not None}
+        if not set(request.selectedIds) <= by_id.keys():
+            raise HTTPException(422, "One or more selected fillers cannot be cut safely")
+        ranges = [timeline.bounds((by_id[key]["startUs"], by_id[key]["endUs"])) for key in set(request.selectedIds)]
+        impact = _edit_impact(project, folder, "remove", ranges, "source")
+        if {"WORD_BOUNDARY", "CUE_REVIEW_REQUIRED"} & set(impact["warnings"]):
+            raise HTTPException(422, "The selected fillers would cut through a word or Cue that needs review")
+    return {"revisionId": revision, "candidates": candidates, "impact": impact}
+
+
+@app.post("/api/projects/{project_id}/fillers")
+def review_fillers(
+    project_id: str, request: FillerRequest, response: Response, store: ProjectStore = Depends(get_store),
+) -> dict:
+    """Find source-anchored fillers and optionally preview the selected cuts."""
+    return _with_etag(response, _filler_review(store.read(project_id), store.folder(project_id), request))
+
+
+class FillerDraftRequest(FillerRequest):
+    name: DraftName
+    revisionId: str | None = Field(min_length=1)
+    selectedIds: list[str] = Field(min_length=1)
+
+
+@app.post("/api/projects/{project_id}/fillers/draft", status_code=201)
+def stage_fillers(project_id: str, request: FillerDraftRequest, store: ProjectStore = Depends(get_store)) -> dict:
+    review = _filler_review(store.read(project_id), store.folder(project_id), request)
+    return store.drafts(project_id).create(
+        request.name, expected_revision=request.revisionId,
+        timeline_step={"action": "remove", "sourceRangesUs": review["impact"]["sourceRangesUs"]},
+    )
 
 
 class DraftEdit(BaseModel):
