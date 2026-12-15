@@ -344,12 +344,15 @@ def _resolve(project: dict, body: MessageBody, prior: dict | None, draft_changed
         kind = "selectedText" if scope.textRange is not None and source == "selection" else source
         return {"status": "resolved", "source": kind, "scope": _describe_scope(scope), "cues": cues,
                 "all": bool(scope.all)}
+    if prior is not None and prior.get("all"):
+        # "Everything" names no particular Cue, so a draft switch or a Cue edit cannot make it stale.
+        return {"status": "resolved", "source": "prior", "scope": {"all": True}, "cues": project.get("cues") or [], "all": True}
     if prior is not None:
         if draft_changed:
             return {"status": "needsInput", "reason": "draftChanged", "source": "prior", "affectedIds": prior["cueIds"][:MAX_REFERENCES]}
         if prior.get("ambiguous"):
-            return {"status": "needsInput", "reason": "ambiguousPrior", "source": "prior", "affectedIds": prior["cueIds"],
-                    "candidates": _recheck_prior(project, prior)[0]}
+            return {"status": "needsInput", "reason": "ambiguousPrior", "source": "prior", "affectedIds": prior["cueIds"][:MAX_REFERENCES],
+                    "candidateTotal": len(prior["cueIds"]), "candidates": _recheck_prior(project, prior)[0]}
         cues, reason, affected = _recheck_prior(project, prior)
         if reason or cues is None:
             return {"status": "needsInput", "reason": reason or "stalePrior", "source": "prior", "affectedIds": affected}
@@ -450,6 +453,28 @@ def _cue_references(cues: list[dict]) -> list[dict]:
          "excerpt": {"text": cue["text"], "from": 0, "to": 0}}
         for cue in cues[:MAX_REFERENCES]
     ]
+
+
+def target_page(
+    store: ProjectStore, project_id: str, conversation_id: str, after: int = 0, limit: int = MAX_REFERENCES,
+) -> dict:
+    """The stored target's Cues against today's Project, a page at a time, so a follow-up can pick any hit."""
+    limit = max(1, min(limit, MAX_PAGE))
+    after = max(0, after)
+    project = store.read(project_id)
+    with closing(_connect(_database(store, project_id))) as db:
+        _conversation(db, conversation_id)
+        stored = db.execute("select lastTarget from conversation where id = ?", (conversation_id,)).fetchone()[0]
+    prior = json.loads(stored) if stored else None
+    if prior is None:
+        return {"items": [], "total": 0, "nextOffset": None}
+    by_id = {cue["id"]: cue for cue in project.get("cues") or []}
+    cues = (project.get("cues") or []) if prior.get("all") else [by_id[i] for i in prior["cueIds"] if i in by_id]
+    window = cues[after:after + limit]
+    terms = prior.get("terms") or []
+    found = {ref["cueId"]: ref for ref in _find(window, terms)} if terms else {}
+    items = [found.get(cue["id"]) or _cue_references([cue])[0] for cue in window]
+    return {"items": items, "total": len(cues), "nextOffset": after + limit if after + limit < len(cues) else None}
 
 
 # --- Used by the Agent tools (#35) ---------------------------------------------------
@@ -581,63 +606,72 @@ def send_message(store: ProjectStore, project_id: str, conversation_id: str, bod
         raise InvalidAssistantRequest("Write a message first")
     draft_id = context["draft"]["id"] if context["draft"] else None
 
+    # The Glossary lives in the same database file: read it before this write transaction holds the lock.
+    terms = _terms(store, project_id, body.search) if body.search is not None else []
+
     with closing(_connect(path)) as db:
-        _conversation(db, conversation_id)
-        stored = db.execute("select lastTarget from conversation where id = ?", (conversation_id,)).fetchone()[0]
-        prior = json.loads(stored) if stored else None
-        previous = db.execute(
-            "select draftId from message where conversationId = ? order by ordinal desc limit 1", (conversation_id,)
-        ).fetchone()
-        draft_changed = previous is not None and previous[0] != draft_id
-
-        next_target: dict | None = prior
-        if body.search is not None:
-            scoped = body.target or body.scope
-            if draft_changed:
-                next_target = None
-            if scoped is not None:
-                cues, reason, affected = _from_scope(project, scoped)
-                scope_desc: dict = _describe_scope(scoped)
-            else:
-                cues, reason, affected, scope_desc = project.get("cues") or [], None, [], {"all": True}
-            if reason:
-                kind, data, refs = "needsInput", {
-                    "reason": reason, "source": "explicit" if body.target else "selection", "affectedIds": affected,
-                }, []
-            else:
-                terms = _terms(store, project_id, body.search)
-                found = _find(cues, terms)
-                kind = "search"
-                data = {"query": body.search.query, "mode": body.search.mode, "terms": terms, "scope": scope_desc,
-                        "total": len(found), "truncated": len(found) > MAX_REFERENCES}
-                refs = found[:MAX_REFERENCES]
-                hit_ids = list(dict.fromkeys(ref["cueId"] for ref in found))
-                by_id = {cue["id"]: cue for cue in cues}
-                hits = [by_id[cue_id] for cue_id in hit_ids]
-                if hits:
-                    next_target = _target_state(hits, ambiguous=len(hits) > 1)
-                elif draft_changed:
-                    next_target = None
-        else:
-            resolved = _resolve(project, body, prior, draft_changed)
-            if resolved["status"] == "resolved":
-                chosen = resolved["cues"]
-                kind = "target"
-                data = {"source": resolved["source"], "scope": resolved["scope"], "count": len(chosen)}
-                refs = _cue_references(chosen)
-                next_target = _target_state(chosen, all_cues=resolved["all"])
-                for key in ("textRange", "interval"):
-                    if selected := resolved["scope"].get(key):
-                        next_target[key] = selected
-            else:
-                kind = "needsInput"
-                data = {"reason": resolved["reason"], "source": resolved["source"], "affectedIds": resolved["affectedIds"]}
-                refs = _cue_references(resolved.get("candidates") or [])
-                if resolved["reason"] in {"draftChanged", "stalePrior"}:
-                    next_target = None
-
+        # The prior target and the ordinal are read inside the write transaction, so two sends in one
+        # conversation run one after the other and the second sees the first one's target.
         db.execute("begin immediate")
         try:
+            _conversation(db, conversation_id)
+            stored = db.execute("select lastTarget from conversation where id = ?", (conversation_id,)).fetchone()[0]
+            prior = json.loads(stored) if stored else None
+            previous = db.execute(
+                "select draftId from message where conversationId = ? order by ordinal desc limit 1", (conversation_id,)
+            ).fetchone()
+            draft_changed = previous is not None and previous[0] != draft_id
+
+            next_target: dict | None = prior
+            if body.search is not None:
+                scoped = body.target or body.scope
+                forget = draft_changed and not (prior or {}).get("all")
+                if forget:
+                    next_target = None
+                if scoped is not None:
+                    cues, reason, affected = _from_scope(project, scoped)
+                    scope_desc: dict = _describe_scope(scoped)
+                else:
+                    cues, reason, affected, scope_desc = project.get("cues") or [], None, [], {"all": True}
+                if reason:
+                    kind, data, refs = "needsInput", {
+                        "reason": reason, "source": "explicit" if body.target else "selection", "affectedIds": affected,
+                    }, []
+                else:
+                    found = _find(cues, terms)
+                    kind = "search"
+                    data = {"query": body.search.query, "mode": body.search.mode, "terms": terms, "scope": scope_desc,
+                            "total": len(found), "cueTotal": len({ref["cueId"] for ref in found}),
+                            "truncated": len(found) > MAX_REFERENCES}
+                    refs = found[:MAX_REFERENCES]
+                    hit_ids = list(dict.fromkeys(ref["cueId"] for ref in found))
+                    by_id = {cue["id"]: cue for cue in cues}
+                    hits = [by_id[cue_id] for cue_id in hit_ids]
+                    if hits:
+                        next_target = _target_state(hits, ambiguous=len(hits) > 1)
+                        next_target["terms"] = terms
+                    elif forget:
+                        next_target = None
+            else:
+                resolved = _resolve(project, body, prior, draft_changed)
+                if resolved["status"] == "resolved":
+                    chosen = resolved["cues"]
+                    kind = "target"
+                    data = {"source": resolved["source"], "scope": resolved["scope"], "count": len(chosen)}
+                    refs = _cue_references(chosen)
+                    next_target = _target_state(chosen, all_cues=resolved["all"])
+                    for key in ("textRange", "interval"):
+                        if selected := resolved["scope"].get(key):
+                            next_target[key] = selected
+                else:
+                    kind = "needsInput"
+                    data = {"reason": resolved["reason"], "source": resolved["source"], "affectedIds": resolved["affectedIds"]}
+                    if "candidateTotal" in resolved:
+                        data["candidateTotal"] = resolved["candidateTotal"]
+                    refs = _cue_references(resolved.get("candidates") or [])
+                    if resolved["reason"] in {"draftChanged", "stalePrior"}:
+                        next_target = None
+
             ordinal = db.execute(
                 "select coalesce(max(ordinal), 0) from message where conversationId = ?", (conversation_id,)
             ).fetchone()[0]

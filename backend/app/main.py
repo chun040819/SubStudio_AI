@@ -1489,6 +1489,14 @@ def read_messages(
     return assistant.read_messages(store, project_id, conversation_id, after, limit)
 
 
+@app.get("/api/projects/{project_id}/conversations/{conversation_id}/target")
+def read_target(
+    project_id: str, conversation_id: str, after: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
+    store: ProjectStore = Depends(get_store),
+) -> dict:
+    return assistant.target_page(store, project_id, conversation_id, after, limit)
+
+
 @app.post("/api/projects/{project_id}/conversations/{conversation_id}/messages", status_code=201)
 def send_message(
     project_id: str, conversation_id: str, body: assistant.MessageBody, store: ProjectStore = Depends(get_store),

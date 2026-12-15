@@ -12,7 +12,7 @@ import { PlanCard } from '@/components/PlanCard'
 import { ReversalPanel } from '@/components/ReversalPanel'
 import { formatDuration } from '@/lib/format'
 import { type Message, useI18n } from '@/lib/i18n'
-import { player } from '@/lib/player'
+import { seekSourceUs, sourceUs } from '@/lib/player'
 import { useStore } from '@/store'
 
 const REASONS: Record<AssistantReason, Message> = {
@@ -34,9 +34,7 @@ const SOURCES: Record<string, Message> = {
   playhead: 'From the Cue at the playhead',
 }
 
-function seek(reference: AssistantReference) {
-  if (player.video) player.video.currentTime = reference.startUs / 1_000_000
-}
+const seek = (reference: AssistantReference) => seekSourceUs(reference.startUs)
 
 function Excerpt({ reference, onScope }: { reference: AssistantReference; onScope: (cueId: string) => void }) {
   const { t } = useI18n()
@@ -66,7 +64,45 @@ function Excerpt({ reference, onScope }: { reference: AssistantReference; onScop
   )
 }
 
-function Bubble({ message, onScope }: { message: AssistantMessage; onScope: (cueId: string) => void }) {
+/** Hits past the first page of references; a follow-up may pick any of them. */
+function MoreHits({ projectId, conversationId, message, onScope }: {
+  projectId: string; conversationId: string; message: AssistantMessage; onScope: (cueId: string) => void
+}) {
+  const { t } = useI18n()
+  const [more, setMore] = useState<AssistantReference[]>([])
+  const [total, setTotal] = useState(message.data.candidateTotal ?? message.data.cueTotal ?? 0)
+  const [failure, setFailure] = useState<string>()
+  const [loading, setLoading] = useState(false)
+  // The server pages by Cue; a Cue can have a reference per row.
+  const shown = new Set([...message.targetRefs, ...more].map((reference) => reference.cueId)).size
+  const load = () => {
+    setLoading(true)
+    setFailure(undefined)
+    api.readTarget(projectId, conversationId, shown)
+      .then((page) => { setMore((all) => [...all, ...page.items]); setTotal(page.total) })
+      .catch((reason: Error) => setFailure(reason.message))
+      .finally(() => setLoading(false))
+  }
+  return (
+    <>
+      {more.length > 0 && (
+        <ul className="space-y-1">
+          {more.map((reference) => <Excerpt key={`${reference.cueId}:${reference.row}`} reference={reference} onScope={onScope} />)}
+        </ul>
+      )}
+      {failure && <p role="alert" className="text-xs">{failure}</p>}
+      {shown < total && (
+        <button type="button" className="text-xs underline" disabled={loading} onClick={load}>
+          {t('Show more matches ({shown} of {total})', { shown, total })}
+        </button>
+      )}
+    </>
+  )
+}
+
+function Bubble({ message, onScope, more }: {
+  message: AssistantMessage; onScope: (cueId: string) => void; more?: { projectId: string; conversationId: string }
+}) {
   const { t } = useI18n()
   if (message.role === 'user') {
     return <p className="ml-6 rounded bg-accent p-2 text-sm break-words">{message.body}</p>
@@ -97,6 +133,9 @@ function Bubble({ message, onScope }: { message: AssistantMessage; onScope: (cue
             <Excerpt key={`${reference.cueId}:${reference.row}`} reference={reference} onScope={onScope} />
           ))}
         </ul>
+      )}
+      {more && (message.data.truncated || message.data.reason === 'ambiguousPrior') && (
+        <MoreHits key={message.id} {...more} message={message} onScope={onScope} />
       )}
     </div>
   )
@@ -247,7 +286,7 @@ export function AssistantPanel({
         draftId: draft?.id ?? null,
         ...(scope && { scope }),
         ...(mode === 'edit' && { edit: true }),
-        ...(player.video && { playheadUs: Math.round(player.video.currentTime * 1_000_000) }),
+        ...(sourceUs() !== undefined && { playheadUs: sourceUs() }),
         ...(mode === 'search' && { search: { query: body, mode: 'term' as const } }),
       })
       const made = turn.plan
@@ -324,6 +363,9 @@ export function AssistantPanel({
     : t('All Cues')
   const applied = new Set(messages.filter((message) => message.kind === 'editApplied').map((message) => message.data.callId))
 
+  // Only the newest search or ambiguity still describes the stored target.
+  const lastHits = messages.findLast((message) => message.role === 'assistant' && message.kind !== 'plan')?.id
+
   const shownPlans = new Set<string>()
   return (
     <aside aria-label={t('Assistant')} className="flex min-h-0 flex-col gap-2 border-l p-3">
@@ -343,7 +385,11 @@ export function AssistantPanel({
           onChange={(event) => void run(() => open(event.target.value))}
         >
           {!current && <option value="" />}
-          {conversations.map((item) => <option key={item.id} value={item.id}>{item.title || item.id}</option>)}
+          {conversations.map((item) => (
+            <option key={item.id} value={item.id} title={item.summary}>
+              {item.summary && item.summary !== item.title ? `${item.title || item.id} — ${item.summary}` : item.title || item.id}
+            </option>
+          ))}
         </select>
         <GlassButton size="sm" material="tinted" disabled={busy} onClick={fresh}>{t('New chat')}</GlassButton>
         <GlassButton size="sm" material="tinted" disabled={busy || !current} title={t('Clearing the chat keeps edit history')} onClick={clear}>
@@ -371,14 +417,17 @@ export function AssistantPanel({
         })() : message.kind === 'toolResult' || message.kind === 'editApplied' ? (
           <EditBubble key={message.id} message={message} project={project} jobLocked={startingJob || isProjectLocked(project)} approved={applied.has(message.id)} onApprove={approve}
             available={!busy && message.revisionId === project.revisionId && message.draftId === (draft?.id ?? null)} />
-        ) : <Bubble key={message.id} message={message} onScope={addScope} />)}
+        ) : <Bubble key={message.id} message={message} onScope={addScope}
+          more={current && message.id === lastHits ? { projectId: project.id, conversationId: current } : undefined} />)}
         <div ref={end} />
       </div>
       <ExportPanel projectId={project.id} conversationId={current} revisionId={project.revisionId ?? ''} busy={busy} />
       <p className="text-muted-foreground text-xs">
         {scopeLabel}
-        {scope && (
+        {scope ? (
           <button type="button" className="ml-2 underline" onClick={() => setScope()}>{t('Clear scope')}</button>
+        ) : (
+          <button type="button" className="ml-2 underline" onClick={() => setScope({ all: true })}>{t('Select all Cues')}</button>
         )}
       </p>
       <form
