@@ -107,7 +107,9 @@ def edit_view(project: dict, spans: dict, edl: timeline.Timeline) -> tuple[dict,
             continue
         cursor = 0
         for index, part in enumerate(entry["parts"]):
-            offset = max(cue["text"].find(part["text"], cursor), 0)
+            offset = cue["text"].find(part["text"], cursor)
+            if offset < 0:  # cuesync parts are slices of the text, so this cannot happen
+                raise media.MediaError("A Cue part could not be placed in its text")
             cursor = offset + len(part["text"])
             identifier = f"{cue['id']}#{index}"
             shown.append({
@@ -209,7 +211,7 @@ def steps(settings: Settings, store: ProjectStore, project_id: str, params: Rend
         folder = store.folder(project_id)
         scope = report.scope or secrets.token_hex(6)
         subtitles = project_path(folder, "render.ass")
-        # The very text the ASS download serves.
+        # Without cuts, the very text the ASS download serves; with cuts, the edit's Cues in Source Time.
         edl = timeline.Timeline.from_project(project)
         cut = bool(edl.cuts)
         text = edit_captions if cut else captions

@@ -13,6 +13,8 @@ from pathlib import Path
 
 from app.config import DEFAULT_MAX_DURATION_SEC
 
+MICROSECONDS = 1_000_000
+
 
 class MediaError(Exception):
     """The file cannot be used; the message is shown to the user."""
@@ -434,8 +436,6 @@ def burn_in(
     _encode(ffmpeg_bin, command, length, on_progress)
 
 
-US = 1_000_000
-
 
 @dataclass(frozen=True)
 class Retained:
@@ -448,7 +448,7 @@ class Retained:
 
 
 def _seconds_arg(microseconds: int) -> str:
-    return f"{microseconds / US:.6f}"
+    return f"{microseconds / MICROSECONDS:.6f}"
 
 
 def edit_graph(retained: list[Retained], *, subtitles: str | None, has_audio: bool, fade_us: int, scale: int | None) -> str:
