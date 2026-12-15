@@ -79,6 +79,8 @@ class ProviderRegistry:
     def describe(self, task: str) -> dict:
         model = self.model(task)
         known = self._read(self._capabilities_file).get(model, {})
+        if not isinstance(known, dict):
+            known = {}
         capabilities = {} if task in UNPROBED else {name: known.get(name, UNKNOWN) for name in CAPABILITIES}
         return {"task": task, "model": model, "default": _defaults(self.settings)[task], "capabilities": capabilities}
 

@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import alignment, ass, cuesync, effects, media, providers, semantic_styles, style, timeline
+from app import alignment, analysis, ass, cuesync, effects, media, providers, review_cache, semantic_styles, style, timeline
 from app.config import FONTS_DIR, Settings
 from app.jobs import JobError, Report, Step, StepResult
 from app.project_paths import project_path, render_outputs
@@ -188,15 +188,27 @@ def edit_proxy(
     mode = params.displayMode or project.get("displayMode") or "original"
     stretches = retained_stretches(project, window)
     length = sum(stretch.end - stretch.start for stretch in stretches) / timeline.MICROSECONDS
-    source, _ = store.video(project_id)
+    source, _ = store.video(project_id, project=project)
+    captions_text = edit_captions(settings, store, project_id, project, mode, params)
+    metadata = source.stat()
+    key = analysis.digest(
+        1, project_id, source.name, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns,
+        [(item.start, item.end, item.join_before, item.join_after) for item in stretches],
+        settings.ffmpeg_bin, params.fade_us, project["video"]["hasAudio"], captions_text,
+    )
+    start = window[0] if window else 0
+    if content := review_cache.read(source.parent, key):
+        return content, start
     with TemporaryDirectory(prefix="substudio-proxy-") as directory:
         script, target = Path(directory) / "captions.ass", Path(directory) / "proxy.mp4"
-        script.write_text(edit_captions(settings, store, project_id, project, mode, params), "utf-8")
+        script.write_text(captions_text, "utf-8")
         media.render_edit(
             settings.ffmpeg_bin, source, script, FONTS_DIR, target, stretches, length, lambda _: None,
             has_audio=project["video"]["hasAudio"], fade_us=params.fade_us, proxy=True,
         )
-        return target.read_bytes(), window[0] if window else 0
+        content = target.read_bytes()
+    review_cache.store(source.parent, key, content)
+    return content, start
 
 
 def steps(settings: Settings, store: ProjectStore, project_id: str, params: RenderParams) -> list[Step]:

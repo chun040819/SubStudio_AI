@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 import shutil
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO
@@ -47,6 +48,10 @@ class ProjectStore:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._root = settings.data_dir / "projects"
+
+    @property
+    def data_dir(self) -> Path:
+        return self._settings.data_dir
 
     def create(self, filename: str, content: BinaryIO, size: int | None = None) -> dict:
         limit = self._settings.max_upload_bytes
@@ -98,16 +103,19 @@ class ProjectStore:
         """All Projects, most recently updated first. One that cannot be read is
         listed by ID with an `unreadable` reason instead of hiding the others."""
         projects = []
-        if self._root.is_symlink():
-            return projects
-        for folder in self._root.glob("p_*"):
-            if not _ID.fullmatch(folder.name) or folder.is_symlink() or not self._is_project(folder):
-                continue
+        for folder in self.folders():
             try:
                 projects.append(self._read(folder))
             except Exception as error:  # noqa: BLE001 - any one broken Project must not hide the rest
                 projects.append({"id": folder.name, "name": folder.name, "updatedAt": "", "unreadable": str(error)})
         return sorted(projects, key=lambda p: p.get("updatedAt", ""), reverse=True)
+
+    def folders(self) -> Iterator[Path]:
+        if not self._root.is_symlink():
+            yield from (
+                folder for folder in self._root.glob("p_*")
+                if _ID.fullmatch(folder.name) and not folder.is_symlink() and self._is_project(folder)
+            )
 
     def read(self, project_id: str) -> dict:
         return self._read(self.folder(project_id))
@@ -169,10 +177,11 @@ class ProjectStore:
             return projectdb.read(database)
         return _load(project_path(folder, migration.LEGACY))
 
-    def video(self, project_id: str) -> tuple[Path, str]:
+    def video(self, project_id: str, *, project: dict | None = None) -> tuple[Path, str]:
         """Path and media type of the source video."""
         folder = self.folder(project_id)
-        path = source_path(folder, self._read(folder)["video"]["file"])
+        document = project if project is not None else self._read(folder)
+        path = source_path(folder, document["video"]["file"])
         if path.suffix.lower() not in _MEDIA_TYPES:
             raise media.MediaError(media.UNSUPPORTED)
         return path, _MEDIA_TYPES[path.suffix.lower()]
