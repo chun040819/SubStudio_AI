@@ -437,6 +437,90 @@ def _cue_references(cues: list[dict]) -> list[dict]:
     ]
 
 
+# --- Used by the Agent tools (#35) ---------------------------------------------------
+
+
+def turn_state(store: ProjectStore, project_id: str, conversation_id: str, body: MessageBody) -> dict:
+    """Fresh Project, context, prior target and whether the draft changed since the last message."""
+    path = _database(store, project_id)
+    project, context = _context(store, project_id, body)
+    draft_id = context["draft"]["id"] if context["draft"] else None
+    with closing(_connect(path)) as db:
+        _conversation(db, conversation_id)
+        stored = db.execute("select lastTarget from conversation where id = ?", (conversation_id,)).fetchone()[0]
+        previous = db.execute(
+            "select draftId from message where conversationId = ? order by ordinal desc limit 1", (conversation_id,)
+        ).fetchone()
+    return {
+        "project": project, "context": context, "draftId": draft_id,
+        "prior": json.loads(stored) if stored else None,
+        "draftChanged": previous is not None and previous[0] != draft_id,
+    }
+
+
+def resolve_target(project: dict, body: MessageBody, prior: dict | None, draft_changed: bool) -> dict:
+    return _resolve(project, body, prior, draft_changed)
+
+
+def from_scope(project: dict, scope: Scope) -> tuple[list[dict], str | None, list[str]]:
+    return _from_scope(project, scope)
+
+
+def target_state(cues: list[dict]) -> dict:
+    return _target_state(cues)
+
+
+def search_cues(store: ProjectStore, project_id: str, cues: list[dict], search: Search) -> tuple[list[str], list[dict]]:
+    terms = _terms(store, project_id, search)
+    return terms, _find(cues, terms)
+
+
+def references(cues: list[dict]) -> list[dict]:
+    return _cue_references(cues)
+
+
+def find_message(store: ProjectStore, project_id: str, conversation_id: str, kind: str, call_id: str) -> dict | None:
+    """The stored message of `kind` whose data carries `call_id`, if the conversation has one."""
+    with closing(_connect(_database(store, project_id))) as db:
+        _conversation(db, conversation_id)
+        row = db.execute(
+            f"select {_MESSAGE_COLUMNS} from message where conversationId = ? and kind = ? "
+            "and json_extract(data, '$.callId') = ? order by ordinal limit 1",
+            (conversation_id, kind, call_id),
+        ).fetchone()
+    return None if row is None else _message(row)
+
+
+def append_result(
+    store: ProjectStore, project_id: str, conversation_id: str, *, revision_id: str, draft_id: str | None,
+    kind: str, body: str, data: dict, operation_ids: list[str], refs: list[dict], next_target: dict | None,
+) -> dict:
+    """One assistant message. The target stays unless `next_target` replaces it."""
+    with closing(_connect(_database(store, project_id))) as db:
+        db.execute("begin immediate")
+        try:
+            _conversation(db, conversation_id)
+            ordinal = db.execute(
+                "select coalesce(max(ordinal), 0) from message where conversationId = ?", (conversation_id,)
+            ).fetchone()[0]
+            now = _now()
+            row = (
+                f"m_{secrets.token_hex(6)}", conversation_id, ordinal + 1, revision_id, draft_id, "assistant", kind,
+                body, json.dumps(data, ensure_ascii=False), json.dumps(operation_ids),
+                json.dumps(refs, ensure_ascii=False), now,
+            )
+            db.execute(f"insert into message ({_MESSAGE_COLUMNS}) values (?,?,?,?,?,?,?,?,?,?,?,?)", row)
+            if next_target is not None:
+                db.execute("update conversation set lastTarget = ? where id = ?", (json.dumps(next_target), conversation_id))
+            db.execute("update conversation set updatedAt = ? where id = ?", (now, conversation_id))
+            db.execute("commit")
+        except BaseException:
+            if db.in_transaction:
+                db.execute("rollback")
+            raise
+    return _message(row)
+
+
 # --- A turn --------------------------------------------------------------------------
 
 

@@ -17,7 +17,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, TypeAdapter, StringConstraints, ValidationError, model_validator
 
-from app import alignment, analysis, asr_runs, ass, assistant, bilingual, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
+from app import agent, alignment, analysis, asr_runs, ass, assistant, bilingual, corrections, effects, frames, generate, glossary, media, polish, project_ai, providers, render, segmentation, semantic_styles, semantics, style, subtitles, timeline, translate
 from app import cuesync, fillers, highlights, pauses, protection
 from app.cues import mint_cue_id
 from app.projectdb import DraftConflict, DraftNotFound, InvalidDraft
@@ -1441,6 +1441,16 @@ def send_message(
     project_id: str, conversation_id: str, body: assistant.MessageBody, store: ProjectStore = Depends(get_store),
 ) -> dict:
     return assistant.send_message(store, project_id, conversation_id, body)
+
+
+@app.post("/api/projects/{project_id}/conversations/{conversation_id}/tool-calls", status_code=201)
+def run_tool_call(
+    project_id: str, conversation_id: str, body: agent.ToolRequest, store: ProjectStore = Depends(get_store),
+    settings: Settings = Depends(get_settings), runner: JobRunner = Depends(get_runner),
+) -> dict:
+    """One model tool call, native (`call`) or JSON fallback (`raw`), through the one registry."""
+    with runner.idle(project_id):
+        return agent.invoke(store, settings, project_id, conversation_id, body)
 
 
 @app.delete("/api/projects/{project_id}/conversations/{conversation_id}", status_code=204)
