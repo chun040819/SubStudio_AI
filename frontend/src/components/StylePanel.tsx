@@ -1,6 +1,8 @@
 import { type Message, useI18n } from '@/lib/i18n'
 import type { ReactNode } from 'react'
 import type { Decoration, PresetName, Project, StyleCatalog, SubtitleStyle } from '@/api'
+import { CheckField, RangeSlider } from '@/components/fields'
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 import { useStore } from '@/store'
 
 const PRESET_LABELS: Record<PresetName, Message> = { shortform: 'Short-form', lecture: 'Lecture', cinema: 'Cinema' }
@@ -19,21 +21,15 @@ function Choice<T extends string>({
   return (
     <div className="flex flex-col gap-1">
       <span className="text-muted-foreground text-xs">{label}</span>
-      <div role="radiogroup" aria-label={label} className="flex rounded-md border p-0.5">
-        {options.map(([option, text]) => (
-          <button
-            key={option}
-            type="button"
-            role="radio"
-            aria-checked={value === option}
-            // Re-picking the current option is not an edit, so the Preset stays.
-            onClick={() => option !== value && onChange(option)}
-            className={`flex-1 rounded px-1.5 py-1 text-xs ${value === option ? 'bg-primary text-primary-foreground' : 'hover:bg-accent'}`}
-          >
-            {text}
-          </button>
-        ))}
-      </div>
+      <GlassTabs
+        aria-label={label}
+        size="sm"
+        className="[&_[role=radio]]:flex-1 [&_[role=radio]]:px-2"
+        value={value}
+        options={options.map(([option, text]) => ({ value: option, label: text }))}
+        // Re-picking the current option is not an edit, so the Preset stays.
+        onValueChange={(option) => option !== value && onChange(option)}
+      />
     </div>
   )
 }
@@ -58,24 +54,18 @@ function Slider({
   onChange: (value: number) => void
 }) {
   return (
-    <label className="flex flex-col gap-1 text-xs has-disabled:opacity-50">
-      <span className="text-muted-foreground flex justify-between">
-        {label}
-        <span className="tabular-nums">
-          {value}
-          {unit}
-        </span>
-      </span>
-      <input
-        type="range"
+    // The slider has no disabled prop: a disabled Slider (or a locked panel) just stops answering.
+    <div className={`group-disabled:pointer-events-none group-disabled:opacity-50 ${disabled ? 'pointer-events-none opacity-50' : ''}`}>
+      <RangeSlider
+        label={`${label} (${unit})`}
+        size="sm"
+        value={value}
         min={min}
         max={max}
         step={step}
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(Number(event.target.value))}
+        onChange={onChange}
       />
-    </label>
+    </div>
   )
 }
 
@@ -119,25 +109,20 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
   const { decoration } = style
 
   return (
-    <fieldset disabled={locked} className="flex flex-col gap-5 text-sm">
+    <fieldset disabled={locked} className="group flex flex-col gap-5 text-sm">
       <legend className="text-muted-foreground mb-2">{t('Subtitle Style')}</legend>
 
       <div className="flex flex-col gap-1">
-        <div role="radiogroup" aria-label={t('Preset')} className="grid grid-cols-3 gap-1">
-          {presetNames.map((name) => (
-            <button
-              key={name}
-              type="button"
-              role="radio"
-              aria-checked={style.preset === name}
-              disabled={!presets}
-              onClick={() => presets && edit({ style: structuredClone(presets[name]) })}
-              className={`rounded-md border px-1 py-1.5 text-xs ${style.preset === name ? 'bg-primary text-primary-foreground' : 'hover:bg-accent'}`}
-            >
-              {t(PRESET_LABELS[name])}
-            </button>
-          ))}
-        </div>
+        <GlassTabs
+          aria-label={t('Preset')}
+          size="sm"
+          className="[&_[role=radio]]:flex-1 [&_[role=radio]]:px-2"
+          value={style.preset}
+          options={presetNames.map((name) => ({ value: name, label: t(PRESET_LABELS[name]) }))}
+          onValueChange={(name) => {
+            if (presets && name !== 'custom' && presets[name as PresetName]) edit({ style: structuredClone(presets[name as PresetName]) })
+          }}
+        />
         {style.preset === 'custom' && <p className="text-muted-foreground text-xs">{t('Custom — pick a Preset to start over.')}</p>}
       </div>
 
@@ -151,10 +136,7 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
           ]}
           onChange={(font) => change({ font })}
         />
-        <label className="flex items-center gap-2 text-xs">
-          <input type="checkbox" checked={style.bold} onChange={(event) => change({ bold: event.target.checked })} />
-          {t('Bold')}
-        </label>
+        <CheckField checked={style.bold} onChange={(bold) => change({ bold })} label={t('Bold')} />
       </Section>
 
       <Section title={t('Layout')}>

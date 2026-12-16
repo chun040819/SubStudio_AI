@@ -1,4 +1,6 @@
+import { useConfirm } from '@/components/Confirm'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { SelectField, TextField } from '@/components/fields'
 import { X } from 'lucide-react'
 import {
   api, isProjectLocked, type AssistantMessage, type AssistantReason, type AssistantReference, type AssistantScope,
@@ -42,24 +44,20 @@ function Excerpt({ reference, onScope }: { reference: AssistantReference; onScop
   const time = formatDuration(reference.startUs / 1_000_000)
   return (
     <li className="rounded border p-1.5">
-      <button
-        type="button"
-        className="block w-full text-left"
-        aria-label={t('Jump to {time}', { time })}
-        onClick={() => seek(reference)}
-      >
-        <span className="text-muted-foreground text-xs">
-          {time} · {t(reference.row === 'original' ? 'Original' : 'Translation')}
-        </span>
-        <span className="block break-words text-sm">
-          {text.slice(0, from)}
-          {to > from ? <mark>{text.slice(from, to)}</mark> : null}
-          {text.slice(to)}
-        </span>
-      </button>
-      <button type="button" className="mt-1 text-xs underline" onClick={() => onScope(reference.cueId)}>
-        {t('Use as scope')}
-      </button>
+      <span className="text-muted-foreground block text-xs">
+        {time} · {t(reference.row === 'original' ? 'Original' : 'Translation')}
+      </span>
+      <span className="block break-words text-sm">
+        {text.slice(0, from)}
+        {to > from ? <mark>{text.slice(from, to)}</mark> : null}
+        {text.slice(to)}
+      </span>
+      <span className="mt-1 flex gap-2">
+        <GlassButton size="sm" aria-label={t('Jump to {time}', { time })} onClick={() => seek(reference)}>
+          {time}
+        </GlassButton>
+        <GlassButton size="sm" onClick={() => onScope(reference.cueId)}>{t('Use as scope')}</GlassButton>
+      </span>
     </li>
   )
 }
@@ -92,9 +90,9 @@ function MoreHits({ projectId, conversationId, message, onScope }: {
       )}
       {failure && <p role="alert" className="text-xs">{failure}</p>}
       {shown < total && (
-        <button type="button" className="text-xs underline" disabled={loading} onClick={load}>
+        <GlassButton size="sm" disabled={loading} onClick={load}>
           {t('Show more matches ({shown} of {total})', { shown, total })}
-        </button>
+        </GlassButton>
       )}
     </>
   )
@@ -213,6 +211,7 @@ export function AssistantPanel({
   onClose: () => void
 }) {
   const { t } = useI18n()
+  const [confirm, confirmDialog] = useConfirm()
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [current, setCurrent] = useState<string>()
   const [messages, setMessages] = useState<AssistantMessage[]>([])
@@ -301,8 +300,8 @@ export function AssistantPanel({
     })
   }
 
-  const clear = () => {
-    if (!current || !window.confirm(t('Clearing the chat keeps edit history'))) return
+  const clear = async () => {
+    if (!current || !(await confirm(t('Clearing the chat keeps edit history')))) return
     const id = current
     void run(async () => {
       await api.clearConversation(project.id, id)
@@ -369,30 +368,31 @@ export function AssistantPanel({
   const shownPlans = new Set<string>()
   return (
     <aside aria-label={t('Assistant')} className="flex min-h-0 flex-col gap-2 border-l p-3">
+      {confirmDialog}
       <div className="flex items-center gap-2">
         <h2 className="text-sm font-medium">{t('Assistant')}</h2>
         <span className="text-muted-foreground truncate text-xs">
           {draft ? t('Draft: {name}', { name: draft.name }) : t('Committed Project only')}
         </span>
-        <button type="button" className="ml-auto" aria-label={t('Close Assistant')} onClick={onClose}><X className="size-4" /></button>
+        <GlassButton size="sm" className="ml-auto w-8 !px-0" aria-label={t('Close Assistant')} icon={<X />} onClick={onClose} />
       </div>
       <div className="flex items-center gap-2">
-        <select
-          aria-label={t('Chats')}
-          className="min-w-0 flex-1 rounded border bg-background p-1 text-xs"
+        <SelectField
+          label={t('Chats')}
+          className="min-w-0 flex-1"
           value={current ?? ''}
           disabled={busy}
-          onChange={(event) => void run(() => open(event.target.value))}
-        >
-          {!current && <option value="" />}
-          {conversations.map((item) => (
-            <option key={item.id} value={item.id} title={item.summary}>
-              {item.summary && item.summary !== item.title ? `${item.title || item.id} — ${item.summary}` : item.title || item.id}
-            </option>
-          ))}
-        </select>
+          onChange={(value) => void run(() => open(value))}
+          options={[
+            ...(current ? [] : [{ value: '', label: '' }]),
+            ...conversations.map((item) => ({
+              value: item.id,
+              label: item.summary && item.summary !== item.title ? `${item.title || item.id} — ${item.summary}` : item.title || item.id,
+            })),
+          ]}
+        />
         <GlassButton size="sm" material="tinted" disabled={busy} onClick={fresh}>{t('New chat')}</GlassButton>
-        <GlassButton size="sm" material="tinted" disabled={busy || !current} title={t('Clearing the chat keeps edit history')} onClick={clear}>
+        <GlassButton size="sm" material="tinted" disabled={busy || !current} title={t('Clearing the chat keeps edit history')} onClick={() => void clear()}>
           {t('Clear chat')}
         </GlassButton>
       </div>
@@ -425,21 +425,22 @@ export function AssistantPanel({
       <p className="text-muted-foreground text-xs">
         {scopeLabel}
         {scope ? (
-          <button type="button" className="ml-2 underline" onClick={() => setScope()}>{t('Clear scope')}</button>
+          <GlassButton size="sm" className="ml-2" onClick={() => setScope()}>{t('Clear scope')}</GlassButton>
         ) : (
-          <button type="button" className="ml-2 underline" onClick={() => setScope({ all: true })}>{t('Select all Cues')}</button>
+          <GlassButton size="sm" className="ml-2" onClick={() => setScope({ all: true })}>{t('Select all Cues')}</GlassButton>
         )}
       </p>
       <form
         className="flex flex-wrap gap-2"
         onSubmit={(event) => { event.preventDefault(); send('target') }}
       >
-        <input
+        <TextField
+          size="md"
           aria-label={t('Ask about this Project')}
           placeholder={t('Ask or search…')}
-          className="min-w-0 flex-1 rounded border bg-background p-1.5 text-sm"
+          className="min-w-0 flex-1"
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onValueChange={(value) => setText(value)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) event.stopPropagation()
           }}

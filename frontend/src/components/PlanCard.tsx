@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { CheckField } from '@/components/fields'
 import type { PlanAction, PlanCut, PlanStep, PlanView } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { formatDuration } from '@/lib/format'
@@ -101,14 +102,15 @@ export function PlanCard({ plan, available, busy, onAct, revisionId, draftId }: 
           <ul className="space-y-1">
             {cards.map((cut) => (
               <li key={cut.id} className="rounded border p-1">
-                <label className="flex items-start gap-2">
-                  <input
-                    type="checkbox"
+                <div className="flex items-start gap-2">
+                  <CheckField
+                    hideLabel
+                    label={cutLabel(cut, t)}
                     disabled={!cut.selectable || !open || busy}
                     checked={chosen.has(cut.id)}
-                    onChange={(event) => setChosen((all) => {
+                    onChange={(checked) => setChosen((all) => {
                       const next = new Set(all)
-                      if (event.target.checked) next.add(cut.id)
+                      if (checked) next.add(cut.id)
                       else next.delete(cut.id)
                       return next
                     })}
@@ -117,7 +119,7 @@ export function PlanCard({ plan, available, busy, onAct, revisionId, draftId }: 
                     {cutLabel(cut, t)}
                     {cut.uncertain && <span className="text-muted-foreground"> · {t('Uncertain, review before cutting')}</span>}
                   </span>
-                </label>
+                </div>
               </li>
             ))}
           </ul>

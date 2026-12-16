@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { CheckField, TextField } from '@/components/fields'
 import { api, type CaptionOptions, type Join, type Project } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { formatTime } from '@/lib/format'
@@ -51,16 +52,13 @@ export function JoinReview({ project, captions }: { project: Project; captions: 
     <section aria-label={t('Join review')} className="flex flex-col gap-3 text-sm">
       <h2 className="font-medium">{t('Join review')}</h2>
       <div className="flex flex-wrap items-center gap-4">
-        <label className="flex items-center gap-1">
-          <input type="checkbox" checked={fades.enabled} onChange={(event) => setFades({ ...fades, enabled: event.target.checked })} />
-          {t('Audio fades at joins')}
-        </label>
-        <label className="flex items-center gap-1">
+        <CheckField checked={fades.enabled} onChange={(enabled) => setFades({ ...fades, enabled })} label={t('Audio fades at joins')} />
+        <label className="flex items-center gap-2">
           {t('Fade length (ms)')}
-          <input
-            type="number" min={1} max={100} step={1} value={fades.ms} disabled={!fades.enabled}
-            className="w-16 rounded border px-1"
-            onChange={(event) => setFades({ ...fades, ms: Math.min(100, Math.max(1, Math.round(Number(event.target.value)) || 10)) })}
+          <TextField
+            type="number" min={1} max={100} step={1} value={String(fades.ms)} disabled={!fades.enabled}
+            className="w-24"
+            onValueChange={(value) => setFades({ ...fades, ms: Math.min(100, Math.max(1, Math.round(Number(value)) || 10)) })}
           />
         </label>
         <span className="text-muted-foreground text-xs">{t('Fades soften the audio at each join. They never change timing or duration.')}</span>

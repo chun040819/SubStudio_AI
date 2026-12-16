@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { CheckField, SelectField } from '@/components/fields'
 import { isRunning, TARGET_LANGUAGES, type Draft, type Project, type TargetLanguage } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
@@ -33,23 +34,19 @@ export function TranslateControl({ project, draft, loadingDraft }: { project: Pr
           className="flex flex-col gap-4"
           onSubmit={() => void translate({ target, overwriteEdited: overwrite }, draft?.id)}
         >
-          <label className="flex flex-col gap-1 text-sm">
-            {t('Translate into')}
-            <select
-              value={target}
-              onChange={(event) => setTarget(event.target.value as TargetLanguage)}
-              className="bg-background rounded-md border px-2 py-1.5"
-            >
-              {TARGET_LANGUAGES.map(([value, label]) => (
-                <option key={value} value={value}>{t(label)}</option>
-              ))}
-            </select>
-          </label>
+          <SelectField
+            label={t('Translate into')}
+            className="w-full"
+            value={target}
+            onChange={(value) => setTarget(value as TargetLanguage)}
+            options={TARGET_LANGUAGES.map(([value, label]) => ({ value, label: t(label) }))}
+          />
           {edited > 0 && (
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={overwrite} onChange={(event) => setOverwrite(event.target.checked)} />
-              {t(edited === 1 ? 'Replace {count} manually edited Translation' : 'Replace {count} manually edited Translations', { count: edited })}
-            </label>
+            <CheckField
+              checked={overwrite}
+              onChange={setOverwrite}
+              label={t(edited === 1 ? 'Replace {count} manually edited Translation' : 'Replace {count} manually edited Translations', { count: edited })}
+            />
           )}
           <GlassDialogFooter>
             <GlassDialogClose>{t('Cancel')}</GlassDialogClose>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type DisplayMode, type ExportCard, type ExportFormat, type ExportState } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { formatDuration } from '@/lib/format'
@@ -67,17 +68,12 @@ export function ExportPanel({ projectId, conversationId, revisionId, busy }: {
     <section aria-label={t('Export')} className="space-y-2 rounded border p-2 text-sm">
       <p className="font-medium">{t('Export')}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <select aria-label={t('Format')} className="rounded border bg-background p-1 text-xs" value={format}
-          onChange={(event) => setFormat(event.target.value as ExportFormat)}>
-          {FORMATS.map((item) => <option key={item} value={item}>{item.toUpperCase()}</option>)}
-        </select>
-        <select aria-label={t('Display Mode')} className="rounded border bg-background p-1 text-xs" value={mode}
-          onChange={(event) => setMode(event.target.value as DisplayMode)}>
-          {MODES.map((item) => <option key={item} value={item}>{item}</option>)}
-        </select>
-        <input aria-label={t('Filename (optional)')} placeholder={t('Filename (optional)')} maxLength={120}
-          className="min-w-0 flex-1 rounded border bg-background p-1 text-xs" value={filename}
-          onChange={(event) => setFilename(event.target.value)} />
+        <SelectField label={t('Format')} className="w-40" value={format} onChange={(value) => setFormat(value as ExportFormat)}
+          options={FORMATS.map((item) => ({ value: item, label: item.toUpperCase() }))} />
+        <SelectField label={t('Display Mode')} className="w-40" value={mode} onChange={(value) => setMode(value as DisplayMode)}
+          options={MODES.map((item) => ({ value: item, label: item }))} />
+        <TextField aria-label={t('Filename (optional)')} placeholder={t('Filename (optional)')} maxLength={120}
+          className="min-w-0 flex-1" value={filename} onValueChange={(value) => setFilename(value)} />
         <GlassButton size="sm" material="tinted" disabled={busy || working || !conversationId || !!running} onClick={() => void request()}>
           {t('Request export')}
         </GlassButton>
@@ -87,10 +83,7 @@ export function ExportPanel({ projectId, conversationId, revisionId, busy }: {
       {state && card && !state.approved && (
         <div className="space-y-1">
           {card.overwrite.replacesPreviousRender && (
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={replace} onChange={(event) => setReplace(event.target.checked)} />
-              {t('Replace the previous rendered video')}
-            </label>
+            <CheckField checked={replace} onChange={setReplace} label={t('Replace the previous rendered video')} />
           )}
           <GlassButton
             size="sm" material="tinted"

@@ -1,9 +1,9 @@
 import { useState } from 'react'
+import { CheckField, TextField } from '@/components/fields'
 import { api, type Project, type ReadingLimits, type Segmentation } from '@/api'
 import { Diagnostic } from '@/components/Diagnostic'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
-import { Button } from '@/components/ui/button'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
@@ -96,19 +96,19 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
           >
             {FIELDS.map(([key, label]) => (
               <label key={key} className="grid gap-1">{t(label)}
-                <input
+                <TextField
                   type="number"
                   step="any"
-                  className="bg-muted w-24 rounded px-2 py-1"
-                  value={Number.isNaN(limits[key]) ? '' : limits[key]}
-                  onChange={(event) => {
-                    setLimits({ ...limits, [key]: event.target.valueAsNumber })
+                  className="w-28"
+                  value={Number.isNaN(limits[key]) ? '' : String(limits[key])}
+                  onValueChange={(value) => {
+                    setLimits({ ...limits, [key]: value === '' ? Number.NaN : Number(value) })
                     setProposal(null)
                   }}
                 />
               </label>
             ))}
-            <Button type="submit" size="sm" variant="outline" disabled={loading}>{t('Preview again')}</Button>
+            <GlassButton type="submit" size="sm" disabled={loading}>{t('Preview again')}</GlassButton>
           </form>
         )}
         {(error || loadError) && <Diagnostic detail={(error ?? loadError)!} />}
@@ -124,21 +124,20 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
         <ul className="divide-y">
           {current?.changes.map((change) => (
             <li key={change.changeId} className="space-y-1 py-3 text-sm">
-              <label className="flex flex-wrap items-center gap-2 text-xs">
-                <input
-                  type="checkbox"
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <CheckField
+                  label={t(KINDS[change.kind])}
                   checked={selected.has(change.changeId)}
                   disabled={locked}
-                  onChange={(event) => setSelected((previous) => {
+                  onChange={(checked) => setSelected((previous) => {
                     const next = new Set(previous)
-                    if (event.target.checked) next.add(change.changeId)
+                    if (checked) next.add(change.changeId)
                     else next.delete(change.changeId)
                     return next
                   })}
                 />
-                <span className="font-medium">{t(KINDS[change.kind])}</span>
                 {change.translationStale && <span className="text-destructive">{t('Translation will be marked stale')}</span>}
-              </label>
+              </div>
               {(['before', 'after'] as const).map((side) => (
                 <ol key={side} className={side === 'before' ? 'text-muted-foreground' : ''}>
                   {change[side].map((cue) => (
@@ -163,9 +162,9 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
         </ul>
         <GlassDialogFooter>
           <GlassDialogClose>{t('Close')}</GlassDialogClose>
-          <Button size="sm" disabled={locked || !current || (chosen.length === 0 && !edited)} onClick={() => void commit()}>
+          <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked || !current || (chosen.length === 0 && !edited)} onClick={() => void commit()}>
             {chosen.length === 0 && edited ? t('Save limits') : t('Apply selected ({count})', { count: chosen.length })}
-          </Button>
+          </GlassButton>
         </GlassDialogFooter>
       </GlassDialogContent>
     </GlassDialog>

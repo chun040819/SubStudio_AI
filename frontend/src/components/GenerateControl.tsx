@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { SelectField } from '@/components/fields'
 import { isRunning, TARGET_LANGUAGES, type Project, type SourceLanguage, type TargetLanguage } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
@@ -44,31 +45,22 @@ export function GenerateControl({ project }: { project: Project }) {
           onSubmit={() => void generate(language, compare ? null : target || null)}
         >
           {compare && <p className="text-muted-foreground text-sm">{t('Save a separate ASR Run for comparison.')}</p>}
-          <label className="flex flex-col gap-1 text-sm">
-            {t('Source language')}
-            <select
-              value={language}
-              onChange={(event) => setLanguage(event.target.value as SourceLanguage)}
-              className="bg-background rounded-md border px-2 py-1.5"
-            >
-              {languages.map(([value, label]) => (
-                <option key={value} value={value}>{t(label)}</option>
-              ))}
-            </select>
-          </label>
-          {!compare && <label className="flex flex-col gap-1 text-sm">
-            {t('Translate into')}
-            <select
+          <SelectField
+            label={t('Source language')}
+            className="w-full"
+            value={language}
+            onChange={(value) => setLanguage(value as SourceLanguage)}
+            options={languages.map(([value, label]) => ({ value, label: t(label) }))}
+          />
+          {!compare && (
+            <SelectField
+              label={t('Translate into')}
+              className="w-full"
               value={target}
-              onChange={(event) => setTarget(event.target.value as TargetLanguage | '')}
-              className="bg-background rounded-md border px-2 py-1.5"
-            >
-              <option value="">{t('No translation')}</option>
-              {TARGET_LANGUAGES.map(([value, label]) => (
-                <option key={value} value={value}>{t(label)}</option>
-              ))}
-            </select>
-          </label>}
+              onChange={(value) => setTarget(value as TargetLanguage | '')}
+              options={[{ value: '', label: t('No translation') }, ...TARGET_LANGUAGES.map(([value, label]) => ({ value, label: t(label) }))]}
+            />
+          )}
           <GlassDialogFooter>
             <GlassDialogClose>{t('Cancel')}</GlassDialogClose>
             <GlassDialogClose type="submit" variant="solid" disabled={running}>

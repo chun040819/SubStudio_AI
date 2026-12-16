@@ -1,8 +1,8 @@
 import { type Message, useI18n } from '@/lib/i18n'
+import { CheckField, TextField } from '@/components/fields'
 import { useEffect, useRef, useState } from 'react'
 import { byStart, isNewCue, NEW_CUE_PREFIX, type Cue, type TargetLanguage } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
-import { Button } from '@/components/ui/button'
 import { player, usePlayhead } from '@/lib/player'
 import { useStore } from '@/store'
 
@@ -218,13 +218,13 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
     >
       <div className="flex items-center gap-1 text-xs tabular-nums" onClick={(event) => event.stopPropagation()}>
         {onAssistantToggle && (
-          <input type="checkbox" checked={assistantSelected} onChange={onAssistantToggle} aria-label={t('Select Cue for Assistant')} />
+          <CheckField hideLabel checked={!!assistantSelected} onChange={() => onAssistantToggle()} label={t('Select Cue for Assistant')} />
         )}
         <TimeInput key={`s${cue.start}`} field="start" value={cue.start} onCommit={(v) => setTime('start', v)} />
         <TimeInput key={`e${cue.end}`} field="end" value={cue.end} onCommit={(v) => setTime('end', v)} />
-        <Button size="sm" variant="ghost" className="ml-auto" aria-label={t('Delete Cue')} onClick={onDelete}>
+        <GlassButton size="sm" className="ml-auto" aria-label={t('Delete Cue')} onClick={onDelete}>
           ✕
-        </Button>
+        </GlassButton>
       </div>
       <textarea
         aria-label={t('Cue text')}
@@ -242,14 +242,14 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
         className="bg-background w-full resize-none rounded border px-2 py-1"
       />
       {range && onAssistantText && (
-        <button type="button" className="self-start text-xs underline" onClick={(event) => {
+        <GlassButton size="sm" className="self-start" onClick={(event) => {
           event.stopPropagation()
           onAssistantText({
             start: Array.from(cue.text.slice(0, range.start)).length,
             end: Array.from(cue.text.slice(0, range.end)).length,
             text: cue.text.slice(range.start, range.end),
           })
-        }}>{t('Use selected text as scope')}</button>
+        }}>{t('Use selected text as scope')}</GlassButton>
       )}
       {(targetLang || cue.translation !== null) && (
         <textarea
@@ -271,37 +271,34 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
             </span>
           )}
           {onRetranslate && (
-            <Button
+            <GlassButton
               size="sm"
-              variant="outline"
               className="ml-auto"
               // A Cue the server has not given an ID yet cannot be asked for.
               disabled={isNewCue(cue)}
               onClick={onRetranslate}
             >
               {t('Re-translate')}
-            </Button>
+            </GlassButton>
           )}
         </div>
       )}
       <div className="flex flex-wrap gap-1" onClick={(event) => event.stopPropagation()}>
-        <Button
+        <GlassButton
           size="sm"
-          variant="ghost"
           disabled={!onSplit}
           onClick={() => onSplit?.(selection.current?.text === cue.text ? selection.current?.cursor : undefined)}
         >
           {t('Split at playhead')}
-        </Button>
-        <Button size="sm" variant="ghost" disabled={!onMerge} onClick={onMerge}>{t('Merge with next')}</Button>
-        <Button
+        </GlassButton>
+        <GlassButton size="sm" disabled={!onMerge} onClick={onMerge}>{t('Merge with next')}</GlassButton>
+        <GlassButton
           size="sm"
-          variant="ghost"
           disabled={!range || isNewCue(cue)}
           onClick={() => range && onProtect({ ...range, text: cue.text })}
         >
           {t('Protect selection')}
-        </Button>
+        </GlassButton>
       </div>
       {cue.protectedRanges?.map((item) => (
         <div key={item.id} className="flex items-center gap-2 text-xs" onClick={(event) => event.stopPropagation()}>
@@ -310,9 +307,9 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
             {item.text}
           </span>
           {item.flagged && <span role="status" className="text-amber-700">{t('Changed ambiguously: not protected')}</span>}
-          <Button size="sm" variant="outline" className="ml-auto" disabled={isNewCue(cue)} onClick={() => onUnlock(item.id)}>
+          <GlassButton size="sm" className="ml-auto" disabled={isNewCue(cue)} onClick={() => onUnlock(item.id)}>
             {t('Unlock')}
-          </Button>
+          </GlassButton>
         </div>
       ))}
       {timeError && <p className="text-destructive text-xs">{t(timeError)}</p>}
@@ -332,26 +329,25 @@ function TimeInput({ field, value, onCommit }: { field: 'start' | 'end'; value: 
   }
   return (
     <span className="flex items-center gap-0.5">
-      <input
+      <TextField
         aria-label={t(field === 'start' ? 'Start time (seconds)' : 'End time (seconds)')}
         type="number"
         step="0.1"
         min="0"
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onValueChange={(value) => setDraft(value)}
         onBlur={commit}
         onKeyDown={(event) => event.key === 'Enter' && commit()}
-        className="bg-background w-16 rounded border px-1 py-0.5"
+        className="w-24"
       />
-      <Button
+      <GlassButton
         size="sm"
-        variant="ghost"
         title={setToPlayhead}
         aria-label={setToPlayhead}
         onClick={() => onCommit(player.video?.currentTime ?? 0)}
       >
         ⏱
-      </Button>
+      </GlassButton>
     </span>
   )
 }

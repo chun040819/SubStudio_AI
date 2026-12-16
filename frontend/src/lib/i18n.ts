@@ -180,6 +180,7 @@ const taiwanese = {
   'Translate into': '翻譯成',
   'No translation': '不翻譯',
   Cancel: '取消',
+  Confirm: '確認',
   Translate: '翻譯',
   'Translate Cues': '翻譯字幕',
   'Replace {count} manually edited Translation': '取代 {count} 則手動編輯的譯文',

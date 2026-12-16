@@ -1,4 +1,5 @@
 import type { AssistantScope } from '@/api'
+import { TextField } from '@/components/fields'
 import { useEffect, useState } from 'react'
 import { isRunning, isProjectLocked, type Cue, type DraftPreview, type CaptionOptions, type Project } from '@/api'
 import { AssistantPanel } from '@/components/AssistantPanel'
@@ -41,17 +42,17 @@ function ProjectName({ name, locked }: { name: string; locked: boolean }) {
     else setDraft(name)
   }
   return (
-    <input
+    <TextField
       aria-label={t('Project name')}
       value={draft}
       disabled={locked}
-      onChange={(event) => setDraft(event.target.value)}
+      onValueChange={(value) => setDraft(value)}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
         event.currentTarget.blur()
       }}
-      className="min-w-0 truncate rounded bg-transparent px-1 font-medium hover:bg-accent focus:bg-background"
+      className="w-64 min-w-0"
     />
   )
 }

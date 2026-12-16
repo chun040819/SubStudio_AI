@@ -3,7 +3,6 @@ import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
 import { useI18n } from '@/lib/i18n'
 import type { Project } from '@/api'
-import { Button } from '@/components/ui/button'
 import { formatDuration } from '@/lib/format'
 import { useStore } from '@/store'
 
@@ -72,12 +71,12 @@ export function PolishControl({ project, locked }: { project: Project; locked: b
         <GlassDialogContent className="w-[min(42rem,calc(100%-2rem))]! max-h-[85dvh] overflow-auto">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <GlassDialogTitle>{t('AI Polish suggestions')}</GlassDialogTitle>
-            <Button
+            <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
               disabled={locked || entries.length === 0}
               onClick={() => void review('accept', Object.fromEntries(entries.map(({ cue, suggestion }) => [cue.id, suggestion])))}
             >
               {t('Accept all')}
-            </Button>
+            </GlassButton>
           </div>
           {error && <Diagnostic detail={error} />}
           {entries.length === 0 && <p role="status" className="text-muted-foreground text-sm">{t('No suggestions to review.')}</p>}
@@ -87,12 +86,12 @@ export function PolishControl({ project, locked }: { project: Project; locked: b
                 <p className="text-muted-foreground text-xs tabular-nums">{formatDuration(cue.start)}</p>
                 <CueDiff original={suggestion.original} text={suggestion.text} />
                 <div className="flex justify-end gap-2">
-                  <Button size="sm" variant="ghost" disabled={locked} onClick={() => void review('revert', { [cue.id]: suggestion })}>
+                  <GlassButton size="sm" disabled={locked} onClick={() => void review('revert', { [cue.id]: suggestion })}>
                     {t('Revert')}
-                  </Button>
-                  <Button size="sm" variant="outline" disabled={locked} onClick={() => void review('accept', { [cue.id]: suggestion })}>
+                  </GlassButton>
+                  <GlassButton size="sm" disabled={locked} onClick={() => void review('accept', { [cue.id]: suggestion })}>
                     {t('Accept')}
-                  </Button>
+                  </GlassButton>
                 </div>
               </li>
             ))}

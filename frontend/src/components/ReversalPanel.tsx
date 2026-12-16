@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CheckField } from '@/components/fields'
 import { api, type Reversal } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { type Message, useI18n } from '@/lib/i18n'
@@ -73,18 +74,17 @@ export function ReversalPanel({ projectId, conversationId, planId, version, busy
       <ul className="space-y-1">
         {listing.steps.map((step) => (
           <li key={step.id}>
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
+            <div className="flex items-center gap-2">
+              <CheckField
+                label={t(TOOL[step.tool])}
                 checked={chosen.includes(step.id)}
                 disabled={busy || working || !done || step.state === 'reversed'}
-                onChange={(event) => void choose(
-                  event.target.checked ? [...chosen, step.id] : chosen.filter((item) => item !== step.id),
+                onChange={(checked) => void choose(
+                  checked ? [...chosen, step.id] : chosen.filter((item) => item !== step.id),
                 )}
               />
-              <span>{t(TOOL[step.tool])}</span>
               <span className="text-muted-foreground">· {step.state === 'reversed' ? t('Reversed') : t('Still applied')}</span>
-            </label>
+            </div>
           </li>
         ))}
       </ul>

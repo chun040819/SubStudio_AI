@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { CheckField, SelectField } from '@/components/fields'
+import { Disclosure } from '@/components/Disclosure'
 import { api, type AIDataType, type DiagnosticUsage, type Project, type ProjectAI } from '@/api'
 import { Diagnostic } from '@/components/Diagnostic'
 import { useI18n } from '@/lib/i18n'
@@ -83,8 +86,7 @@ export function ProjectAIPanel({ project }: { project: Project }) {
 
   const destination = data?.destinations.find((item) => item.id === destinationId) ?? data?.destinations[0]
   return (
-    <details className="border-y py-3" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-sm font-medium">{t('AI permissions & usage')}</summary>
+    <Disclosure className="py-3" summary={t('AI permissions & usage')} onOpenChange={setOpen}>
       {open && (
         <div className="mt-3 space-y-3 text-xs">
           {error && <Diagnostic detail={error} />}
@@ -92,38 +94,36 @@ export function ProjectAIPanel({ project }: { project: Project }) {
           {destination && (
             <fieldset disabled={saving} className="min-w-0 space-y-2 rounded border p-2">
               <legend className="px-1 font-medium">{t('Allowed to send from this project')}</legend>
-              <select
-                aria-label={t('AI destination')}
-                className="w-full rounded border bg-background p-1.5"
+              <SelectField
+                label={t('AI destination')}
+                className="w-full"
                 value={destination.id}
-                onChange={(event) => setDestinationId(event.target.value)}
-              >
-                {data?.destinations.map((item) => <option key={item.id} value={item.id}>{item.model}</option>)}
-              </select>
+                onChange={setDestinationId}
+                options={data?.destinations.map((item) => ({ value: item.id, label: item.model })) ?? []}
+              />
               <p className="break-all text-muted-foreground">{destination.endpoint}</p>
               <p className="text-muted-foreground">
                 {destination.tasks.map((task) => t(TASKS[task as keyof typeof TASKS])).join(' · ')}
               </p>
               {(Object.keys(DATA_TYPES) as AIDataType[]).map((kind) => (
-                <label key={kind} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={destination.grants.includes(kind)}
-                    onChange={(event) => void setGrant(destination.id, kind, event.target.checked)}
-                  />
-                  {t(DATA_TYPES[kind])}
-                </label>
+                <CheckField
+                  key={kind}
+                  label={t(DATA_TYPES[kind])}
+                  checked={destination.grants.includes(kind)}
+                  disabled={saving}
+                  onChange={(checked) => void setGrant(destination.id, kind, checked)}
+                />
               ))}
             </fieldset>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-medium">{t('AI usage by model')}</h3>
-            <button type="button" className="underline underline-offset-2" disabled={saving} onClick={() => {
+            <GlassButton size="sm" disabled={saving} onClick={() => {
               setError(undefined)
               setReload(reload + 1)
             }}>
               {t('Refresh AI usage')}
-            </button>
+            </GlassButton>
           </div>
           {data?.usage.length === 0 && <p className="text-muted-foreground">{t('No AI usage yet')}</p>}
           {data?.usage.map((entry) => (
@@ -135,6 +135,6 @@ export function ProjectAIPanel({ project }: { project: Project }) {
           ))}
         </div>
       )}
-    </details>
+    </Disclosure>
   )
 }

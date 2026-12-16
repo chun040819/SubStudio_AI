@@ -1,4 +1,7 @@
+import { useConfirm } from '@/components/Confirm'
 import { useState } from 'react'
+import { Disclosure } from '@/components/Disclosure'
+import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type Cue, type CutInterval, type Draft, type DraftPreview, type Project } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import type { useDrafts } from '@/lib/drafts'
@@ -7,7 +10,7 @@ import { useStore } from '@/store'
 
 type CutInput = Record<keyof CutInterval, string>
 
-const FIELD = 'w-full rounded-md border bg-background px-2 py-1.5'
+const FIELD = 'w-full'
 
 export function DraftPanel({
   project, drafts, locked, lockedDraftId, preview, setPreview,
@@ -40,18 +43,19 @@ export function DraftPanel({
   return (
     <section aria-label={t('Draft Edit Plans')} className="flex flex-col gap-3 text-sm">
       <h2 className="font-medium">{t('Draft Edit Plans')}</h2>
-      <label className="grid gap-1">
-        {t('Active Draft')}
-        <select className={FIELD} value={active?.id ?? ''} disabled={disabled}
-          onChange={(event) => {
-            const draftId = event.target.value || null
-            setPreview(null)
-            void run(() => api.selectDraft(id, draftId))
-          }}>
-          <option value="">{t('Committed Project')}</option>
-          {state?.drafts.map((draft) => <option key={draft.id} value={draft.id}>{draft.name}</option>)}
-        </select>
-      </label>
+      <SelectField
+        label={t('Active Draft')}
+        className="w-full"
+        value={active?.id ?? ''}
+        disabled={disabled}
+        onChange={(value) => {
+          const draftId = value || null
+          setPreview(null)
+          void run(() => api.selectDraft(id, draftId))
+        }}
+        options={[{ value: '', label: t('Committed Project') },
+          ...(state?.drafts.map((draft) => ({ value: draft.id, label: draft.name })) ?? [])]}
+      />
       {error && <p role="alert" className="text-destructive break-words">{error}</p>}
       {error && (
         <GlassButton size="sm" disabled={busy} onClick={() => void run(async () => {
@@ -82,8 +86,8 @@ export function DraftPanel({
       <form className="grid gap-2" onSubmit={(event) => { event.preventDefault(); void add() }}>
         <label className="grid gap-1">
           {t('New draft name')}
-          <input className={FIELD} maxLength={100} required value={newName} disabled={disabled}
-            onChange={(event) => setNewName(event.target.value)} />
+          <TextField className={FIELD} maxLength={100} required value={newName} disabled={disabled}
+            onValueChange={(value) => setNewName(value)} />
         </label>
         <div className="flex flex-wrap gap-2">
           <GlassButton type="submit" size="sm" disabled={disabled || !newName.trim()}>{t('Create draft')}</GlassButton>
@@ -137,18 +141,12 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
         {candidates.map(({ cut, id, range }) => {
           const checked = selected.includes(id)
           return (
-            <label key={range} className="flex items-center gap-2">
-              <input type="checkbox" checked={checked} onChange={() => toggle(id)} />
-              {intervals([cut])}
-            </label>
+            <CheckField key={range} checked={checked} onChange={() => toggle(id)} label={intervals([cut])} />
           )
         })}
         {draft.translationProposal && (
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={selected.includes('translations')}
-              onChange={() => toggle('translations')} />
-            {t('Include draft translations')}
-          </label>
+          <CheckField checked={selected.includes('translations')} onChange={() => toggle('translations')}
+            label={t('Include draft translations')} />
         )}
       </fieldset>
       <GlassButton size="sm" disabled={disabled || !selected.length} onClick={() => review(selected)}>
@@ -166,25 +164,23 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
           </dl>
           <p>{t('Cues overlapping selected cuts: {count}', { count: String(preview.affectedIds.length) })}</p>
           {preview.warnings.includes('SOURCE_TIMED_CUES') && (
-            <details className="min-w-0">
-              <summary className="cursor-pointer">{t('Review overlapping Cues')}</summary>
+            <Disclosure className="min-w-0" summary={t('Review overlapping Cues')}>
               <p className="mt-1 text-muted-foreground">{t('Playback skips cuts. Cues use source timing.')}</p>
               <ul className="mt-1 max-h-40 overflow-y-auto break-words">
                 {cues?.filter((cue) => affected.has(cue.id)).map((cue) => (
                   <li key={cue.id}>{intervals([cue])} · {cue.text}</li>
                 ))}
               </ul>
-            </details>
+            </Disclosure>
           )}
           {preview.translationProposal && (
-            <details open>
-              <summary>{t('Draft translations ({language})', { language: preview.translationProposal.targetLang })}</summary>
+            <Disclosure defaultOpen summary={t('Draft translations ({language})', { language: preview.translationProposal.targetLang })}>
               <ul className="mt-1 max-h-40 overflow-y-auto break-words">
                 {preview.translationProposal.cues.filter((cue) => cue.translation).map((cue) => (
                   <li key={cue.id}>{cue.text} · {cue.translation}</li>
                 ))}
               </ul>
-            </details>
+            </Disclosure>
           )}
           <GlassButton size="sm" disabled={disabled || !preview.eligible} onClick={commit}>{t('Confirm and commit')}</GlassButton>
         </div>
@@ -204,6 +200,7 @@ function DraftEditor({
   discard: () => void
 }) {
   const { t } = useI18n()
+  const [confirm, confirmDialog] = useConfirm()
   const [name, setName] = useState(draft.name)
   const [retained, setRetained] = useState(String(draft.retainedPauseSec))
   const [cuts, setCuts] = useState<CutInput[]>(
@@ -214,6 +211,8 @@ function DraftEditor({
   }
 
   return (
+    <>
+    {confirmDialog}
     <form className="grid gap-2 border-t pt-3" onSubmit={(event) => {
       event.preventDefault()
       const cutIntervals: CutInterval[] = cuts.map(({ start, end }) => ({ start: Number(start), end: Number(end) }))
@@ -226,25 +225,25 @@ function DraftEditor({
       </div>
       <label className="grid gap-1">
         {t('Draft name')}
-        <input className={FIELD} required maxLength={100} disabled={disabled}
-          value={name} onChange={(event) => setName(event.target.value)} />
+        <TextField className={FIELD} required maxLength={100} disabled={disabled}
+          value={name} onValueChange={(value) => setName(value)} />
       </label>
       <label className="grid gap-1">
         {t('Retained pause (seconds)')}
-        <input className={FIELD} type="number" min="0" step="any" required disabled={disabled}
-          value={retained} onChange={(event) => setRetained(event.target.value)} />
+        <TextField className={FIELD} type="number" min="0" step="any" required disabled={disabled}
+          value={retained} onValueChange={(value) => setRetained(value)} />
       </label>
       <fieldset className="grid gap-2" disabled={disabled}>
         <legend>{t('Cuts in source time (seconds)')}</legend>
         {cuts.map(({ start, end }, index) => (
           <div key={index} className="grid grid-cols-2 gap-2">
             <label className="min-w-0">{t('Start')}
-              <input className={FIELD} type="number" min="0" max={duration} step="any" required
-                value={start} onChange={(event) => updateCut(index, 'start', event.target.value)} />
+              <TextField className={FIELD} type="number" min="0" max={duration} step="any" required
+                value={start} onValueChange={(value) => updateCut(index, 'start', value)} />
             </label>
             <label className="min-w-0">{t('End')}
-              <input className={FIELD} type="number" min="0" max={duration} step="any" required
-                value={end} onChange={(event) => updateCut(index, 'end', event.target.value)} />
+              <TextField className={FIELD} type="number" min="0" max={duration} step="any" required
+                value={end} onValueChange={(value) => updateCut(index, 'end', value)} />
             </label>
             <GlassButton type="button" size="sm" className="col-span-2 justify-self-start"
               onClick={() => setCuts(cuts.filter((_, row) => index !== row))}>{t('Remove cut')}</GlassButton>
@@ -256,9 +255,10 @@ function DraftEditor({
       <div className="flex flex-wrap gap-2">
         <GlassButton type="submit" size="sm" disabled={disabled || !name.trim()}>{t('Save draft')}</GlassButton>
         <GlassButton type="button" size="sm" disabled={disabled} onClick={() => {
-          if (window.confirm(t('Discard draft {name}?', { name: draft.name }))) discard()
+          void confirm(t('Discard draft {name}?', { name: draft.name })).then((ok) => { if (ok) discard() })
         }}>{t('Discard draft')}</GlassButton>
       </div>
     </form>
+    </>
   )
 }

@@ -1,3 +1,4 @@
+import { Disclosure } from '@/components/Disclosure'
 import { type Message, useI18n } from '@/lib/i18n'
 
 const knownDetails = new Map<string, Message>([
@@ -49,10 +50,9 @@ export function Diagnostic({ detail, summary, fallback = 'Something went wrong.'
         {summary && known && <span className="block">{t(known)}</span>}
       </p>
       {detail && known !== detail && (
-        <details className="pointer-events-auto mt-1 text-muted-foreground">
-          <summary className="cursor-pointer">{t('Technical details')}</summary>
-          <p className="mt-1 break-all whitespace-pre-wrap">{detail}</p>
-        </details>
+        <Disclosure className="pointer-events-auto mt-1 text-muted-foreground" summary={t('Technical details')}>
+          <p className="break-all whitespace-pre-wrap">{detail}</p>
+        </Disclosure>
       )}
     </div>
   )

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type Candidate, type CandidateGrade, type CandidateSource, type CandidateType, type Project } from '@/api'
 import { CueDiff } from '@/components/PolishControl'
 import { Diagnostic } from '@/components/Diagnostic'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
-import { Button } from '@/components/ui/button'
 import { formatDuration } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
@@ -75,12 +75,12 @@ function Row({
   return (
     <li className="space-y-2 py-3">
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <input
-          type="checkbox"
-          aria-label={t('Accept')}
+        <CheckField
+          hideLabel
+          label={t('Accept')}
           checked={selected}
           disabled={locked || !acceptable(candidate)}
-          onChange={(event) => onSelect(event.target.checked)}
+          onChange={onSelect}
         />
         <span className="font-medium">{t(candidate.grade)}</span>
         <span className="text-muted-foreground">{t(candidate.type)}</span>
@@ -95,16 +95,16 @@ function Row({
       <div className="flex flex-wrap items-center gap-2">
         <audio controls preload="none" src={audio} className="h-8" aria-label={t('Replay audio')} />
         {acceptable(candidate) && (
-          <input
+          <TextField
             aria-label={t('Edit replacement')}
-            className="bg-muted min-w-0 flex-1 rounded px-2 py-1 text-sm"
+            className="min-w-0 flex-1"
             value={replacement}
             disabled={locked}
-            onChange={(event) => onEdit(event.target.value === candidate.replacement ? undefined : event.target.value)}
+            onValueChange={(value) => onEdit(value === candidate.replacement ? undefined : value)}
           />
         )}
         {(candidate.status === 'pending' || candidate.status === 'inspect') && (
-          <Button size="sm" variant="ghost" disabled={locked} onClick={onReject}>{t('Reject')}</Button>
+          <GlassButton size="sm" disabled={locked} onClick={onReject}>{t('Reject')}</GlassButton>
         )}
       </div>
     </li>
@@ -181,46 +181,38 @@ export function CorrectionReview({ project, locked, cueIds }: {
             onClick={() => void findCorrections(cueIds)}>{t('Find corrections in selected Cues')}</GlassButton>
         )}
         <div className="flex flex-wrap items-end gap-2 text-xs">
-          <label className="grid gap-1">{t('Grade')}
-            <select className="bg-muted rounded px-2 py-1" value={grade} onChange={(e) => setGrade(e.target.value as CandidateGrade | '')}>
-              <option value="">{t('All')}</option>
-              {GRADES.map((g) => <option key={g} value={g}>{t(g)}</option>)}
-            </select>
-          </label>
-          <label className="grid gap-1">{t('Type')}
-            <select className="bg-muted rounded px-2 py-1" value={type} onChange={(e) => setType(e.target.value as CandidateType | '')}>
-              <option value="">{t('All')}</option>
-              {TYPES.map((k) => <option key={k} value={k}>{t(k)}</option>)}
-            </select>
-          </label>
+          <SelectField label={t('Grade')} className="w-40" value={grade} onChange={(value) => setGrade(value as CandidateGrade | '')}
+            options={[{ value: '', label: t('All') }, ...GRADES.map((g) => ({ value: g, label: t(g) }))]} />
+          <SelectField label={t('Type')} className="w-40" value={type} onChange={(value) => setType(value as CandidateType | '')}
+            options={[{ value: '', label: t('All') }, ...TYPES.map((k) => ({ value: k, label: t(k) }))]} />
           <label className="grid gap-1">{t('From')}
-            <input className="bg-muted w-20 rounded px-2 py-1" inputMode="decimal" value={from} onChange={(e) => setFrom(e.target.value)} />
+            <TextField className="w-24" inputMode="decimal" value={from} onValueChange={(value) => setFrom(value)} />
           </label>
           <label className="grid gap-1">{t('To')}
-            <input className="bg-muted w-20 rounded px-2 py-1" inputMode="decimal" value={to} onChange={(e) => setTo(e.target.value)} />
+            <TextField className="w-24" inputMode="decimal" value={to} onValueChange={(value) => setTo(value)} />
           </label>
         </div>
         {(error || loadError) && <Diagnostic detail={(error ?? loadError)!} />}
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm" variant="outline" disabled={locked || selectable.length === 0}
+          <GlassButton
+            size="sm" disabled={locked || selectable.length === 0}
             onClick={() => setSelected(new Set(selectable.map((c) => c.id)))}
           >
             {t('Select all acceptable')}
-          </Button>
-          <Button size="sm" variant="outline" disabled={locked || chosen.length === 0} onClick={() => void run('reject', chosen)}>
+          </GlassButton>
+          <GlassButton size="sm" disabled={locked || chosen.length === 0} onClick={() => void run('reject', chosen)}>
             {t('Reject selected ({count})', { count: chosen.length })}
-          </Button>
-          <Button size="sm" disabled={locked || chosen.length === 0} onClick={() => setConfirming(true)}>
+          </GlassButton>
+          <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked || chosen.length === 0} onClick={() => setConfirming(true)}>
             {t('Accept selected ({count})', { count: chosen.length })}
-          </Button>
+          </GlassButton>
         </div>
         {confirming && chosen.length > 0 && (
           <div role="alertdialog" className="bg-muted flex flex-wrap items-center justify-between gap-2 rounded p-2 text-sm">
             <span>{t('Apply {count} corrections to the Cues? Unselected Cues stay unchanged. One Undo reverts them all.', { count: chosen.length })}</span>
-            <Button size="sm" disabled={locked} onClick={() => void run('accept', chosen)}>
+            <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked} onClick={() => void run('accept', chosen)}>
               {t('Confirm {count}', { count: chosen.length })}
-            </Button>
+            </GlassButton>
           </div>
         )}
         {items.length === 0 && <p role="status" className="text-muted-foreground text-sm">{t('No corrections match.')}</p>}

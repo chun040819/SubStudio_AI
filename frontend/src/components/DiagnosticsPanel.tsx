@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { Disclosure } from '@/components/Disclosure'
 import { api, type CleanupPreview, type DiagnosticReport } from '@/api'
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
 import { UsageMetrics } from '@/components/ProjectAIPanel'
@@ -97,9 +99,8 @@ export function DiagnosticsPanel() {
                 {report.unreadableProjects > 0 && (
                   <p role='status'>{t('{count} projects could not be inspected.', { count: report.unreadableProjects })}</p>
                 )}
-                <details>
-                  <summary className='cursor-pointer'>{t('Provider capabilities')}</summary>
-                  <ul className='mt-2 space-y-1'>
+                <Disclosure summary={t('Provider capabilities')}>
+                  <ul className='space-y-1'>
                     {Object.entries(report.provider.tasks).map(([task, capabilities]) => (
                       <li key={task} className='break-words'>
                         {t(TASKS[task as keyof typeof TASKS])} · {report.provider.models[task]}
@@ -111,7 +112,7 @@ export function DiagnosticsPanel() {
                       </li>
                     ))}
                   </ul>
-                </details>
+                </Disclosure>
               </section>
               <section className='space-y-2 border-t pt-3'>
                 <h3 className='font-semibold'>{t('Local storage')}</h3>
@@ -124,11 +125,11 @@ export function DiagnosticsPanel() {
                       <dt>{t('Review proxies')}</dt><dd>{preview.proxies.files} · {size(preview.proxies.bytes)}</dd>
                       <dt>{t('Invalid caches')}</dt><dd>{preview.invalidCaches.files} · {size(preview.invalidCaches.bytes)}</dd>
                     </dl>
-                    <button type='button' className='rounded-md border px-3 py-1.5 disabled:opacity-50'
+                    <GlassButton size='sm' material='tinted'
                       disabled={busy || preview.proxies.files + preview.invalidCaches.files === 0}
                       onClick={() => void refresh(preview.token)}>
                       {t('Clean up expired files')}
-                    </button>
+                    </GlassButton>
                   </div>
                 )}
                 <dl className='grid grid-cols-[1fr_auto] gap-x-4 gap-y-1'>
@@ -146,10 +147,9 @@ export function DiagnosticsPanel() {
                 <h3 className='font-semibold'>{t('AI usage by model')}</h3>
                 {report.usage.length === 0 && <p>{t('No AI usage yet')}</p>}
                 {report.usage.map((entry) => (
-                  <details key={entry.model}>
-                    <summary className='cursor-pointer break-words'>{entry.model} · {t('Provider calls')} {number.format(entry.calls)}</summary>
+                  <Disclosure key={entry.model} summary={`${entry.model} · ${t('Provider calls')} ${number.format(entry.calls)}`}>
                     <UsageMetrics entry={entry} />
-                  </details>
+                  </Disclosure>
                 ))}
               </section>
               <section className='space-y-2 border-t pt-3'>
@@ -167,8 +167,8 @@ export function DiagnosticsPanel() {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
-          <button type='button' className='text-sm underline underline-offset-2 disabled:opacity-50' disabled={busy} onClick={() => void refresh()}>{t('Refresh')}</button>
-          <a className='text-sm underline underline-offset-2' href='/api/diagnostics?export=true' download>{t('Export sanitized logs')}</a>
+          <GlassButton size='sm' disabled={busy} onClick={() => void refresh()}>{t('Refresh')}</GlassButton>
+          <GlassButton size='sm' asChild><a href='/api/diagnostics?export=true' download>{t('Export sanitized logs')}</a></GlassButton>
           <GlassDialogClose className="ml-auto">{t('Close')}</GlassDialogClose>
         </div>
       </GlassDialogContent>

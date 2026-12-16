@@ -1,4 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
+import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type Cue, type CutInterval, type Draft, type Project, type TimelineImpact, type Waveform } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import type { useDrafts } from '@/lib/drafts'
@@ -64,13 +66,13 @@ function TimeField({ label, value, disabled, onCommit }: {
   return (
     <label className="flex items-center gap-1">
       {label}
-      <input
+      <TextField
         inputMode="decimal"
-        className="w-20 rounded-md border bg-background px-1.5 py-0.5 tabular-nums"
+        className="w-28 tabular-nums"
         value={text}
         disabled={disabled}
         onFocus={() => setFocused(true)}
-        onChange={(event) => setText(event.target.value)}
+        onValueChange={(value) => setText(value)}
         onBlur={commit}
         onKeyDown={(event) => {
           if (event.key === 'Enter') event.currentTarget.blur()
@@ -262,26 +264,23 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
     <section aria-label={t('Interactive timeline')} className="flex shrink-0 flex-col gap-2 border-t px-4 py-2 text-xs">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <span className="font-medium">{t('Timeline')}</span>
-        <div role="group" aria-label={t('Time base')} className="flex overflow-hidden rounded-md border">
-          {(['preview', 'source'] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={base === option}
-              className={`px-2 py-0.5 ${base === option ? 'bg-primary text-primary-foreground' : 'bg-background'}`}
-              onClick={() => setBase(option)}
-            >
-              {option === 'source' ? t('Source Time') : t('Preview Time')}
-            </button>
-          ))}
-        </div>
+        <GlassTabs
+          aria-label={t('Time base')}
+          size="sm"
+          value={base}
+          options={(['preview', 'source'] as const).map((option) => ({
+            value: option,
+            label: option === 'source' ? t('Source Time') : t('Preview Time'),
+          }))}
+          onValueChange={(option) => setBase(option)}
+        />
         <span className="tabular-nums text-muted-foreground" aria-live="off">
           {label}: {formatTime(shown(time))} / {formatTime(shownDuration)}
         </span>
         <div className="ml-auto flex items-center gap-1.5">
-          <button type="button" className="rounded-md border px-2 py-0.5" aria-label={t('Zoom out')} disabled={zoom <= MIN_ZOOM} onClick={() => zoomBy(0.5)}>−</button>
+          <GlassButton size="sm" className="w-8 !px-0" aria-label={t('Zoom out')} disabled={zoom <= MIN_ZOOM} onClick={() => zoomBy(0.5)}>−</GlassButton>
           <span className="w-10 text-center tabular-nums">{zoom}×</span>
-          <button type="button" className="rounded-md border px-2 py-0.5" aria-label={t('Zoom in')} disabled={zoom >= MAX_ZOOM} onClick={() => zoomBy(2)}>+</button>
+          <GlassButton size="sm" className="w-8 !px-0" aria-label={t('Zoom in')} disabled={zoom >= MAX_ZOOM} onClick={() => zoomBy(2)}>+</GlassButton>
         </div>
       </div>
 
@@ -379,18 +378,18 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
           disabled={!single || locked}
           onCommit={(value) => setEdge('end', value)}
         />
-        <label className="flex items-center gap-1">
-          {t('Action')}
-          <select className="rounded-md border bg-background px-1.5 py-0.5" value={action} onChange={(event) => setAction(event.target.value as Action)}>
-            <option value="remove">{t('Remove selection')}</option>
-            <option value="keep">{t('Keep only selection')}</option>
-            <option value="restore">{t('Restore cut')}</option>
-          </select>
-        </label>
-        <label className="flex items-center gap-1">
-          <input type="checkbox" checked={loop} disabled={!single} onChange={(event) => setLoop(event.target.checked)} />
-          {t('Loop selection')}
-        </label>
+        <SelectField
+          label={t('Action')}
+          className="w-52"
+          value={action}
+          onChange={(value) => setAction(value as Action)}
+          options={[
+            { value: 'remove', label: t('Remove selection') },
+            { value: 'keep', label: t('Keep only selection') },
+            { value: 'restore', label: t('Restore cut') },
+          ]}
+        />
+        <CheckField checked={loop} disabled={!single} onChange={setLoop} label={t('Loop selection')} />
         <GlassButton size="sm" disabled={!single} onClick={() => { if (single) { seek(single.start); void player.video?.play() } }}>
           {t('Play selection')}
         </GlassButton>

@@ -1,4 +1,6 @@
+import { useConfirm } from '@/components/Confirm'
 import { useEffect, useState } from 'react'
+import { CheckField, SelectField } from '@/components/fields'
 import { api, type ASRApply, type ASRComparison, type ASRRun, type Cue, type Project } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import {
@@ -38,6 +40,7 @@ function CueExcerpt({ title, cues }: { title: string; cues: (Cue & { importedTex
 
 function Review({ project, locked }: { project: Project; locked: boolean }) {
   const { t, language } = useI18n()
+  const [confirm, confirmDialog] = useConfirm()
   const apply = useStore((s) => s.applyASRRun)
   const flush = useStore((s) => s.flush)
   const [runs, setRuns] = useState<ASRRun[]>([])
@@ -98,6 +101,7 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
 
   return (
     <>
+      {confirmDialog}
       {originalAvailable === false && (
         <p className="text-muted-foreground text-sm">
           {t('Original ASR response unavailable.')}
@@ -108,36 +112,34 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
       {run && (
         <>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex min-w-0 flex-col gap-1 text-sm">
-              {t('Compare against')}
-              <select className="bg-background rounded-md border p-2" value={base} onChange={(event) => {
+            <SelectField
+              label={t('Compare against')}
+              className="w-full min-w-0"
+              value={base}
+              onChange={(value) => {
                 setPreview(undefined)
-                setBase(event.target.value)
+                setBase(value)
                 void flush()
-              }}>
-                <option value="">{t('Current Cues')}</option>
-                {runs.filter(({ id }) => id !== runId).map((run) =>
-                  <option key={run.id} value={run.id}>{runLabel(run)}</option>)}
-              </select>
-            </label>
-            <label className="flex min-w-0 flex-col gap-1 text-sm">
-              {t('ASR Run')}
-              <select className="bg-background rounded-md border p-2" value={runId} onChange={(event) => {
+              }}
+              options={[{ value: '', label: t('Current Cues') },
+                ...runs.filter(({ id }) => id !== runId).map((run) => ({ value: run.id, label: runLabel(run) }))]}
+            />
+            <SelectField
+              label={t('ASR Run')}
+              className="w-full min-w-0"
+              value={runId}
+              onChange={(value) => {
                 setPreview(undefined)
-                setRunId(event.target.value)
-                if (base === event.target.value) setBase('')
-              }}>
-                {runs.map((run) => <option key={run.id} value={run.id}>{runLabel(run)}</option>)}
-              </select>
-            </label>
+                setRunId(value)
+                if (base === value) setBase('')
+              }}
+              options={runs.map((run) => ({ value: run.id, label: runLabel(run) }))}
+            />
           </div>
           {!run.rawAvailable && <p className="text-muted-foreground text-sm">{t('Raw response unavailable for this run.')}</p>}
           {preview && changed.length === 0 && <p className="text-sm">{t('No Cue differences.')}</p>}
           {groups.length > changed.length && (
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={showUnchanged} onChange={(event) => setShowUnchanged(event.target.checked)} />
-              {t('Show unchanged Cues')}
-            </label>
+            <CheckField checked={showUnchanged} onChange={setShowUnchanged} label={t('Show unchanged Cues')} />
           )}
           <div className="grid min-h-0 gap-2 overflow-y-auto">
             {(showUnchanged ? groups : changed).map((group) => {
@@ -146,12 +148,12 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
                 <article key={group.id} className="rounded-lg border bg-background/40 p-3">
                   <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
                     {canApply && batchable && group.kind !== 'unchanged' ? (
-                      <label className="flex items-center gap-2">
-                        <input type="checkbox" checked={selected.includes(group.id)} onChange={(event) =>
-                          setSelected(event.target.checked ? [...selected, group.id] : selected.filter((id) => id !== group.id))}
-                        />
-                        {t(labels[group.kind])}
-                      </label>
+                      <CheckField
+                        checked={selected.includes(group.id)}
+                        onChange={(checked) =>
+                          setSelected(checked ? [...selected, group.id] : selected.filter((id) => id !== group.id))}
+                        label={t(labels[group.kind])}
+                      />
                     ) : <span>{t(labels[group.kind])}</span>}
                     {group.protected && <span className="text-destructive text-xs">{t('Protected Cues')}</span>}
                     {group.kind !== 'unchanged' && group.before.some((cue) => cue.translation) &&
@@ -163,10 +165,10 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
                       </span>
                     )}
                     {canApply && group.kind !== 'unchanged' && (
-                      <GlassButton size="sm" className="ml-auto" onClick={() => {
-                        if (group.protected && !window.confirm(t('Replace this group of protected Cues?'))) return
+                      <GlassButton size="sm" className="ml-auto" onClick={() => void (async () => {
+                        if (group.protected && !(await confirm(t('Replace this group of protected Cues?')))) return
                         void submit({ mode: 'selected', groups: [group.id], confirmed: group.protected })
-                      }}>{t('Apply change')}</GlassButton>
+                      })()}>{t('Apply change')}</GlassButton>
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-3">
@@ -181,11 +183,11 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
             <div className="flex flex-wrap items-center justify-end gap-2">
               <GlassButton size="sm" disabled={!canApply || selected.length === 0} onClick={() =>
                 void submit({ mode: 'batch', groups: selected })}>{t('Apply selected ({count})', { count: selected.length })}</GlassButton>
-              <GlassButton size="sm" disabled={!canApply} onClick={() => {
-                if (window.confirm(t('Replace all Cue differences, including protected edits and uncertain matches?'))) {
+              <GlassButton size="sm" disabled={!canApply} onClick={() => void (async () => {
+                if (await confirm(t('Replace all Cue differences, including protected edits and uncertain matches?'))) {
                   void submit({ mode: 'full', confirmed: true })
                 }
-              }}>{t('Replace all Cues')}</GlassButton>
+              })()}>{t('Replace all Cues')}</GlassButton>
             </div>
           )}
         </>

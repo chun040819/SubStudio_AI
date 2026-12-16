@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { CheckField, TextField } from '@/components/fields'
 import { api, type FillerReport, type Project } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import type { useDrafts } from '@/lib/drafts'
@@ -63,12 +64,12 @@ export function FillerPanel({ project, drafts, locked }: {
         <h3 className="self-center font-medium">{t('Review filler cuts')}</h3>
         <label className="flex flex-wrap items-center gap-2">
           {t('Custom filler terms (comma-separated)')}
-          <input
-            className="w-full rounded-md border bg-background px-2 py-1"
+          <TextField
+            className="w-full"
             value={custom}
             disabled={disabled}
-            onChange={(event) => {
-              setCustom(event.target.value)
+            onValueChange={(value) => {
+              setCustom(value)
               setReport(null)
               setSelectedIds([])
               setStaged(false)
@@ -88,14 +89,14 @@ export function FillerPanel({ project, drafts, locked }: {
               const chars = Array.from(item.cueText)
               return (
                 <li key={item.id} className="py-1.5">
-                  <label className="flex flex-wrap items-center gap-x-3">
-                    <input
-                      type="checkbox"
-                      aria-label={item.term}
+                  <div className="flex flex-wrap items-center gap-x-3">
+                    <CheckField
+                      hideLabel
+                      label={item.term}
                       disabled={disabled || !item.range}
                       checked={selectedIds.includes(item.id)}
-                      onChange={(event) => {
-                        setSelectedIds(event.target.checked ? [...selectedIds, item.id] : selectedIds.filter((id) => id !== item.id))
+                      onChange={(checked) => {
+                        setSelectedIds(checked ? [...selectedIds, item.id] : selectedIds.filter((id) => id !== item.id))
                         setReport({ ...report, impact: null })
                         setStaged(false)
                         setError(null)
@@ -105,7 +106,7 @@ export function FillerPanel({ project, drafts, locked }: {
                     <span>{chars.slice(0, item.from).join('')}<mark>{item.term}</mark>{chars.slice(item.to).join('')}</span>
                     {item.repeated && <span className="text-muted-foreground">{t('Repeated filler')}</span>}
                     {item.reason && <span className="text-muted-foreground">{t(reasons[item.reason])}</span>}
-                  </label>
+                  </div>
                 </li>
               )
             })}

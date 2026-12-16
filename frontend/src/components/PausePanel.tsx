@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type Draft, type PauseCandidate, type PausePacing, type PauseReport, type Project } from '@/api'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import type { useDrafts } from '@/lib/drafts'
@@ -87,43 +88,39 @@ export function PausePanel({ project, drafts, locked }: {
   }
 
   const removed = picked.reduce((sum, item) => sum + item.removeEndUs - item.removeStartUs, 0)
-  const input = 'w-20 rounded-md border bg-background px-1.5 py-0.5 tabular-nums'
+  const input = 'w-28 tabular-nums'
 
   return (
     <section aria-label={t('Shorten pauses')} className="flex flex-col gap-2 rounded-lg border p-3 text-sm">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h3 className="font-medium">{t('Shorten pauses')}</h3>
-        <label className="flex items-center gap-1">
-          {t('Pacing')}
-          <select
-            className="rounded-md border bg-background px-1.5 py-0.5"
+        <div className="flex items-center gap-1">
+          <SelectField
+            label={t('Pacing')}
             value={pacing}
-            onChange={(event) => setPacing(event.target.value as PausePacing)}
-          >
-            {PACINGS.map((item) => <option key={item.value} value={item.value}>{t(item.label)}</option>)}
-          </select>
-        </label>
+            onChange={(value) => setPacing(value as PausePacing)}
+            options={PACINGS.map((item) => ({ value: item.value, label: t(item.label) }))}
+          />
+        </div>
         {pacing === 'custom' && (
           <>
             <label className="flex items-center gap-1">
               {t('Pause threshold (s)')}
-              <input inputMode="decimal" className={input} value={threshold} onChange={(event) => setThreshold(event.target.value)} />
+              <TextField inputMode="decimal" className={input} value={threshold} onValueChange={(value) => setThreshold(value)} />
             </label>
             <label className="flex items-center gap-1">
               {t('Retained Pause (s)')}
-              <input inputMode="decimal" className={input} value={retain} onChange={(event) => setRetain(event.target.value)} />
+              <TextField inputMode="decimal" className={input} value={retain} onValueChange={(value) => setRetain(value)} />
             </label>
           </>
         )}
         {(['opening', 'closing'] as const).map((edge) => (
-          <label key={edge} className="flex items-center gap-1">
-            <input
-              type="checkbox"
-              checked={confirmed[edge]}
-              onChange={(event) => setConfirmed({ ...confirmed, [edge]: event.target.checked })}
-            />
-            {t(EDGES[edge])}: {t('Confirm removal')}
-          </label>
+          <CheckField
+            key={edge}
+            checked={confirmed[edge]}
+            onChange={(checked) => setConfirmed({ ...confirmed, [edge]: checked })}
+            label={`${t(EDGES[edge])}: ${t('Confirm removal')}`}
+          />
         ))}
         <GlassButton size="sm" disabled={busy || locked} onClick={() => void find()}>
           {t(busy ? 'Finding pauses…' : 'Find pauses')}
@@ -140,13 +137,14 @@ export function PausePanel({ project, drafts, locked }: {
         )}
         {report?.hasAudio && !report.candidates.length && <span>{t('No pauses to shorten')}</span>}
         {report?.candidates.map((item) => (
-          <label key={item.id} className="flex flex-wrap items-center gap-x-3">
-            <input type="checkbox" checked={chosen.has(item.id)} onChange={() => toggle(item)} />
+          <div key={item.id} className="flex flex-wrap items-center gap-x-3">
+            <CheckField hideLabel checked={chosen.has(item.id)} onChange={() => toggle(item)}
+              label={`${formatTime(item.startUs / US)} – ${formatTime(item.endUs / US)}`} />
             <span className="tabular-nums">{formatTime(item.startUs / US)} – {formatTime(item.endUs / US)}</span>
             <span>{t('Remove {seconds} s', { seconds: ((item.removeEndUs - item.removeStartUs) / US).toFixed(2) })}</span>
             {item.uncertain && <span className="text-amber-600 dark:text-amber-400">{t('Needs review: background noise')}</span>}
             {item.needsConfirmation && <span className="text-amber-600 dark:text-amber-400">{t('Edge silence stays until confirmed')}</span>}
-          </label>
+          </div>
         ))}
       </div>
 
