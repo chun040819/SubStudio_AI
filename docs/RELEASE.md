@@ -20,7 +20,8 @@ Recorded 2026-12-15 on top of commit `6691820` (#39), including the test fix in 
 | Type check | `cd backend && uv run --locked pyright` | **0 errors, 0 warnings.** The 21 errors found on 2026-12-15 (Optional narrowing, dict/list typing, `Target`/`DisplayMode` literals) were fixed with no behavior change. |
 | Frontend build | `cd frontend && npm ci && npm run build` | Passes. Vite warns that one chunk exceeds 500 kB. |
 | Frontend lint | `npm run lint` | 0 errors, 9 warnings (`react/set-state-in-effect` in `CorrectionReview`, `ASRReview`, `TimelineEditor` and others). |
-| Browser flows | none | **Not run.** No browser E2E command exists yet (test plan calls it a future deliverable). Stateful UI flows, keyboard navigation, both interface languages and multi-select have no automated browser coverage. |
+| Liquid Glass UI smoke check | headless Chrome (Playwright, ad hoc script, not committed) against the Docker image, 2026-12-16 | Home, editor, Generate dialog (glass select opens inside the dialog), style panel (tabs, sliders, checkbox) render with no page errors at 1440×900 and 1500×1200. Backend suite re-run after the UI change: 600 passed. |
+| Browser flows | none | **Not run as a suite.** No browser E2E command exists yet (test plan calls it a future deliverable). Stateful UI flows, keyboard navigation, both interface languages and multi-select have no automated browser coverage. |
 | Live school API | none | **Not run.** No credentials were used. Every provider response in the suites is a fixture or gateway double. They prove our request and response handling, not school API support. |
 | 45 s and 30 min timings | none | Not repeated. The figures in [ACCEPTANCE.md](ACCEPTANCE.md) are from the MVP and used the live gateway. |
 

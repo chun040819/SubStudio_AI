@@ -117,7 +117,7 @@ export function Workspace({ project }: { project: Project }) {
   }, [running, project.id, refresh])
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-card px-4 py-2.5">
         <GlassButton size="sm" material="tinted" icon={<ArrowLeft />} iconPosition="start" onClick={close}>
           {t('Projects')}
@@ -141,7 +141,7 @@ export function Workspace({ project }: { project: Project }) {
       </header>
       {error && <Diagnostic detail={error} className="border-b px-4 py-2" />}
 
-      <div className={`grid min-h-0 flex-1 overflow-y-auto lg:overflow-hidden ${assistant ? 'lg:grid-cols-[18rem_minmax(0,1fr)_17rem_20rem]' : 'lg:grid-cols-[18rem_minmax(0,1fr)_17rem]'}`}>
+      <div className={`grid min-h-0 flex-1 overflow-y-auto lg:min-h-[36rem] lg:overflow-hidden ${assistant ? 'lg:grid-cols-[18rem_minmax(0,1fr)_17rem_20rem]' : 'lg:grid-cols-[18rem_minmax(0,1fr)_17rem]'}`}>
         <CueList
           cues={cues}
           assistantSelection={assistant ? {
