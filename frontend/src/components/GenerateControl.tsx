@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { SelectField } from '@/components/fields'
 import { isRunning, TARGET_LANGUAGES, type Project, type SourceLanguage, type TargetLanguage } from '@/api'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
+import { AppButton } from '@/components/AppButton'
+import { AppDialog, AppDialogClose, AppDialogContent, AppDialogFooter, AppDialogTitle, AppDialogTrigger } from '@/components/AppDialog'
 import { type Message, useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
@@ -25,9 +25,9 @@ export function GenerateControl({ project }: { project: Project }) {
   const compare = Boolean(project.cues || project.hasAsrRuns)
 
   return (
-    <GlassDialog>
-      <GlassDialogTrigger asChild disabled={running || noAudio}>
-        <GlassButton
+    <AppDialog>
+      <AppDialogTrigger asChild disabled={running || noAudio}>
+        <AppButton
           size="sm"
           material="tinted"
           className="bg-sky-300 text-slate-950"
@@ -35,10 +35,10 @@ export function GenerateControl({ project }: { project: Project }) {
           title={noAudio ? t('This video has no audio track') : undefined}
         >
           {t(compare ? 'Regenerate ASR' : 'Generate')}
-        </GlassButton>
-      </GlassDialogTrigger>
-      <GlassDialogContent>
-        <GlassDialogTitle>{t(compare ? 'Regenerate ASR' : 'Generate Cues')}</GlassDialogTitle>
+        </AppButton>
+      </AppDialogTrigger>
+      <AppDialogContent>
+        <AppDialogTitle>{t(compare ? 'Regenerate ASR' : 'Generate Cues')}</AppDialogTitle>
         <form
           method="dialog"
           className="flex flex-col gap-4"
@@ -61,14 +61,14 @@ export function GenerateControl({ project }: { project: Project }) {
               options={[{ value: '', label: t('No translation') }, ...TARGET_LANGUAGES.map(([value, label]) => ({ value, label: t(label) }))]}
             />
           )}
-          <GlassDialogFooter>
-            <GlassDialogClose>{t('Cancel')}</GlassDialogClose>
-            <GlassDialogClose type="submit" variant="solid" disabled={running}>
+          <AppDialogFooter>
+            <AppDialogClose>{t('Cancel')}</AppDialogClose>
+            <AppDialogClose type="submit" variant="solid" disabled={running}>
               {t(compare ? 'Regenerate ASR' : 'Generate')}
-            </GlassDialogClose>
-          </GlassDialogFooter>
+            </AppDialogClose>
+          </AppDialogFooter>
         </form>
-      </GlassDialogContent>
-    </GlassDialog>
+      </AppDialogContent>
+    </AppDialog>
   )
 }

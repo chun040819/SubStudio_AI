@@ -1,5 +1,5 @@
 import type { DisplayMode, Project } from '@/api'
-import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
+import { SegmentedTabs } from '@/components/SegmentedTabs'
 import { displayModeNames, untranslatedCount } from '@/lib/display'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
@@ -14,10 +14,10 @@ export function DisplayModeToggle({ project, locked }: { project: Project; locke
   return (
     <fieldset disabled={locked} className="flex flex-col gap-2 text-sm">
       <legend className="text-muted-foreground mb-2">{t('Display Mode')}</legend>
-      <GlassTabs
+      <SegmentedTabs
         aria-label={t('Display Mode')}
         size="sm"
-        className="[&_[role=radio]]:flex-1 [&_[role=radio]]:px-2"
+        stretch
         value={current}
         options={modes.map((value) => ({ value, label: t(displayModeNames[value]) }))}
         onValueChange={(mode) => {

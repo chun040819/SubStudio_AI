@@ -1,6 +1,6 @@
 import { Diagnostic } from '@/components/Diagnostic'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
+import { AppButton } from '@/components/AppButton'
+import { AppDialog, AppDialogClose, AppDialogContent, AppDialogFooter, AppDialogTitle, AppDialogTrigger } from '@/components/AppDialog'
 import { useI18n } from '@/lib/i18n'
 import type { Project } from '@/api'
 import { formatDuration } from '@/lib/format'
@@ -57,26 +57,26 @@ export function PolishControl({ project, locked }: { project: Project; locked: b
 
   return (
     <>
-      <GlassButton size="sm" material="tinted" disabled={locked || !canPolish} onClick={() => void polish()}>
+      <AppButton size="sm" material="tinted" disabled={locked || !canPolish} onClick={() => void polish()}>
         {t('AI Polish')}
-      </GlassButton>
-      <GlassDialog>
+      </AppButton>
+      <AppDialog>
         {entries.length > 0 && (
-          <GlassDialogTrigger asChild disabled={locked}>
-            <GlassButton size="sm" material="tinted" disabled={locked}>
+          <AppDialogTrigger asChild disabled={locked}>
+            <AppButton size="sm" material="tinted" disabled={locked}>
               {t('Review ({count})', { count: entries.length })}
-            </GlassButton>
-          </GlassDialogTrigger>
+            </AppButton>
+          </AppDialogTrigger>
         )}
-        <GlassDialogContent className="w-[min(42rem,calc(100%-2rem))]! max-h-[85dvh] overflow-auto">
+        <AppDialogContent className="w-[min(42rem,calc(100%-2rem))]! max-h-[85dvh] overflow-auto">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <GlassDialogTitle>{t('AI Polish suggestions')}</GlassDialogTitle>
-            <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
+            <AppDialogTitle>{t('AI Polish suggestions')}</AppDialogTitle>
+            <AppButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
               disabled={locked || entries.length === 0}
               onClick={() => void review('accept', Object.fromEntries(entries.map(({ cue, suggestion }) => [cue.id, suggestion])))}
             >
               {t('Accept all')}
-            </GlassButton>
+            </AppButton>
           </div>
           {error && <Diagnostic detail={error} />}
           {entries.length === 0 && <p role="status" className="text-muted-foreground text-sm">{t('No suggestions to review.')}</p>}
@@ -86,21 +86,21 @@ export function PolishControl({ project, locked }: { project: Project; locked: b
                 <p className="text-muted-foreground text-xs tabular-nums">{formatDuration(cue.start)}</p>
                 <CueDiff original={suggestion.original} text={suggestion.text} />
                 <div className="flex justify-end gap-2">
-                  <GlassButton size="sm" disabled={locked} onClick={() => void review('revert', { [cue.id]: suggestion })}>
+                  <AppButton size="sm" disabled={locked} onClick={() => void review('revert', { [cue.id]: suggestion })}>
                     {t('Revert')}
-                  </GlassButton>
-                  <GlassButton size="sm" disabled={locked} onClick={() => void review('accept', { [cue.id]: suggestion })}>
+                  </AppButton>
+                  <AppButton size="sm" disabled={locked} onClick={() => void review('accept', { [cue.id]: suggestion })}>
                     {t('Accept')}
-                  </GlassButton>
+                  </AppButton>
                 </div>
               </li>
             ))}
           </ul>
-          <GlassDialogFooter>
-            <GlassDialogClose>{t('Close')}</GlassDialogClose>
-          </GlassDialogFooter>
-        </GlassDialogContent>
-      </GlassDialog>
+          <AppDialogFooter>
+            <AppDialogClose>{t('Close')}</AppDialogClose>
+          </AppDialogFooter>
+        </AppDialogContent>
+      </AppDialog>
     </>
   )
 }

@@ -5,8 +5,8 @@ import type { Project } from '@/api'
 import { Diagnostic } from '@/components/Diagnostic'
 import { DiagnosticsPanel } from '@/components/DiagnosticsPanel'
 import { LanguageControl } from '@/components/LanguageControl'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
+import { AppButton } from '@/components/AppButton'
+import { AppDialog, AppDialogClose, AppDialogContent, AppDialogDescription, AppDialogFooter, AppDialogTitle, AppDialogTrigger } from '@/components/AppDialog'
 import { formatDuration } from '@/lib/format'
 import { useStore } from '@/store'
 
@@ -52,7 +52,7 @@ export function Home() {
       >
         <h2 id="video-import-title" className="text-lg font-semibold">{t('Drop a video here')}</h2>
         <p className="text-muted-foreground text-sm">{t('MP4, MOV or WebM with an audio track.')}</p>
-        <GlassButton
+        <AppButton
           material="tinted"
           icon={<Upload />}
           iconPosition="start"
@@ -61,7 +61,7 @@ export function Home() {
           onClick={() => input.current?.click()}
         >
           {t(uploading ? 'Adding video…' : 'Choose video')}
-        </GlassButton>
+        </AppButton>
       </section>
       <input
         ref={input}
@@ -107,21 +107,21 @@ function ProjectRow({ project, language }: { project: Project; language: Interfa
   const open = useStore((s) => s.open)
   const remove = useStore((s) => s.remove)
   const remover = (
-    <GlassDialog alert>
-      <GlassDialogTrigger asChild>
-        <GlassButton material="tinted" size="sm">{t('Delete')}</GlassButton>
-      </GlassDialogTrigger>
-      <GlassDialogContent>
-        <GlassDialogTitle>{t('Delete {name}?', { name: project.name })}</GlassDialogTitle>
-        <GlassDialogDescription>{t('This deletes the Project and its files.')}</GlassDialogDescription>
-        <GlassDialogFooter>
-          <GlassDialogClose>{t('Cancel')}</GlassDialogClose>
-          <GlassDialogClose variant="destructive" onClick={() => void remove(project.id)}>
+    <AppDialog alert>
+      <AppDialogTrigger asChild>
+        <AppButton material="tinted" size="sm">{t('Delete')}</AppButton>
+      </AppDialogTrigger>
+      <AppDialogContent>
+        <AppDialogTitle>{t('Delete {name}?', { name: project.name })}</AppDialogTitle>
+        <AppDialogDescription>{t('This deletes the Project and its files.')}</AppDialogDescription>
+        <AppDialogFooter>
+          <AppDialogClose>{t('Cancel')}</AppDialogClose>
+          <AppDialogClose variant="destructive" onClick={() => void remove(project.id)}>
             {t('Delete')}
-          </GlassDialogClose>
-        </GlassDialogFooter>
-      </GlassDialogContent>
-    </GlassDialog>
+          </AppDialogClose>
+        </AppDialogFooter>
+      </AppDialogContent>
+    </AppDialog>
   )
 
   if (project.unreadable) {
@@ -147,9 +147,9 @@ function ProjectRow({ project, language }: { project: Project; language: Interfa
           {new Date(project.updatedAt).toLocaleString(language)}
         </p>
       </button>
-      <GlassButton material="tinted" size="sm" onClick={() => open(project)}>
+      <AppButton material="tinted" size="sm" onClick={() => open(project)}>
         {t('Open')}
-      </GlassButton>
+      </AppButton>
       {remover}
     </div>
   )

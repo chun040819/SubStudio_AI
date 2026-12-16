@@ -24,7 +24,7 @@ import { TranslateControl } from '@/components/TranslateControl'
 import { ArrowLeft } from 'lucide-react'
 import { Diagnostic } from '@/components/Diagnostic'
 import { LanguageControl } from '@/components/LanguageControl'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { AppButton } from '@/components/AppButton'
 import { useDrafts } from '@/lib/drafts'
 import { useI18n } from '@/lib/i18n'
 import { formatDuration } from '@/lib/format'
@@ -119,9 +119,9 @@ export function Workspace({ project }: { project: Project }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-card px-4 py-2.5">
-        <GlassButton size="sm" material="tinted" icon={<ArrowLeft />} iconPosition="start" onClick={close}>
+        <AppButton size="sm" material="tinted" icon={<ArrowLeft />} iconPosition="start" onClick={close}>
           {t('Projects')}
-        </GlassButton>
+        </AppButton>
         <ProjectName key={project.name} name={project.name} locked={locked} />
         <SaveIndicator />
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -132,9 +132,9 @@ export function Workspace({ project }: { project: Project }) {
           <PolishControl key={project.id} project={project} locked={locked} />
           <CorrectionReview key={`fix-${project.id}`} project={project} locked={locked} />
           <ResegmentReview key={`seg-${project.id}`} project={project} locked={locked} />
-          <GlassButton size="sm" material="tinted" aria-pressed={assistant} onClick={() => setAssistant((open) => !open)}>
+          <AppButton size="sm" material="tinted" aria-pressed={assistant} onClick={() => setAssistant((open) => !open)}>
             {t('Assistant')}
-          </GlassButton>
+          </AppButton>
           <ExportMenu project={project} captions={captions} />
           <LanguageControl />
         </div>

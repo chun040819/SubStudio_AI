@@ -1,8 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
+import { SegmentedTabs } from '@/components/SegmentedTabs'
 import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type Cue, type CutInterval, type Draft, type Project, type TimelineImpact, type Waveform } from '@/api'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { AppButton } from '@/components/AppButton'
 import type { useDrafts } from '@/lib/drafts'
 import { timelineWarnings } from '@/lib/timeline-warnings'
 import { formatTime } from '@/lib/format'
@@ -264,7 +264,7 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
     <section aria-label={t('Interactive timeline')} className="flex shrink-0 flex-col gap-2 border-t px-4 py-2 text-xs">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <span className="font-medium">{t('Timeline')}</span>
-        <GlassTabs
+        <SegmentedTabs
           aria-label={t('Time base')}
           size="sm"
           value={base}
@@ -278,9 +278,9 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
           {label}: {formatTime(shown(time))} / {formatTime(shownDuration)}
         </span>
         <div className="ml-auto flex items-center gap-1.5">
-          <GlassButton size="sm" className="w-8 !px-0" aria-label={t('Zoom out')} disabled={zoom <= MIN_ZOOM} onClick={() => zoomBy(0.5)}>−</GlassButton>
+          <AppButton size="sm" className="w-8 !px-0" aria-label={t('Zoom out')} disabled={zoom <= MIN_ZOOM} onClick={() => zoomBy(0.5)}>−</AppButton>
           <span className="w-10 text-center tabular-nums">{zoom}×</span>
-          <GlassButton size="sm" className="w-8 !px-0" aria-label={t('Zoom in')} disabled={zoom >= MAX_ZOOM} onClick={() => zoomBy(2)}>+</GlassButton>
+          <AppButton size="sm" className="w-8 !px-0" aria-label={t('Zoom in')} disabled={zoom >= MAX_ZOOM} onClick={() => zoomBy(2)}>+</AppButton>
         </div>
       </div>
 
@@ -390,27 +390,27 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
           ]}
         />
         <CheckField checked={loop} disabled={!single} onChange={setLoop} label={t('Loop selection')} />
-        <GlassButton size="sm" disabled={!single} onClick={() => { if (single) { seek(single.start); void player.video?.play() } }}>
+        <AppButton size="sm" disabled={!single} onClick={() => { if (single) { seek(single.start); void player.video?.play() } }}>
           {t('Play selection')}
-        </GlassButton>
-        <GlassButton size="sm" disabled={!ranges.length} onClick={() => { setRanges([]); setSelectedCues([]); setLoop(false) }}>
+        </AppButton>
+        <AppButton size="sm" disabled={!ranges.length} onClick={() => { setRanges([]); setSelectedCues([]); setLoop(false) }}>
           {t('Clear selection')}
-        </GlassButton>
+        </AppButton>
         {onAssistantRange && (
-          <GlassButton size="sm" disabled={!single || !!problem} onClick={() => {
+          <AppButton size="sm" disabled={!single || !!problem} onClick={() => {
             if (single) onAssistantRange({
               startUs: Math.round(single.start * US), endUs: Math.round(single.end * US), timeBase: 'source',
             })
-          }}>{t('Use time range as scope')}</GlassButton>
+          }}>{t('Use time range as scope')}</AppButton>
         )}
-        <GlassButton
+        <AppButton
           size="sm"
           material="tinted"
           disabled={locked || drafts.busy || !impact || !!problem}
           onClick={() => void stage()}
         >
           {t('Stage in draft')}
-        </GlassButton>
+        </AppButton>
         {staged && <span role="status" className="text-muted-foreground">{t('Staged. Review and commit it in Draft Edit Plans.')}</span>}
       </div>
 

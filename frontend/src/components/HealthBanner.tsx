@@ -1,5 +1,5 @@
 import { Diagnostic } from '@/components/Diagnostic'
-import { GlassCard } from '@/components/liquid-glass/glass-card'
+import { Card } from '@/components/ui/card'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
@@ -9,7 +9,7 @@ export function HealthBanner() {
   if (!health || (health.ffmpeg.ok && health.apiKey.ok)) return null
 
   return (
-    <GlassCard role="alert" tint={0.9} className="m-2 space-y-2 p-3 text-sm">
+    <Card role="alert" className="m-2 gap-2 p-3 text-sm">
       <p className="text-destructive font-medium">{t('Setup problem')}</p>
       <div className="space-y-2">
         {!health.ffmpeg.ok && (
@@ -19,6 +19,6 @@ export function HealthBanner() {
           <Diagnostic detail={health.apiKey.message} fallback="Check the iAI API key configuration." announce={false} />
         )}
       </div>
-    </GlassCard>
+    </Card>
   )
 }

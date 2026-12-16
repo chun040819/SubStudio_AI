@@ -1,5 +1,5 @@
 import { useI18n } from '@/lib/i18n'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { AppButton } from '@/components/AppButton'
 import { RangeSlider, SelectField } from '@/components/fields'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { api, type CaptionOptions, type CaptionSpan, type CaptionSpans, type Cue, type CutInterval, type Project } from '@/api'
@@ -195,7 +195,7 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
             setCaptions({ ...captions, effect: value === 'auto' ? undefined : value as CaptionOptions['effect'] })
           }}
           options={Object.entries(wordEffects).map(([value, label]) => ({ value, label: t(label) }))} />
-        <GlassButton size="sm"
+        <AppButton size="sm"
           disabled={loading || saveState !== 'saved'}
           onClick={() => {
             if (!currentPreview) { void openPrecise(); return }
@@ -205,7 +205,7 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
             setPreview(undefined)
           }}>
           {loading ? t('Rendering preview…') : precise ? t('Back to live CSS preview') : t('Preview with libass')}
-        </GlassButton>
+        </AppButton>
         {!precise && <span className="text-white/75">{t('Live CSS layout and animation may differ from export.')}</span>}
         {currentPreview && <span className="text-white/75">{t('Source clip starts at {time} s', { time: currentPreview.start })}</span>}
       </div>
@@ -271,13 +271,13 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
       </div>
       {currentPreview && (
         <div className="flex w-full max-w-lg items-center gap-2 text-xs text-white">
-          <GlassButton size="sm" disabled={!clipDuration}
+          <AppButton size="sm" disabled={!clipDuration}
             onClick={() => {
               const element = preciseVideo.current
               if (element) void (element.paused ? element.play() : element.pause())
             }}>
             {t(clipPlaying ? 'Pause' : 'Play preview')}
-          </GlassButton>
+          </AppButton>
           <div className={`min-w-0 flex-1 ${clipDuration ? '' : 'pointer-events-none opacity-50'}`}>
             <RangeSlider label={t('Seek within libass preview')} showValue={false} size="sm"
               min={0} max={clipDuration || 1} step={0.001} value={clipTime}
