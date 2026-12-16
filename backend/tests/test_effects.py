@@ -151,6 +151,7 @@ def test_words_must_cover_the_whole_span():
     assert effects.span_timing(cue, {"fineCuts": True, "words": [first]}, 0, 7)[0] is None  # 提升 unaligned
     second = {"from": 5, "to": 7, "start": 1.5, "end": 2.0}
     timing, _ = effects.span_timing(cue, {"fineCuts": True, "words": [first, second]}, 0, 7)  # gap is punctuation
+    assert timing is not None
     assert (timing["start"], timing["end"], len(timing["words"])) == (1.0, 2.0, 2)
 
 

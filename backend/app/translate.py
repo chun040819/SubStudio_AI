@@ -131,7 +131,7 @@ def _unanswered_error(unanswered: list[str]) -> str:
     return f"The LLM gave no usable translation for Cue {', '.join(unanswered)}; try again"
 
 
-def environment(model: str, target: str) -> dict[str, str]:
+def environment(model: str, target: Target) -> dict[str, str]:
     """What a Translation into `target` depends on besides the Cues."""
     return {"model": model, "prompt": _system(target), "settings": target}
 

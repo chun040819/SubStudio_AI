@@ -9,7 +9,7 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote
 
 from fastapi import HTTPException, Depends, FastAPI, Header, Query, Request
@@ -1620,7 +1620,7 @@ def approve_export(
     job_settings = _job_settings(settings, gateway)
 
     def start_render(mode: str) -> str:
-        request = RenderJob(type="render", params=render.RenderParams(displayMode=mode))
+        request = RenderJob(type="render", params=render.RenderParams(displayMode=cast(subtitles.DisplayMode, mode)))
         return runner.start(
             store, project_id, request.type, request.params.model_dump(), _job_dependency(request, job_settings),
             lambda scope: _job_steps(project_id, request, job_settings, store, gateway, scope=scope),

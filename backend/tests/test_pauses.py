@@ -44,7 +44,9 @@ def test_balanced_removes_the_middle_2_5_seconds_of_a_3_second_pause():
 
 def test_an_odd_retention_splits_to_the_microsecond():
     rule = pauses.Rule(thresholdUs=1 * S, retainUs=3)
-    start, end = pauses.shorten((0, 2 * S), rule)
+    shortened = pauses.shorten((0, 2 * S), rule)
+    assert shortened is not None
+    start, end = shortened
     assert (start - 0) + (2 * S - end) == 3 and (end - start) == 2 * S - 3
 
 

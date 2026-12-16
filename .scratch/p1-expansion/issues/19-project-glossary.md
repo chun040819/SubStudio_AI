@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 Open and migrate SQLite Projects
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Spec and tests:** Q28 T6
 

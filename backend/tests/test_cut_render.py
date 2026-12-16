@@ -20,7 +20,7 @@ from tests.test_timeline import apply, micros
 US = 1_000_000
 
 
-def edl(duration=60, *cuts):
+def edl(duration: float = 60, *cuts):
     return timeline.Timeline(duration, [{"start": a, "end": b} for a, b in cuts])
 
 
