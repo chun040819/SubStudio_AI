@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type Draft, type PauseCandidate, type PausePacing, type PauseReport, type Project } from '@/api'
-import { AppButton } from '@/components/AppButton'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
 import type { useDrafts } from '@/lib/drafts'
 import { formatTime } from '@/lib/format'
 import { useI18n, type Message } from '@/lib/i18n'
@@ -122,9 +122,9 @@ export function PausePanel({ project, drafts, locked }: {
             label={`${t(EDGES[edge])}: ${t('Confirm removal')}`}
           />
         ))}
-        <AppButton size="sm" disabled={busy || locked} onClick={() => void find()}>
+        <GlassButton size="sm" disabled={busy || locked} onClick={() => void find()}>
           {t(busy ? 'Finding pauses…' : 'Find pauses')}
-        </AppButton>
+        </GlassButton>
       </div>
 
       <div aria-live="polite" className="flex flex-col gap-1">
@@ -150,9 +150,9 @@ export function PausePanel({ project, drafts, locked }: {
 
       {report && report.candidates.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <AppButton size="sm" material="tinted" disabled={locked || drafts.busy || !picked.length} onClick={() => void stage()}>
+          <GlassButton size="sm" material="tinted" disabled={locked || drafts.busy || !picked.length} onClick={() => void stage()}>
             {t('Stage selected pauses')}
-          </AppButton>
+          </GlassButton>
           <span className="tabular-nums">{t('Pauses to remove: {count}', { count: picked.length })} · {formatTime(removed / US)}</span>
           {staged && <span role="status" className="text-muted-foreground">{t('Staged. Review and commit it in Draft Edit Plans.')}</span>}
         </div>

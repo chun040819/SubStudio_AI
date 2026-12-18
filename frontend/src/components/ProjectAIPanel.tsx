@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AppButton } from '@/components/AppButton'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { CheckField, SelectField } from '@/components/fields'
 import { Disclosure } from '@/components/Disclosure'
 import { api, type AIDataType, type DiagnosticUsage, type Project, type ProjectAI } from '@/api'
@@ -118,12 +118,12 @@ export function ProjectAIPanel({ project }: { project: Project }) {
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-medium">{t('AI usage by model')}</h3>
-            <AppButton size="sm" disabled={saving} onClick={() => {
+            <GlassButton size="sm" disabled={saving} onClick={() => {
               setError(undefined)
               setReload(reload + 1)
             }}>
               {t('Refresh AI usage')}
-            </AppButton>
+            </GlassButton>
           </div>
           {data?.usage.length === 0 && <p className="text-muted-foreground">{t('No AI usage yet')}</p>}
           {data?.usage.map((entry) => (

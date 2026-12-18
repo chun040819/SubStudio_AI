@@ -8,7 +8,7 @@ import {
 } from '@/api'
 import { CorrectionReview } from '@/components/CorrectionReview'
 import { Diagnostic } from '@/components/Diagnostic'
-import { AppButton } from '@/components/AppButton'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { ExportPanel } from '@/components/ExportPanel'
 import { PlanCard } from '@/components/PlanCard'
 import { ReversalPanel } from '@/components/ReversalPanel'
@@ -53,10 +53,10 @@ function Excerpt({ reference, onScope }: { reference: AssistantReference; onScop
         {text.slice(to)}
       </span>
       <span className="mt-1 flex gap-2">
-        <AppButton size="sm" aria-label={t('Jump to {time}', { time })} onClick={() => seek(reference)}>
+        <GlassButton size="sm" aria-label={t('Jump to {time}', { time })} onClick={() => seek(reference)}>
           {time}
-        </AppButton>
-        <AppButton size="sm" onClick={() => onScope(reference.cueId)}>{t('Use as scope')}</AppButton>
+        </GlassButton>
+        <GlassButton size="sm" onClick={() => onScope(reference.cueId)}>{t('Use as scope')}</GlassButton>
       </span>
     </li>
   )
@@ -90,9 +90,9 @@ function MoreHits({ projectId, conversationId, message, onScope }: {
       )}
       {failure && <p role="alert" className="text-xs">{failure}</p>}
       {shown < total && (
-        <AppButton size="sm" disabled={loading} onClick={load}>
+        <GlassButton size="sm" disabled={loading} onClick={load}>
           {t('Show more matches ({shown} of {total})', { shown, total })}
-        </AppButton>
+        </GlassButton>
       )}
     </>
   )
@@ -193,9 +193,9 @@ function EditBubble({ message, approved, available, onApprove, project, jobLocke
         </div>
       ))}
       {digest && !approved && (
-        <AppButton size="sm" material="tinted" disabled={!available} onClick={() => onApprove(message.id, digest)}>
+        <GlassButton size="sm" material="tinted" disabled={!available} onClick={() => onApprove(message.id, digest)}>
           {t('Apply subtitle edit')}
-        </AppButton>
+        </GlassButton>
       )}
     </div>
   )
@@ -374,7 +374,7 @@ export function AssistantPanel({
         <span className="text-muted-foreground truncate text-xs">
           {draft ? t('Draft: {name}', { name: draft.name }) : t('Committed Project only')}
         </span>
-        <AppButton size="sm" className="ml-auto w-8 !px-0" aria-label={t('Close Assistant')} icon={<X />} onClick={onClose} />
+        <GlassButton size="sm" className="ml-auto w-8 !px-0" aria-label={t('Close Assistant')} icon={<X />} onClick={onClose} />
       </div>
       <div className="flex items-center gap-2">
         <SelectField
@@ -391,10 +391,10 @@ export function AssistantPanel({
             })),
           ]}
         />
-        <AppButton size="sm" material="tinted" disabled={busy} onClick={fresh}>{t('New chat')}</AppButton>
-        <AppButton size="sm" material="tinted" disabled={busy || !current} title={t('Clearing the chat keeps edit history')} onClick={() => void clear()}>
+        <GlassButton size="sm" material="tinted" disabled={busy} onClick={fresh}>{t('New chat')}</GlassButton>
+        <GlassButton size="sm" material="tinted" disabled={busy || !current} title={t('Clearing the chat keeps edit history')} onClick={() => void clear()}>
           {t('Clear chat')}
-        </AppButton>
+        </GlassButton>
       </div>
       {error && <Diagnostic detail={error} />}
       <div className="min-h-32 flex-1 space-y-2 overflow-y-auto" aria-live="polite">
@@ -425,9 +425,9 @@ export function AssistantPanel({
       <p className="text-muted-foreground text-xs">
         {scopeLabel}
         {scope ? (
-          <AppButton size="sm" className="ml-2" onClick={() => setScope()}>{t('Clear scope')}</AppButton>
+          <GlassButton size="sm" className="ml-2" onClick={() => setScope()}>{t('Clear scope')}</GlassButton>
         ) : (
-          <AppButton size="sm" className="ml-2" onClick={() => setScope({ all: true })}>{t('Select all Cues')}</AppButton>
+          <GlassButton size="sm" className="ml-2" onClick={() => setScope({ all: true })}>{t('Select all Cues')}</GlassButton>
         )}
       </p>
       <form
@@ -445,11 +445,11 @@ export function AssistantPanel({
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) event.stopPropagation()
           }}
         />
-        <AppButton size="sm" material="tinted" type="submit" disabled={busy || !text.trim()}>{t('Send')}</AppButton>
-        <AppButton size="sm" material="tinted" disabled={busy || !text.trim()} onClick={() => send('search')}>{t('Search Cues')}</AppButton>
-        <AppButton size="sm" material="tinted" disabled={busy || !text.trim()} onClick={() => send('edit')}>
+        <GlassButton size="sm" material="tinted" type="submit" disabled={busy || !text.trim()}>{t('Send')}</GlassButton>
+        <GlassButton size="sm" material="tinted" disabled={busy || !text.trim()} onClick={() => send('search')}>{t('Search Cues')}</GlassButton>
+        <GlassButton size="sm" material="tinted" disabled={busy || !text.trim()} onClick={() => send('edit')}>
           {t('Request edit')}
-        </AppButton>
+        </GlassButton>
       </form>
     </aside>
   )

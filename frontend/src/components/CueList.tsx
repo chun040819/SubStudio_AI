@@ -2,7 +2,7 @@ import { type Message, useI18n } from '@/lib/i18n'
 import { CheckField, TextField } from '@/components/fields'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { byStart, isNewCue, NEW_CUE_PREFIX, type Cue, type TargetLanguage } from '@/api'
-import { AppButton } from '@/components/AppButton'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { player, usePlayheadValue } from '@/lib/player'
 import { useStore } from '@/store'
 
@@ -172,13 +172,13 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
     <aside className="flex min-h-0 flex-col border-r text-sm">
       <div className="flex items-center justify-between border-b px-4 py-2">
         <span className="text-muted-foreground">{t(cues.length === 1 ? '{count} Cue' : '{count} Cues', { count: cues.length })}</span>
-        <AppButton size="sm" material="tinted" disabled={locked} onClick={add}>
+        <GlassButton size="sm" material="tinted" disabled={locked} onClick={add}>
           {t('Add at playhead')}
-        </AppButton>
+        </GlassButton>
       </div>
       <div className="flex gap-2 border-b px-4 py-2">
-        <AppButton size="sm" material="tinted" disabled={locked || !canUndo} onClick={undo}>{t('Undo')}</AppButton>
-        <AppButton size="sm" material="tinted" disabled={locked || !canRedo} onClick={redo}>{t('Redo')}</AppButton>
+        <GlassButton size="sm" material="tinted" disabled={locked || !canUndo} onClick={undo}>{t('Undo')}</GlassButton>
+        <GlassButton size="sm" material="tinted" disabled={locked || !canRedo} onClick={redo}>{t('Redo')}</GlassButton>
       </div>
       {locked && <p className="text-muted-foreground border-b p-4">{t('Locked while a Job is running.')}</p>}
       {cues.length === 0 ? (
@@ -278,9 +278,9 @@ const CueRow = memo(function CueRow({ ref, cue, active, overlaps, targetLang, ca
         )}
         <TimeInput key={`s${cue.start}`} field="start" value={cue.start} onCommit={(v) => setTime('start', v)} />
         <TimeInput key={`e${cue.end}`} field="end" value={cue.end} onCommit={(v) => setTime('end', v)} />
-        <AppButton size="sm" className="ml-auto" aria-label={t('Delete Cue')} onClick={onDelete}>
+        <GlassButton size="sm" className="ml-auto" aria-label={t('Delete Cue')} onClick={onDelete}>
           ✕
-        </AppButton>
+        </GlassButton>
       </div>
       <textarea
         aria-label={t('Cue text')}
@@ -298,14 +298,14 @@ const CueRow = memo(function CueRow({ ref, cue, active, overlaps, targetLang, ca
         className="bg-background w-full resize-none rounded border px-2 py-1"
       />
       {range && onAssistantText && (
-        <AppButton size="sm" className="self-start" onClick={(event) => {
+        <GlassButton size="sm" className="self-start" onClick={(event) => {
           event.stopPropagation()
           onAssistantText({
             start: Array.from(cue.text.slice(0, range.start)).length,
             end: Array.from(cue.text.slice(0, range.end)).length,
             text: cue.text.slice(range.start, range.end),
           })
-        }}>{t('Use selected text as scope')}</AppButton>
+        }}>{t('Use selected text as scope')}</GlassButton>
       )}
       {(targetLang || cue.translation !== null) && (
         <textarea
@@ -327,7 +327,7 @@ const CueRow = memo(function CueRow({ ref, cue, active, overlaps, targetLang, ca
             </span>
           )}
           {onRetranslate && (
-            <AppButton
+            <GlassButton
               size="sm"
               className="ml-auto"
               // A Cue the server has not given an ID yet cannot be asked for.
@@ -335,26 +335,26 @@ const CueRow = memo(function CueRow({ ref, cue, active, overlaps, targetLang, ca
               onClick={onRetranslate}
             >
               {t('Re-translate')}
-            </AppButton>
+            </GlassButton>
           )}
         </div>
       )}
       <div className="flex flex-wrap gap-1" onClick={(event) => event.stopPropagation()}>
-        <AppButton
+        <GlassButton
           size="sm"
           disabled={!onSplit}
           onClick={() => onSplit?.(selection.current?.text === cue.text ? selection.current?.cursor : undefined)}
         >
           {t('Split at playhead')}
-        </AppButton>
-        <AppButton size="sm" disabled={!onMerge} onClick={onMerge}>{t('Merge with next')}</AppButton>
-        <AppButton
+        </GlassButton>
+        <GlassButton size="sm" disabled={!onMerge} onClick={onMerge}>{t('Merge with next')}</GlassButton>
+        <GlassButton
           size="sm"
           disabled={!range || isNewCue(cue)}
           onClick={() => range && onProtect({ ...range, text: cue.text })}
         >
           {t('Protect selection')}
-        </AppButton>
+        </GlassButton>
       </div>
       {cue.protectedRanges?.map((item) => (
         <div key={item.id} className="flex items-center gap-2 text-xs" onClick={(event) => event.stopPropagation()}>
@@ -363,9 +363,9 @@ const CueRow = memo(function CueRow({ ref, cue, active, overlaps, targetLang, ca
             {item.text}
           </span>
           {item.flagged && <span role="status" className="text-amber-700">{t('Changed ambiguously: not protected')}</span>}
-          <AppButton size="sm" className="ml-auto" disabled={isNewCue(cue)} onClick={() => onUnlock(item.id)}>
+          <GlassButton size="sm" className="ml-auto" disabled={isNewCue(cue)} onClick={() => onUnlock(item.id)}>
             {t('Unlock')}
-          </AppButton>
+          </GlassButton>
         </div>
       ))}
       {timeError && <p className="text-destructive text-xs">{t(timeError)}</p>}
@@ -396,14 +396,14 @@ function TimeInput({ field, value, onCommit }: { field: 'start' | 'end'; value: 
         onKeyDown={(event) => event.key === 'Enter' && commit()}
         className="w-24"
       />
-      <AppButton
+      <GlassButton
         size="sm"
         title={setToPlayhead}
         aria-label={setToPlayhead}
         onClick={() => onCommit(player.video?.currentTime ?? 0)}
       >
         ⏱
-      </AppButton>
+      </GlassButton>
     </span>
   )
 }

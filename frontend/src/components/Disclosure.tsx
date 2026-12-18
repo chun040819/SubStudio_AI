@@ -1,10 +1,13 @@
-import { ChevronDown } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { cn } from '@/lib/utils'
+import {
+  GlassAccordion,
+  GlassAccordionContent,
+  GlassAccordionItem,
+  GlassAccordionTrigger,
+} from '@/components/liquid-glass/glass-accordion'
 
-/** One collapsible section (replaces `<details>`). */
+/** One collapsible section: the installed Glass accordion with a single item (replaces `<details>`). */
 export function Disclosure({ summary, children, defaultOpen = false, onOpenChange, className = '' }: {
   summary: ReactNode
   children: ReactNode
@@ -12,18 +15,17 @@ export function Disclosure({ summary, children, defaultOpen = false, onOpenChang
   onOpenChange?: (open: boolean) => void
   className?: string
 }) {
-  const [open, setOpen] = useState(defaultOpen)
   return (
-    <Collapsible
-      open={open}
-      onOpenChange={(next) => { setOpen(next); onOpenChange?.(next) }}
-      className={cn('rounded-lg border', className)}
+    <GlassAccordion
+      variant="tiles"
+      className={className}
+      defaultValue={defaultOpen ? ['item'] : []}
+      onValueChange={(value) => onOpenChange?.(value.length > 0)}
     >
-      <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm font-medium">
-        {summary}
-        <ChevronDown className={cn('size-4 shrink-0 transition-transform', open && 'rotate-180')} />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="px-3 pb-3">{children}</CollapsibleContent>
-    </Collapsible>
+      <GlassAccordionItem value="item">
+        <GlassAccordionTrigger>{summary}</GlassAccordionTrigger>
+        <GlassAccordionContent>{children}</GlassAccordionContent>
+      </GlassAccordionItem>
+    </GlassAccordion>
   )
 }

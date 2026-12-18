@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { CheckField, SelectField } from '@/components/fields'
 import { isRunning, TARGET_LANGUAGES, type Draft, type Project, type TargetLanguage } from '@/api'
-import { AppButton } from '@/components/AppButton'
-import { AppDialog, AppDialogClose, AppDialogContent, AppDialogFooter, AppDialogTitle, AppDialogTrigger } from '@/components/AppDialog'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
@@ -18,17 +18,17 @@ export function TranslateControl({ project, draft, loadingDraft }: { project: Pr
   const disabled = loadingDraft || startingJob || isRunning(project) || cues.length === 0 || Boolean(draft && draft.baseRevisionId !== project.revisionId)
 
   return (
-    <AppDialog onOpenChange={(open) => {
+    <GlassDialog onOpenChange={(open) => {
       if (open) {
         setTarget(project.targetLang ?? 'en')
         setOverwrite(false)
       }
     }}>
-      <AppDialogTrigger asChild disabled={disabled}>
-        <AppButton size="sm" material="tinted" disabled={disabled}>{t('Translate')}</AppButton>
-      </AppDialogTrigger>
-      <AppDialogContent>
-        <AppDialogTitle>{draft ? t('Translate Cues in {name}', { name: draft.name }) : t('Translate Cues')}</AppDialogTitle>
+      <GlassDialogTrigger asChild disabled={disabled}>
+        <GlassButton size="sm" material="tinted" disabled={disabled}>{t('Translate')}</GlassButton>
+      </GlassDialogTrigger>
+      <GlassDialogContent>
+        <GlassDialogTitle>{draft ? t('Translate Cues in {name}', { name: draft.name }) : t('Translate Cues')}</GlassDialogTitle>
         <form
           method="dialog"
           className="flex flex-col gap-4"
@@ -48,12 +48,12 @@ export function TranslateControl({ project, draft, loadingDraft }: { project: Pr
               label={t(edited === 1 ? 'Replace {count} manually edited Translation' : 'Replace {count} manually edited Translations', { count: edited })}
             />
           )}
-          <AppDialogFooter>
-            <AppDialogClose>{t('Cancel')}</AppDialogClose>
-            <AppDialogClose type="submit" variant="solid" disabled={disabled}>{t('Translate')}</AppDialogClose>
-          </AppDialogFooter>
+          <GlassDialogFooter>
+            <GlassDialogClose>{t('Cancel')}</GlassDialogClose>
+            <GlassDialogClose type="submit" variant="solid" disabled={disabled}>{t('Translate')}</GlassDialogClose>
+          </GlassDialogFooter>
         </form>
-      </AppDialogContent>
-    </AppDialog>
+      </GlassDialogContent>
+    </GlassDialog>
   )
 }
