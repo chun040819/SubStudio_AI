@@ -1,6 +1,6 @@
 import type { AssistantScope } from '@/api'
 import { TextField } from '@/components/fields'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { isRunning, isProjectLocked, type Cue, type DraftPreview, type CaptionOptions, type Project } from '@/api'
 import { AssistantPanel } from '@/components/AssistantPanel'
 import { ASRReview } from '@/components/ASRReview'
@@ -93,8 +93,13 @@ export function Workspace({ project }: { project: Project }) {
   const preview = review && previewDraft && review.identity.draftId === previewDraft.id
     && review.identity.draftVersion === previewDraft.version
     && review.identity.baseRevision === project.revisionId ? review : null
-  const playbackCuts = preview?.cutIntervals
-    ?? [...(project.cutIntervals ?? []), ...(previewDraft?.cutIntervals ?? [])]
+  // Kept stable between renders: the Preview restarts its playback loop whenever the cuts change.
+  const committedCuts = project.cutIntervals
+  const draftCuts = previewDraft?.cutIntervals
+  const playbackCuts = useMemo(
+    () => preview?.cutIntervals ?? [...(committedCuts ?? []), ...(draftCuts ?? [])],
+    [preview?.cutIntervals, committedCuts, draftCuts],
+  )
 
   // The recent list may be out of date when a Project is opened from it.
   useEffect(() => {

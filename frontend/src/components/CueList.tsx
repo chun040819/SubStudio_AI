@@ -1,9 +1,9 @@
 import { type Message, useI18n } from '@/lib/i18n'
 import { CheckField, TextField } from '@/components/fields'
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { byStart, isNewCue, NEW_CUE_PREFIX, type Cue, type TargetLanguage } from '@/api'
 import { AppButton } from '@/components/AppButton'
-import { player, usePlayhead } from '@/lib/player'
+import { player, usePlayheadValue } from '@/lib/player'
 import { useStore } from '@/store'
 
 const DEFAULT_LENGTH = 2
@@ -73,14 +73,22 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
   const translate = useStore((s) => s.translate)
   const protectText = useStore((s) => s.protectText)
   const unlockText = useStore((s) => s.unlockText)
-  const time = usePlayhead()
-  const active = cues.find((cue) => time >= cue.start && time < cue.end)?.id
-  const overlaps = overlapping(cues)
+  // Read every frame, but the list re-renders only when the active or splittable Cue changes.
+  const active = usePlayheadValue((time) => cues.find((cue) => time >= cue.start && time < cue.end)?.id)
+  const splittable = usePlayheadValue((time) => {
+    const at = round(time)
+    return cues.filter((cue) => at > cue.start && at < cue.end).map((cue) => cue.id).join('\n')
+  })
+  const splittableIds = useMemo(() => new Set(splittable.split('\n')), [splittable])
+  const overlaps = useMemo(() => overlapping(cues), [cues])
+  const assistantIds = useMemo(() => new Set(assistantSelection?.ids), [assistantSelection?.ids])
   const activeRow = useRef<HTMLLIElement>(null)
 
   useEffect(() => {
     if (active && player.video && !player.video.paused) activeRow.current?.scrollIntoView({ block: 'nearest' })
   }, [active])
+
+  const byId = (id: string) => cues.find((cue) => cue.id === id)
 
   const change = (cue: Cue, fields: Partial<Cue>) => {
     if (Object.entries(fields).every(([key, value]) => cue[key as keyof Cue] === value)) return
@@ -128,6 +136,38 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
     edit({ cues: cues.filter((other) => other.id !== next.id).map((other) => other.id === cue.id ? merged : other) }, true)
   }
 
+  // Rows are memoized, so they get one stable set of actions that always act on the latest Cues.
+  const handlers = {
+    change: (id: string, fields: Partial<Cue>) => { const cue = byId(id); if (cue) change(cue, fields) },
+    split: (id: string, cursor?: number) => { const cue = byId(id); if (cue) split(cue, cursor) },
+    merge: (id: string) => {
+      const index = cues.findIndex((cue) => cue.id === id)
+      if (index >= 0 && index + 1 < cues.length) merge(cues[index], cues[index + 1])
+    },
+    remove: (id: string) => edit({ cues: cues.filter((other) => other.id !== id) }, true),
+    protect: (id: string, selection: { start: number; end: number; text: string }) => void protectText(id, selection),
+    unlock: (id: string, protectionId: string) => void unlockText(id, protectionId),
+    retranslate: (id: string) => { if (targetLang) void translate({ target: targetLang, ids: [id] }) },
+    assistantToggle: (id: string) => assistantSelection?.toggle(id),
+    assistantText: (id: string, range: { start: number; end: number; text: string }) =>
+      assistantSelection?.selectText({ ...range, cueId: id }),
+  }
+  const latest = useRef(handlers)
+  useLayoutEffect(() => {
+    latest.current = handlers
+  })
+  const actions = useMemo<RowActions>(() => ({
+    change: (id, fields) => latest.current.change(id, fields),
+    split: (id, cursor) => latest.current.split(id, cursor),
+    merge: (id) => latest.current.merge(id),
+    remove: (id) => latest.current.remove(id),
+    protect: (id, selection) => latest.current.protect(id, selection),
+    unlock: (id, protectionId) => latest.current.unlock(id, protectionId),
+    retranslate: (id) => latest.current.retranslate(id),
+    assistantToggle: (id) => latest.current.assistantToggle(id),
+    assistantText: (id, range) => latest.current.assistantText(id, range),
+  }), [])
+
   return (
     <aside className="flex min-h-0 flex-col border-r text-sm">
       <div className="flex items-center justify-between border-b px-4 py-2">
@@ -150,19 +190,14 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
               key={cue.id}
               ref={cue.id === active ? activeRow : undefined}
               cue={cue}
-              assistantSelected={assistantSelection?.ids.includes(cue.id)}
-              onAssistantToggle={assistantSelection ? () => assistantSelection.toggle(cue.id) : undefined}
-              onAssistantText={assistantSelection ? (range) => assistantSelection.selectText({ ...range, cueId: cue.id }) : undefined}
+              assistant={!!assistantSelection}
+              assistantSelected={assistantIds.has(cue.id)}
               active={cue.id === active}
               overlaps={overlaps.has(cue.id)}
               targetLang={targetLang}
-              onRetranslate={targetLang ? () => void translate({ target: targetLang, ids: [cue.id] }) : undefined}
-              onChange={(fields) => change(cue, fields)}
-              onProtect={(selection) => void protectText(cue.id, selection)}
-              onUnlock={(protectionId) => void unlockText(cue.id, protectionId)}
-              onSplit={round(time) > cue.start && round(time) < cue.end ? (cursor) => split(cue, cursor) : undefined}
-              onMerge={index + 1 < cues.length ? () => merge(cue, cues[index + 1]) : undefined}
-              onDelete={() => edit({ cues: cues.filter((other) => other.id !== cue.id) }, true)}
+              canSplit={splittableIds.has(cue.id)}
+              canMerge={index + 1 < cues.length}
+              actions={actions}
             />
           ))}
         </ol>
@@ -171,27 +206,48 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
   )
 }
 
+type TextRange = { start: number; end: number; text: string }
+
+/** What a row can do to its Cue, by ID. Stable for the list's lifetime so rows can skip re-rendering. */
+type RowActions = {
+  change: (id: string, fields: Partial<Cue>) => void
+  split: (id: string, cursor?: number) => void
+  merge: (id: string) => void
+  remove: (id: string) => void
+  protect: (id: string, selection: TextRange) => void
+  unlock: (id: string, protectionId: string) => void
+  retranslate: (id: string) => void
+  assistantToggle: (id: string) => void
+  assistantText: (id: string, range: TextRange) => void
+}
+
 type RowProps = {
-  assistantSelected?: boolean
-  onAssistantToggle?: () => void
-  onAssistantText?: (range: { start: number; end: number; text: string }) => void
+  /** Set while the Assistant panel is open. */
+  assistant: boolean
+  assistantSelected: boolean
   ref?: React.Ref<HTMLLIElement>
   cue: Cue
   active: boolean
   overlaps: boolean
+  /** Absent until the Project has a target language; then the Cue can be re-translated. */
   targetLang: TargetLanguage | null
-  onChange: (fields: Partial<Cue>) => void
-  onSplit?: (cursor?: number) => void
-  onMerge?: () => void
-  onDelete: () => void
-  onProtect: (selection: { start: number; end: number; text: string }) => void
-  onUnlock: (protectionId: string) => void
-  /** Absent until the Project has a target language. */
-  onRetranslate?: () => void
+  canSplit: boolean
+  canMerge: boolean
+  actions: RowActions
 }
 
-function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onMerge, onDelete, onProtect, onUnlock, onRetranslate, assistantSelected, onAssistantToggle, onAssistantText }: RowProps) {
+const CueRow = memo(function CueRow({ ref, cue, active, overlaps, targetLang, canSplit, canMerge, actions, assistant, assistantSelected }: RowProps) {
   const { t } = useI18n()
+  const id = cue.id
+  const onChange = (fields: Partial<Cue>) => actions.change(id, fields)
+  const onSplit = canSplit ? (cursor?: number) => actions.split(id, cursor) : undefined
+  const onMerge = canMerge ? () => actions.merge(id) : undefined
+  const onDelete = () => actions.remove(id)
+  const onProtect = (selection: TextRange) => actions.protect(id, selection)
+  const onUnlock = (protectionId: string) => actions.unlock(id, protectionId)
+  const onRetranslate = targetLang ? () => actions.retranslate(id) : undefined
+  const onAssistantToggle = assistant ? () => actions.assistantToggle(id) : undefined
+  const onAssistantText = assistant ? (range: TextRange) => actions.assistantText(id, range) : undefined
   const translation = cue.translation ?? ''
   const selection = useRef<{ text: string; cursor: number } | null>(null)
   // UTF-16 offsets as the browser reports them; the server widens them to whole graphemes.
@@ -316,7 +372,7 @@ function CueRow({ ref, cue, active, overlaps, targetLang, onChange, onSplit, onM
       {overlaps && !timeError && <p className="text-xs text-amber-600">{t('Overlaps a neighbouring Cue')}</p>}
     </li>
   )
-}
+})
 
 function TimeInput({ field, value, onCommit }: { field: 'start' | 'end'; value: number; onCommit: (seconds: number) => void }) {
   const { t } = useI18n()

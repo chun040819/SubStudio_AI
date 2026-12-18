@@ -50,6 +50,17 @@ const Wave = memo(function Wave({ peaks, width }: { peaks: number[]; width: numb
   return <canvas ref={canvas} aria-hidden="true" width={Math.round(width)} height={HEIGHT} className="absolute inset-0 text-muted-foreground/60" />
 })
 
+/** The playhead line. It moves every frame, so it re-renders alone rather than the whole timeline. */
+function PlayheadLine({ pps }: { pps: number }) {
+  const time = usePlayhead()
+  return <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 w-0.5 bg-foreground" style={{ left: time * pps }} />
+}
+
+function PlayheadTime({ cuts, base }: { cuts: CutInterval[]; base: TimeBase }) {
+  const time = usePlayhead()
+  return formatTime(toBase(cuts, base, time))
+}
+
 function TimeField({ label, value, disabled, onCommit }: {
   label: string; value: number; disabled: boolean; onCommit: (seconds: number) => void
 }) {
@@ -94,7 +105,6 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
 }) {
   const { t } = useI18n()
   const duration = project.video.durationSec
-  const time = usePlayhead()
   const scroller = useRef<HTMLDivElement>(null)
   const [viewWidth, setViewWidth] = useState(0)
   const [zoom, setZoom] = useState(MIN_ZOOM)
@@ -130,7 +140,8 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
       (reason: Error) => { if (!controller.signal.aborted) setWaveError(reason.message) },
     )
     return () => controller.abort()
-  }, [project.id, project.revisionId, project.video.hasAudio, duration])
+    // The peaks come from the source file, which edits never change, so a new revision needs no refetch.
+  }, [project.id, project.video.hasAudio, duration])
 
   const width = Math.max(viewWidth, 1) * zoom
   const pps = width / Math.max(duration, 0.001)
@@ -275,7 +286,7 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
           onValueChange={(option) => setBase(option)}
         />
         <span className="tabular-nums text-muted-foreground" aria-live="off">
-          {label}: {formatTime(shown(time))} / {formatTime(shownDuration)}
+          {label}: <PlayheadTime cuts={merged} base={base} /> / {formatTime(shownDuration)}
         </span>
         <div className="ml-auto flex items-center gap-1.5">
           <AppButton size="sm" className="w-8 !px-0" aria-label={t('Zoom out')} disabled={zoom <= MIN_ZOOM} onClick={() => zoomBy(0.5)}>−</AppButton>
@@ -292,6 +303,7 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
         className="relative overflow-x-auto overflow-y-hidden rounded border bg-muted focus-visible:ring-2 focus-visible:ring-ring"
         onKeyDown={(event) => {
           const step = event.shiftKey ? 5 : 1
+          const time = player.video?.currentTime ?? 0
           if (event.key === 'ArrowRight') { seek(time + step); event.preventDefault() }
           if (event.key === 'ArrowLeft') { seek(time - step); event.preventDefault() }
         }}
@@ -357,7 +369,7 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
                 ))}
               </span>
             ))}
-            <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 w-0.5 bg-foreground" style={{ left: x(time) }} />
+            <PlayheadLine pps={pps} />
           </div>
         </div>
       </div>

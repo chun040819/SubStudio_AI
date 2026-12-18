@@ -25,7 +25,10 @@ export default function App() {
           const job = await api.readJob(last.job.id).catch(() => null)
           last = job ? { ...last, job } : null
         }
-        if (!stopped) setActivity(last)
+        // Each poll parses a fresh object. Keep the old one when nothing changed, so App and the
+        // whole Workspace below it do not re-render every second while a Job runs.
+        const next = last
+        if (!stopped) setActivity((shown) => JSON.stringify(shown) === JSON.stringify(next) ? shown : next)
       } finally {
         if (!stopped) timer = window.setTimeout(() => { void poll().catch(() => undefined) }, 1000)
       }

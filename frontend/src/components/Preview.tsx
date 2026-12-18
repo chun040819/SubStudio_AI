@@ -169,6 +169,7 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
   // Checked every frame: `timeupdate` fires too rarely to keep captions in sync.
   useEffect(() => {
     let frame = 0
+    let shown = Number.NaN
     const tick = () => {
       const element = video.current
       const time = element?.currentTime ?? 0
@@ -176,7 +177,11 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
       if (cut && element && !element.paused && !element.seeking) {
         element.currentTime = cut.end
       }
-      setTime(time)
+      // A paused video keeps its time, so idle frames schedule no render.
+      if (time !== shown) {
+        shown = time
+        setTime(time)
+      }
       frame = requestAnimationFrame(tick)
     }
     tick()
