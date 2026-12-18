@@ -1,6 +1,6 @@
 import type { AssistantScope } from '@/api'
 import { TextField } from '@/components/fields'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { isRunning, isProjectLocked, type Cue, type DraftPreview, type CaptionOptions, type Project } from '@/api'
 import { AssistantPanel } from '@/components/AssistantPanel'
 import { ASRReview } from '@/components/ASRReview'
@@ -24,7 +24,7 @@ import { TranslateControl } from '@/components/TranslateControl'
 import { ArrowLeft } from 'lucide-react'
 import { Diagnostic } from '@/components/Diagnostic'
 import { LanguageControl } from '@/components/LanguageControl'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { AppButton } from '@/components/AppButton'
 import { useDrafts } from '@/lib/drafts'
 import { useI18n } from '@/lib/i18n'
 import { formatDuration } from '@/lib/format'
@@ -93,8 +93,13 @@ export function Workspace({ project }: { project: Project }) {
   const preview = review && previewDraft && review.identity.draftId === previewDraft.id
     && review.identity.draftVersion === previewDraft.version
     && review.identity.baseRevision === project.revisionId ? review : null
-  const playbackCuts = preview?.cutIntervals
-    ?? [...(project.cutIntervals ?? []), ...(previewDraft?.cutIntervals ?? [])]
+  // Kept stable between renders: the Preview restarts its playback loop whenever the cuts change.
+  const committedCuts = project.cutIntervals
+  const draftCuts = previewDraft?.cutIntervals
+  const playbackCuts = useMemo(
+    () => preview?.cutIntervals ?? [...(committedCuts ?? []), ...(draftCuts ?? [])],
+    [preview?.cutIntervals, committedCuts, draftCuts],
+  )
 
   // The recent list may be out of date when a Project is opened from it.
   useEffect(() => {
@@ -119,9 +124,9 @@ export function Workspace({ project }: { project: Project }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-card px-4 py-2.5">
-        <GlassButton size="sm" material="tinted" icon={<ArrowLeft />} iconPosition="start" onClick={close}>
+        <AppButton size="sm" material="tinted" icon={<ArrowLeft />} iconPosition="start" onClick={close}>
           {t('Projects')}
-        </GlassButton>
+        </AppButton>
         <ProjectName key={project.name} name={project.name} locked={locked} />
         <SaveIndicator />
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -132,9 +137,9 @@ export function Workspace({ project }: { project: Project }) {
           <PolishControl key={project.id} project={project} locked={locked} />
           <CorrectionReview key={`fix-${project.id}`} project={project} locked={locked} />
           <ResegmentReview key={`seg-${project.id}`} project={project} locked={locked} />
-          <GlassButton size="sm" material="tinted" aria-pressed={assistant} onClick={() => setAssistant((open) => !open)}>
+          <AppButton size="sm" material="tinted" aria-pressed={assistant} onClick={() => setAssistant((open) => !open)}>
             {t('Assistant')}
-          </GlassButton>
+          </AppButton>
           <ExportMenu project={project} captions={captions} />
           <LanguageControl />
         </div>

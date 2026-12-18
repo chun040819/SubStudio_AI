@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckField, TextField } from '@/components/fields'
 import { api, type CaptionOptions, type Join, type Project } from '@/api'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { AppButton } from '@/components/AppButton'
 import { formatTime } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
@@ -67,9 +67,9 @@ export function JoinReview({ project, captions }: { project: Project; captions: 
       <ul className="flex flex-wrap gap-2">
         {joins.map((join) => (
           <li key={join.index}>
-            <GlassButton size="sm" disabled={reviewing?.index === join.index && !reviewing.url && !reviewing.error} onClick={() => void review(join)}>
+            <AppButton size="sm" disabled={reviewing?.index === join.index && !reviewing.url && !reviewing.error} onClick={() => void review(join)}>
               {t('Join at {time}', { time: formatTime(join.previewUs / US) })}
-            </GlassButton>
+            </AppButton>
           </li>
         ))}
       </ul>

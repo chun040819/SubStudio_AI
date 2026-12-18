@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type DisplayMode, type ExportCard, type ExportFormat, type ExportState } from '@/api'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { AppButton } from '@/components/AppButton'
 import { formatDuration } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 
@@ -74,9 +74,9 @@ export function ExportPanel({ projectId, conversationId, revisionId, busy }: {
           options={MODES.map((item) => ({ value: item, label: item }))} />
         <TextField aria-label={t('Filename (optional)')} placeholder={t('Filename (optional)')} maxLength={120}
           className="min-w-0 flex-1" value={filename} onValueChange={(value) => setFilename(value)} />
-        <GlassButton size="sm" material="tinted" disabled={busy || working || !conversationId || !!running} onClick={() => void request()}>
+        <AppButton size="sm" material="tinted" disabled={busy || working || !conversationId || !!running} onClick={() => void request()}>
           {t('Request export')}
-        </GlassButton>
+        </AppButton>
       </div>
       {error && <p role="alert">{error}</p>}
       {state && card && <Card card={card} blocked={blocked} />}
@@ -85,13 +85,13 @@ export function ExportPanel({ projectId, conversationId, revisionId, busy }: {
           {card.overwrite.replacesPreviousRender && (
             <CheckField checked={replace} onChange={setReplace} label={t('Replace the previous rendered video')} />
           )}
-          <GlassButton
+          <AppButton
             size="sm" material="tinted"
             disabled={busy || working || card.blockers.length > 0 || (card.overwrite.replacesPreviousRender && !replace)}
             onClick={() => void approve()}
           >
             {t('Approve export')}
-          </GlassButton>
+          </AppButton>
         </div>
       )}
       {state?.approved && state.job && !state.ready && state.job.status !== 'failed' && (

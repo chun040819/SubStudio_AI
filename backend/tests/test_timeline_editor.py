@@ -38,6 +38,33 @@ def test_waveform_buckets_are_bounded(client, tmp_path):
     assert waveform(client, url, buckets=100_000).status_code == 422
 
 
+def test_waveform_is_decoded_once_per_source_file(client, settings, tmp_path, monkeypatch):
+    import os
+    import subprocess
+
+    from app import media
+
+    path = tones(tmp_path / "tones.mp4", (2, 0.8), (2, 0))
+    project_id = upload(client, path).json()["id"]
+    url = f"/api/projects/{project_id}"
+    runs = []
+    real_run = subprocess.run
+    monkeypatch.setattr(media.subprocess, "run", lambda *a, **k: runs.append(a) or real_run(*a, **k))
+
+    first = waveform(client, url, buckets=8).json()["peaks"]
+    assert waveform(client, url, buckets=8).json()["peaks"] == first
+    assert len(runs) == 1
+    assert len(waveform(client, url, buckets=4).json()["peaks"]) == 4
+    assert len(runs) == 2
+
+    # A source replaced on disk is decoded again.
+    source = next(item for item in (settings.data_dir / "projects" / project_id).iterdir() if item.suffix == ".mp4")
+    stat = source.stat()
+    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    assert waveform(client, url, buckets=8).json()["peaks"] == first
+    assert len(runs) == 3
+
+
 def test_impact_previews_a_range_across_a_join_without_changing_the_project(client, settings, tmp_path):
     url, project = project_with(client, settings, tmp_path, [
         cue("a", 8, 9, "before the join", "接合前"),

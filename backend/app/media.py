@@ -5,8 +5,10 @@ import json
 import math
 import re
 import subprocess
+import threading
 from tempfile import TemporaryFile
 from array import array
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -280,10 +282,37 @@ def _quietest(ffmpeg_bin: str, audio: Path, start: float, end: float) -> float:
 
 
 _WAVEFORM_RATE = 4000
+# Decoding a long source takes seconds, and the timeline asks again each time a Project opens.
+_WAVEFORM_CACHE_SIZE = 8
+_waveform_cache: OrderedDict[tuple, list[float]] = OrderedDict()
+_waveform_lock = threading.Lock()
 
 
 def waveform_peaks(ffmpeg_bin: str, source: Path, length: float, buckets: int) -> list[float]:
-    """Loudest sample (0 to 1) in each of `buckets` equal slices of the source audio."""
+    """Loudest sample (0 to 1) in each of `buckets` equal slices of the source audio.
+
+    Remembered per source file, keyed by its size and modification time, so a replaced file is read again.
+    """
+    try:
+        stat = source.stat()
+    except OSError:
+        return _read_waveform_peaks(ffmpeg_bin, source, length, buckets)
+    key = (ffmpeg_bin, str(source), stat.st_size, stat.st_mtime_ns, length, buckets)
+    with _waveform_lock:
+        cached = _waveform_cache.get(key)
+        if cached is not None:
+            _waveform_cache.move_to_end(key)
+            return list(cached)
+    peaks = _read_waveform_peaks(ffmpeg_bin, source, length, buckets)
+    with _waveform_lock:
+        _waveform_cache[key] = peaks
+        _waveform_cache.move_to_end(key)
+        while len(_waveform_cache) > _WAVEFORM_CACHE_SIZE:
+            _waveform_cache.popitem(last=False)
+    return list(peaks)
+
+
+def _read_waveform_peaks(ffmpeg_bin: str, source: Path, length: float, buckets: int) -> list[float]:
     command = [
         ffmpeg_bin, "-v", "error", *_SOURCE_INPUT, "-i", str(source), "-map", "0:a:0",
         "-af", "aresample=async=1:first_pts=0", "-f", "s16le", "-ac", "1", "-ar", str(_WAVEFORM_RATE), "pipe:1",

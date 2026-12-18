@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Disclosure } from '@/components/Disclosure'
 import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type Cue, type CutInterval, type Draft, type DraftPreview, type Project } from '@/api'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { AppButton } from '@/components/AppButton'
 import type { useDrafts } from '@/lib/drafts'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
@@ -58,12 +58,12 @@ export function DraftPanel({
       />
       {error && <p role="alert" className="text-destructive break-words">{error}</p>}
       {error && (
-        <GlassButton size="sm" disabled={busy} onClick={() => void run(async () => {
+        <AppButton size="sm" disabled={busy} onClick={() => void run(async () => {
           await refresh()
           return api.readDrafts(id)
         })}>
           {t('Reload drafts')}
-        </GlassButton>
+        </AppButton>
       )}
       {activeLocked && <p role="status">{t('This draft has a running Job')}</p>}
       {active && revisionId && (
@@ -90,10 +90,10 @@ export function DraftPanel({
             onValueChange={(value) => setNewName(value)} />
         </label>
         <div className="flex flex-wrap gap-2">
-          <GlassButton type="submit" size="sm" disabled={disabled || !newName.trim()}>{t('Create draft')}</GlassButton>
+          <AppButton type="submit" size="sm" disabled={disabled || !newName.trim()}>{t('Create draft')}</AppButton>
           {active && (
-            <GlassButton type="button" size="sm" disabled={disabled || !newName.trim()}
-              onClick={() => void add(active)}>{t('Duplicate draft')}</GlassButton>
+            <AppButton type="button" size="sm" disabled={disabled || !newName.trim()}
+              onClick={() => void add(active)}>{t('Duplicate draft')}</AppButton>
           )}
         </div>
       </form>
@@ -120,7 +120,7 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
 }) {
   const { t } = useI18n()
   if (stale) {
-    return <GlassButton size="sm" disabled={disabled} onClick={revalidate}>{t('Revalidate draft')}</GlassButton>
+    return <AppButton size="sm" disabled={disabled} onClick={revalidate}>{t('Revalidate draft')}</AppButton>
   }
   if (!draft.cutIntervals.length && !draft.translationProposal) return null
   const candidates = draft.cutIntervals.map((cut, index) => ({
@@ -149,9 +149,9 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
             label={t('Include draft translations')} />
         )}
       </fieldset>
-      <GlassButton size="sm" disabled={disabled || !selected.length} onClick={() => review(selected)}>
+      <AppButton size="sm" disabled={disabled || !selected.length} onClick={() => review(selected)}>
         {t('Preview selected changes')}
-      </GlassButton>
+      </AppButton>
       {preview && (
         <div className="grid gap-2 border-t pt-2" aria-live="polite">
           <dl className="grid gap-1 break-words">
@@ -182,7 +182,7 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
               </ul>
             </Disclosure>
           )}
-          <GlassButton size="sm" disabled={disabled || !preview.eligible} onClick={commit}>{t('Confirm and commit')}</GlassButton>
+          <AppButton size="sm" disabled={disabled || !preview.eligible} onClick={commit}>{t('Confirm and commit')}</AppButton>
         </div>
       )}
     </div>
@@ -245,18 +245,18 @@ function DraftEditor({
               <TextField className={FIELD} type="number" min="0" max={duration} step="any" required
                 value={end} onValueChange={(value) => updateCut(index, 'end', value)} />
             </label>
-            <GlassButton type="button" size="sm" className="col-span-2 justify-self-start"
-              onClick={() => setCuts(cuts.filter((_, row) => index !== row))}>{t('Remove cut')}</GlassButton>
+            <AppButton type="button" size="sm" className="col-span-2 justify-self-start"
+              onClick={() => setCuts(cuts.filter((_, row) => index !== row))}>{t('Remove cut')}</AppButton>
           </div>
         ))}
-        <GlassButton type="button" size="sm" className="justify-self-start"
-          onClick={() => setCuts([...cuts, { start: '', end: '' }])}>{t('Add cut')}</GlassButton>
+        <AppButton type="button" size="sm" className="justify-self-start"
+          onClick={() => setCuts([...cuts, { start: '', end: '' }])}>{t('Add cut')}</AppButton>
       </fieldset>
       <div className="flex flex-wrap gap-2">
-        <GlassButton type="submit" size="sm" disabled={disabled || !name.trim()}>{t('Save draft')}</GlassButton>
-        <GlassButton type="button" size="sm" disabled={disabled} onClick={() => {
+        <AppButton type="submit" size="sm" disabled={disabled || !name.trim()}>{t('Save draft')}</AppButton>
+        <AppButton type="button" size="sm" disabled={disabled} onClick={() => {
           void confirm(t('Discard draft {name}?', { name: draft.name })).then((ok) => { if (ok) discard() })
-        }}>{t('Discard draft')}</GlassButton>
+        }}>{t('Discard draft')}</AppButton>
       </div>
     </form>
     </>
