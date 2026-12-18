@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { CheckField, TextField } from '@/components/fields'
 import { api, type Project, type ReadingLimits, type Segmentation } from '@/api'
 import { Diagnostic } from '@/components/Diagnostic'
-import { AppButton } from '@/components/AppButton'
-import { AppDialog, AppDialogClose, AppDialogContent, AppDialogFooter, AppDialogTitle, AppDialogTrigger } from '@/components/AppDialog'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
@@ -67,7 +67,7 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
   }
 
   return (
-    <AppDialog
+    <GlassDialog
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
@@ -77,11 +77,11 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
         }
       }}
     >
-      <AppDialogTrigger asChild disabled={locked || !project.cues?.length}>
-        <AppButton size="sm" material="tinted" disabled={locked || !project.cues?.length}>{t('Resegment')}</AppButton>
-      </AppDialogTrigger>
-      <AppDialogContent className="w-[min(46rem,calc(100%-2rem))]! max-h-[85dvh] overflow-auto">
-        <AppDialogTitle>{t('Suggested Cue boundaries')}</AppDialogTitle>
+      <GlassDialogTrigger asChild disabled={locked || !project.cues?.length}>
+        <GlassButton size="sm" material="tinted" disabled={locked || !project.cues?.length}>{t('Resegment')}</GlassButton>
+      </GlassDialogTrigger>
+      <GlassDialogContent className="w-[min(46rem,calc(100%-2rem))]! max-h-[85dvh] overflow-auto">
+        <GlassDialogTitle>{t('Suggested Cue boundaries')}</GlassDialogTitle>
         <p className="text-muted-foreground text-xs">
           {t('The words stay exactly as they are. Nothing changes until you apply, and one Undo reverts it.')}
         </p>
@@ -108,7 +108,7 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
                 />
               </label>
             ))}
-            <AppButton type="submit" size="sm" disabled={loading}>{t('Preview again')}</AppButton>
+            <GlassButton type="submit" size="sm" disabled={loading}>{t('Preview again')}</GlassButton>
           </form>
         )}
         {(error || loadError) && <Diagnostic detail={(error ?? loadError)!} />}
@@ -160,13 +160,13 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
             </li>
           ))}
         </ul>
-        <AppDialogFooter>
-          <AppDialogClose>{t('Close')}</AppDialogClose>
-          <AppButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked || !current || (chosen.length === 0 && !edited)} onClick={() => void commit()}>
+        <GlassDialogFooter>
+          <GlassDialogClose>{t('Close')}</GlassDialogClose>
+          <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked || !current || (chosen.length === 0 && !edited)} onClick={() => void commit()}>
             {chosen.length === 0 && edited ? t('Save limits') : t('Apply selected ({count})', { count: chosen.length })}
-          </AppButton>
-        </AppDialogFooter>
-      </AppDialogContent>
-    </AppDialog>
+          </GlassButton>
+        </GlassDialogFooter>
+      </GlassDialogContent>
+    </GlassDialog>
   )
 }

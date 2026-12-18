@@ -1,7 +1,7 @@
 import { api, isRunning, type CaptionOptions, type Project } from '@/api'
 import { UntranslatedNote } from '@/components/DisplayModeToggle'
-import { AppButton } from '@/components/AppButton'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { GlassMenu, GlassMenuContent, GlassMenuGroup, GlassMenuItem, GlassMenuSeparator, GlassMenuTrigger } from '@/components/liquid-glass/glass-menu'
 import { useI18n } from '@/lib/i18n'
 import { displayModeNames } from '@/lib/display'
 import { useStore } from '@/store'
@@ -27,13 +27,13 @@ export function ExportMenu({ project, captions }: { project: Project; captions: 
   const rendered = project.render
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <AppButton size="sm" material="tinted" icon={<ChevronDown />} iconPosition="end">{t('Export')}</AppButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
+    <GlassMenu>
+      <GlassMenuTrigger asChild>
+        <GlassButton size="sm" material="tinted" icon={<ChevronDown />} iconPosition="end">{t('Export')}</GlassButton>
+      </GlassMenuTrigger>
+      <GlassMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
         {formats.map(({ kind, label, warning }) => (
-          <DropdownMenuItem key={kind} className={itemLayout} onSelect={async () => {
+          <GlassMenuItem key={kind} className={itemLayout} onSelect={async () => {
             // Pending edits are saved first so the download is never an older copy.
             await flush()
             const state = useStore.getState()
@@ -44,23 +44,23 @@ export function ExportMenu({ project, captions }: { project: Project; captions: 
               <span>{t(label)}</span>
               <span className="text-muted-foreground text-xs">{t(warning)}</span>
             </span>
-          </DropdownMenuItem>
+          </GlassMenuItem>
         ))}
-        <DropdownMenuSeparator />
+        <GlassMenuSeparator />
         {/* Progress shows over the preview while the Render Job runs. */}
-        <DropdownMenuItem className={itemLayout} disabled={isRunning(project)} onSelect={() => void render(captions)}>
+        <GlassMenuItem className={itemLayout} disabled={isRunning(project)} onSelect={() => void render(captions)}>
           {t('Render MP4 with burned-in subtitles')}
-        </DropdownMenuItem>
+        </GlassMenuItem>
         {rendered && (
           // The finished file needs no flush: it is whatever was last rendered.
-          <DropdownMenuItem className={itemLayout} onSelect={() => download(api.renderUrl(project.id))}>
+          <GlassMenuItem className={itemLayout} onSelect={() => download(api.renderUrl(project.id))}>
             {t('Download rendered MP4 ({mode})', { mode: t(displayModeNames[rendered.displayMode]) })}
-          </DropdownMenuItem>
+          </GlassMenuItem>
         )}
-        <DropdownMenuGroup className="px-3 empty:hidden">
+        <GlassMenuGroup className="px-3 empty:hidden">
           <UntranslatedNote project={project} />
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </GlassMenuGroup>
+      </GlassMenuContent>
+    </GlassMenu>
   )
 }

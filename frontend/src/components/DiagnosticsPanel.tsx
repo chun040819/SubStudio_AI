@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { AppButton } from '@/components/AppButton'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { Disclosure } from '@/components/Disclosure'
 import { api, type CleanupPreview, type DiagnosticReport } from '@/api'
-import { AppDialog, AppDialogClose, AppDialogContent, AppDialogDescription, AppDialogTitle, AppDialogTrigger } from '@/components/AppDialog'
+import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
 import { UsageMetrics } from '@/components/ProjectAIPanel'
 import { useI18n } from '@/lib/i18n'
 
@@ -68,11 +68,11 @@ export function DiagnosticsPanel() {
   }
 
   return (
-    <AppDialog onOpenChange={(open) => { if (open && !busy) void refresh() }}>
-      <AppDialogTrigger size='sm'>{t('Diagnostics')}</AppDialogTrigger>
-      <AppDialogContent className='!w-[min(36rem,calc(100%-2rem))] !max-w-none'>
-        <AppDialogTitle>{t('Diagnostics')}</AppDialogTitle>
-        <AppDialogDescription>{t('Check components, AI usage and local storage.')}</AppDialogDescription>
+    <GlassDialog onOpenChange={(open) => { if (open && !busy) void refresh() }}>
+      <GlassDialogTrigger size='sm'>{t('Diagnostics')}</GlassDialogTrigger>
+      <GlassDialogContent className='!w-[min(36rem,calc(100%-2rem))] !max-w-none'>
+        <GlassDialogTitle>{t('Diagnostics')}</GlassDialogTitle>
+        <GlassDialogDescription>{t('Check components, AI usage and local storage.')}</GlassDialogDescription>
         <div className='min-h-0 space-y-4 overflow-y-auto overscroll-contain pr-2 text-sm'>
           {busy && <p role='status'>{t('Checking diagnostics…')}</p>}
           {error && <p className='text-destructive' role='alert'>{error}</p>}
@@ -125,11 +125,11 @@ export function DiagnosticsPanel() {
                       <dt>{t('Review proxies')}</dt><dd>{preview.proxies.files} · {size(preview.proxies.bytes)}</dd>
                       <dt>{t('Invalid caches')}</dt><dd>{preview.invalidCaches.files} · {size(preview.invalidCaches.bytes)}</dd>
                     </dl>
-                    <AppButton size='sm' material='tinted'
+                    <GlassButton size='sm' material='tinted'
                       disabled={busy || preview.proxies.files + preview.invalidCaches.files === 0}
                       onClick={() => void refresh(preview.token)}>
                       {t('Clean up expired files')}
-                    </AppButton>
+                    </GlassButton>
                   </div>
                 )}
                 <dl className='grid grid-cols-[1fr_auto] gap-x-4 gap-y-1'>
@@ -167,11 +167,11 @@ export function DiagnosticsPanel() {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
-          <AppButton size='sm' disabled={busy} onClick={() => void refresh()}>{t('Refresh')}</AppButton>
-          <AppButton size='sm' asChild><a href='/api/diagnostics?export=true' download>{t('Export sanitized logs')}</a></AppButton>
-          <AppDialogClose className="ml-auto">{t('Close')}</AppDialogClose>
+          <GlassButton size='sm' disabled={busy} onClick={() => void refresh()}>{t('Refresh')}</GlassButton>
+          <GlassButton size='sm' asChild><a href='/api/diagnostics?export=true' download>{t('Export sanitized logs')}</a></GlassButton>
+          <GlassDialogClose className="ml-auto">{t('Close')}</GlassDialogClose>
         </div>
-      </AppDialogContent>
-    </AppDialog>
+      </GlassDialogContent>
+    </GlassDialog>
   )
 }

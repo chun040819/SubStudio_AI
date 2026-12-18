@@ -1,8 +1,8 @@
 import { api, type Job, type JobType } from '@/api'
 import { useState } from 'react'
 import { Diagnostic } from '@/components/Diagnostic'
-import { AppButton } from '@/components/AppButton'
-import { AppDialog, AppDialogClose, AppDialogContent, AppDialogFooter, AppDialogTitle, AppDialogTrigger } from '@/components/AppDialog'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
 import { type Message, useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
@@ -34,27 +34,27 @@ function Retry({ job, cueCount }: { job: Job; cueCount: number }) {
 
   if (!replacesCues) {
     return (
-      <AppButton size="sm" material="tinted" disabled={startingJob} onClick={() => void controlJob('retry')}>
+      <GlassButton size="sm" material="tinted" disabled={startingJob} onClick={() => void controlJob('retry')}>
         {t('Retry')}
-      </AppButton>
+      </GlassButton>
     )
   }
 
   return (
-    <AppDialog alert>
-      <AppDialogTrigger asChild disabled={startingJob}>
-        <AppButton size="sm" material="tinted" disabled={startingJob}>{t('Retry')}</AppButton>
-      </AppDialogTrigger>
-      <AppDialogContent>
-        <AppDialogTitle>
+    <GlassDialog alert>
+      <GlassDialogTrigger asChild disabled={startingJob}>
+        <GlassButton size="sm" material="tinted" disabled={startingJob}>{t('Retry')}</GlassButton>
+      </GlassDialogTrigger>
+      <GlassDialogContent>
+        <GlassDialogTitle>
           {t('Retry Generate and replace all {count} existing Cues, including your edits?', { count: cueCount })}
-        </AppDialogTitle>
-        <AppDialogFooter>
-          <AppDialogClose>{t('Cancel')}</AppDialogClose>
-          <AppDialogClose variant="destructive" onClick={() => void controlJob('retry')}>{t('Retry')}</AppDialogClose>
-        </AppDialogFooter>
-      </AppDialogContent>
-    </AppDialog>
+        </GlassDialogTitle>
+        <GlassDialogFooter>
+          <GlassDialogClose>{t('Cancel')}</GlassDialogClose>
+          <GlassDialogClose variant="destructive" onClick={() => void controlJob('retry')}>{t('Retry')}</GlassDialogClose>
+        </GlassDialogFooter>
+      </GlassDialogContent>
+    </GlassDialog>
   )
 }
 
@@ -113,15 +113,15 @@ export function JobStatus({ job, cueCount, global = false }: { job: Job; cueCoun
             {showProgress && (
               <div className="pointer-events-auto flex gap-2">
                 {!global && job.status === 'running' && (
-                  <AppButton size="sm" disabled={startingJob} onClick={() => void stop('pause')}>{t('Pause')}</AppButton>
+                  <GlassButton size="sm" disabled={startingJob} onClick={() => void stop('pause')}>{t('Pause')}</GlassButton>
                 )}
                 {!global && recoverable && job.params && (
-                  <AppButton size="sm" disabled={startingJob} onClick={() => void controlJob('resume')}>{t('Resume')}</AppButton>
+                  <GlassButton size="sm" disabled={startingJob} onClick={() => void controlJob('resume')}>{t('Resume')}</GlassButton>
                 )}
-                <AppButton size="sm" disabled={startingJob || sending}
+                <GlassButton size="sm" disabled={startingJob || sending}
                   onClick={() => void stop(recoverable ? 'discard' : 'cancel')}>
                   {t(recoverable ? 'Discard job' : 'Cancel job')}
-                </AppButton>
+                </GlassButton>
               </div>
             )}
           </div>

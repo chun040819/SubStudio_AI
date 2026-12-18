@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { CheckField, TextField } from '@/components/fields'
 import { api, type FillerReport, type Project } from '@/api'
-import { AppButton } from '@/components/AppButton'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
 import type { useDrafts } from '@/lib/drafts'
 import { formatTime } from '@/lib/format'
 import { useI18n, type Message } from '@/lib/i18n'
@@ -77,7 +77,7 @@ export function FillerPanel({ project, drafts, locked }: {
             }}
           />
         </label>
-        <AppButton size="sm" disabled={disabled} onClick={() => void review(false)}>{t('Find fillers')}</AppButton>
+        <GlassButton size="sm" disabled={disabled} onClick={() => void review(false)}>{t('Find fillers')}</GlassButton>
       </div>
 
       {error && <p role="alert" className="text-destructive">{error}</p>}
@@ -111,9 +111,9 @@ export function FillerPanel({ project, drafts, locked }: {
               )
             })}
           </ul>
-          <AppButton className="self-start" size="sm" disabled={disabled || !selectedIds.length} onClick={() => void review(true)}>
+          <GlassButton className="self-start" size="sm" disabled={disabled || !selectedIds.length} onClick={() => void review(true)}>
             {t('Preview selected filler cuts')}
-          </AppButton>
+          </GlassButton>
         </>
       )}
 
@@ -137,9 +137,9 @@ export function FillerPanel({ project, drafts, locked }: {
             })}
             {impact.warnings.map((warning) => <li key={warning} className="text-muted-foreground">{t(timelineWarnings[warning])}</li>)}
           </ul>
-          <AppButton className="self-start" size="sm" material="tinted" disabled={disabled || staged} onClick={() => void stage()}>
+          <GlassButton className="self-start" size="sm" material="tinted" disabled={disabled || staged} onClick={() => void stage()}>
             {t('Stage as a new draft')}
-          </AppButton>
+          </GlassButton>
           {staged && <p role="status">{t('Staged. Review and commit it in Draft Edit Plans.')}</p>}
         </div>
       )}

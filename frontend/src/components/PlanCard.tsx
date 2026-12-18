@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { CheckField } from '@/components/fields'
 import type { PlanAction, PlanCut, PlanStep, PlanView } from '@/api'
-import { AppButton } from '@/components/AppButton'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { formatDuration } from '@/lib/format'
 import { type Message, useI18n } from '@/lib/i18n'
 
@@ -41,13 +41,13 @@ function Step({ step, index, open, busy, onAct }: {
       {open && step.state !== 'done' && (
         <p className="flex gap-2">
           {step.state === 'failed' && (
-            <AppButton size="sm" material="tinted" disabled={busy} onClick={() => onAct({ action: 'retry', stepId: step.id })}>
+            <GlassButton size="sm" material="tinted" disabled={busy} onClick={() => onAct({ action: 'retry', stepId: step.id })}>
               {t('Retry')}
-            </AppButton>
+            </GlassButton>
           )}
-          <AppButton size="sm" material="tinted" disabled={busy} onClick={() => onAct({ action: 'removeStep', stepId: step.id })}>
+          <GlassButton size="sm" material="tinted" disabled={busy} onClick={() => onAct({ action: 'removeStep', stepId: step.id })}>
             {t('Remove step')}
-          </AppButton>
+          </GlassButton>
         </p>
       )}
     </li>
@@ -89,7 +89,7 @@ export function PlanCard({ plan, available, busy, onAct, revisionId, draftId }: 
       {plan.pause && (
         <div role="status" className="space-y-1">
           <p>{t('Paused: {reason}', { reason: plan.pause.message })}</p>
-          <AppButton size="sm" material="tinted" disabled={busy} onClick={() => onAct({ action: 'resume' })}>{t('Resume')}</AppButton>
+          <GlassButton size="sm" material="tinted" disabled={busy} onClick={() => onAct({ action: 'resume' })}>{t('Resume')}</GlassButton>
         </div>
       )}
       {plan.cuts && (
@@ -124,9 +124,9 @@ export function PlanCard({ plan, available, busy, onAct, revisionId, draftId }: 
             ))}
           </ul>
           {changed && (
-            <AppButton size="sm" material="tinted" disabled={busy} onClick={() => onAct({ action: 'select', cutIds: [...chosen] })}>
+            <GlassButton size="sm" material="tinted" disabled={busy} onClick={() => onAct({ action: 'select', cutIds: [...chosen] })}>
               {t('Apply cuts')}
-            </AppButton>
+            </GlassButton>
           )}
         </div>
       )}
@@ -138,18 +138,18 @@ export function PlanCard({ plan, available, busy, onAct, revisionId, draftId }: 
       {open && (
         <div className="flex flex-wrap gap-2">
           {plan.stale ? (
-            <AppButton size="sm" material="tinted" disabled={busy} onClick={() => onAct({ action: 'revalidate', revisionId })}>
+            <GlassButton size="sm" material="tinted" disabled={busy} onClick={() => onAct({ action: 'revalidate', revisionId })}>
               {t('Revalidate plan')}
-            </AppButton>
+            </GlassButton>
           ) : plan.status === 'ready' && plan.digest && (
-            <AppButton
+            <GlassButton
               size="sm" material="tinted" disabled={busy || !available || changed || blocked.length > 0}
               onClick={() => onAct({ action: 'commit', digest: plan.digest ?? '', draftId })}
             >
               {t('Apply plan')}
-            </AppButton>
+            </GlassButton>
           )}
-          <AppButton size="sm" material="tinted" disabled={busy} onClick={() => onAct({ action: 'discard' })}>{t('Discard plan')}</AppButton>
+          <GlassButton size="sm" material="tinted" disabled={busy} onClick={() => onAct({ action: 'discard' })}>{t('Discard plan')}</GlassButton>
         </div>
       )}
     </section>

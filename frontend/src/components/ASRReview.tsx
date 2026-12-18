@@ -2,10 +2,10 @@ import { useConfirm } from '@/components/Confirm'
 import { useEffect, useState } from 'react'
 import { CheckField, SelectField } from '@/components/fields'
 import { api, type ASRApply, type ASRComparison, type ASRRun, type Cue, type Project } from '@/api'
-import { AppButton } from '@/components/AppButton'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
 import {
-  AppDialog, AppDialogClose, AppDialogContent, AppDialogTitle, AppDialogTrigger,
-} from '@/components/AppDialog'
+  GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogTitle, GlassDialogTrigger,
+} from '@/components/liquid-glass/glass-dialog'
 import { formatTime } from '@/lib/format'
 import { type Message, useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
@@ -165,10 +165,10 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
                       </span>
                     )}
                     {canApply && group.kind !== 'unchanged' && (
-                      <AppButton size="sm" className="ml-auto" onClick={() => void (async () => {
+                      <GlassButton size="sm" className="ml-auto" onClick={() => void (async () => {
                         if (group.protected && !(await confirm(t('Replace this group of protected Cues?')))) return
                         void submit({ mode: 'selected', groups: [group.id], confirmed: group.protected })
-                      })()}>{t('Apply change')}</AppButton>
+                      })()}>{t('Apply change')}</GlassButton>
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-3">
@@ -181,13 +181,13 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
           </div>
           {current && changed.length > 0 && (
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <AppButton size="sm" disabled={!canApply || selected.length === 0} onClick={() =>
-                void submit({ mode: 'batch', groups: selected })}>{t('Apply selected ({count})', { count: selected.length })}</AppButton>
-              <AppButton size="sm" disabled={!canApply} onClick={() => void (async () => {
+              <GlassButton size="sm" disabled={!canApply || selected.length === 0} onClick={() =>
+                void submit({ mode: 'batch', groups: selected })}>{t('Apply selected ({count})', { count: selected.length })}</GlassButton>
+              <GlassButton size="sm" disabled={!canApply} onClick={() => void (async () => {
                 if (await confirm(t('Replace all Cue differences, including protected edits and uncertain matches?'))) {
                   void submit({ mode: 'full', confirmed: true })
                 }
-              })()}>{t('Replace all Cues')}</AppButton>
+              })()}>{t('Replace all Cues')}</GlassButton>
             </div>
           )}
         </>
@@ -202,18 +202,18 @@ export function ASRReview({ project, locked }: { project: Project; locked: boole
   const [open, setOpen] = useState(false)
   if (!project.hasAsrRuns && !project.originalAsr && !project.cues) return null
   return (
-    <AppDialog open={open} onOpenChange={(next) => {
+    <GlassDialog open={open} onOpenChange={(next) => {
       if (next) void flush()
       setOpen(next)
     }}>
-      <AppDialogTrigger asChild disabled={locked}>
-        <AppButton size="sm" disabled={locked}>{t('Compare ASR Runs')}</AppButton>
-      </AppDialogTrigger>
-      <AppDialogContent className="max-h-[85dvh] w-[min(58rem,calc(100%-2rem))]! overflow-y-auto">
-        <AppDialogTitle>{t('Compare ASR Runs')}</AppDialogTitle>
+      <GlassDialogTrigger asChild disabled={locked}>
+        <GlassButton size="sm" disabled={locked}>{t('Compare ASR Runs')}</GlassButton>
+      </GlassDialogTrigger>
+      <GlassDialogContent className="max-h-[85dvh] w-[min(58rem,calc(100%-2rem))]! overflow-y-auto">
+        <GlassDialogTitle>{t('Compare ASR Runs')}</GlassDialogTitle>
         {open && <Review project={project} locked={locked} />}
-        <AppDialogClose className="self-end">{t('Close')}</AppDialogClose>
-      </AppDialogContent>
-    </AppDialog>
+        <GlassDialogClose className="self-end">{t('Close')}</GlassDialogClose>
+      </GlassDialogContent>
+    </GlassDialog>
   )
 }

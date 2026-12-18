@@ -3,8 +3,8 @@ import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type Candidate, type CandidateGrade, type CandidateSource, type CandidateType, type Project } from '@/api'
 import { CueDiff } from '@/components/PolishControl'
 import { Diagnostic } from '@/components/Diagnostic'
-import { AppButton } from '@/components/AppButton'
-import { AppDialog, AppDialogClose, AppDialogContent, AppDialogFooter, AppDialogTitle, AppDialogTrigger } from '@/components/AppDialog'
+import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
 import { formatDuration } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
@@ -104,7 +104,7 @@ function Row({
           />
         )}
         {(candidate.status === 'pending' || candidate.status === 'inspect') && (
-          <AppButton size="sm" disabled={locked} onClick={onReject}>{t('Reject')}</AppButton>
+          <GlassButton size="sm" disabled={locked} onClick={onReject}>{t('Reject')}</GlassButton>
         )}
       </div>
     </li>
@@ -165,20 +165,20 @@ export function CorrectionReview({ project, locked, cueIds }: {
 
   const total = items.filter((c) => c.status !== 'blocked').length
   return (
-    <AppDialog open={open} onOpenChange={setOpen}>
-      <AppDialogTrigger asChild disabled={locked}>
-        <AppButton size="sm" material="tinted" disabled={locked}>
+    <GlassDialog open={open} onOpenChange={setOpen}>
+      <GlassDialogTrigger asChild disabled={locked}>
+        <GlassButton size="sm" material="tinted" disabled={locked}>
           {open || total > 0 ? t('Corrections ({count})', { count: total }) : t('Correction review')}
-        </AppButton>
-      </AppDialogTrigger>
-      <AppDialogContent className="w-[min(46rem,calc(100%-2rem))]! max-h-[85dvh] overflow-auto">
-        <AppDialogTitle>{t('Correction suggestions')}</AppDialogTitle>
+        </GlassButton>
+      </GlassDialogTrigger>
+      <GlassDialogContent className="w-[min(46rem,calc(100%-2rem))]! max-h-[85dvh] overflow-auto">
+        <GlassDialogTitle>{t('Correction suggestions')}</GlassDialogTitle>
         <p className="text-muted-foreground text-xs">
           {t('Corrections come from video and Glossary evidence, separate from AI Polish. Nothing changes until you confirm.')}
         </p>
         {cueIds && (
-          <AppButton size="sm" material="tinted" disabled={locked || !cueIds.length}
-            onClick={() => void findCorrections(cueIds)}>{t('Find corrections in selected Cues')}</AppButton>
+          <GlassButton size="sm" material="tinted" disabled={locked || !cueIds.length}
+            onClick={() => void findCorrections(cueIds)}>{t('Find corrections in selected Cues')}</GlassButton>
         )}
         <div className="flex flex-wrap items-end gap-2 text-xs">
           <SelectField label={t('Grade')} className="w-40" value={grade} onChange={(value) => setGrade(value as CandidateGrade | '')}
@@ -194,25 +194,25 @@ export function CorrectionReview({ project, locked, cueIds }: {
         </div>
         {(error || loadError) && <Diagnostic detail={(error ?? loadError)!} />}
         <div className="flex flex-wrap items-center gap-2">
-          <AppButton
+          <GlassButton
             size="sm" disabled={locked || selectable.length === 0}
             onClick={() => setSelected(new Set(selectable.map((c) => c.id)))}
           >
             {t('Select all acceptable')}
-          </AppButton>
-          <AppButton size="sm" disabled={locked || chosen.length === 0} onClick={() => void run('reject', chosen)}>
+          </GlassButton>
+          <GlassButton size="sm" disabled={locked || chosen.length === 0} onClick={() => void run('reject', chosen)}>
             {t('Reject selected ({count})', { count: chosen.length })}
-          </AppButton>
-          <AppButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked || chosen.length === 0} onClick={() => setConfirming(true)}>
+          </GlassButton>
+          <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked || chosen.length === 0} onClick={() => setConfirming(true)}>
             {t('Accept selected ({count})', { count: chosen.length })}
-          </AppButton>
+          </GlassButton>
         </div>
         {confirming && chosen.length > 0 && (
           <div role="alertdialog" className="bg-muted flex flex-wrap items-center justify-between gap-2 rounded p-2 text-sm">
             <span>{t('Apply {count} corrections to the Cues? Unselected Cues stay unchanged. One Undo reverts them all.', { count: chosen.length })}</span>
-            <AppButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked} onClick={() => void run('accept', chosen)}>
+            <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked} onClick={() => void run('accept', chosen)}>
               {t('Confirm {count}', { count: chosen.length })}
-            </AppButton>
+            </GlassButton>
           </div>
         )}
         {items.length === 0 && <p role="status" className="text-muted-foreground text-sm">{t('No corrections match.')}</p>}
@@ -240,10 +240,10 @@ export function CorrectionReview({ project, locked, cueIds }: {
             />
           ))}
         </ul>
-        <AppDialogFooter>
-          <AppDialogClose>{t('Close')}</AppDialogClose>
-        </AppDialogFooter>
-      </AppDialogContent>
-    </AppDialog>
+        <GlassDialogFooter>
+          <GlassDialogClose>{t('Close')}</GlassDialogClose>
+        </GlassDialogFooter>
+      </GlassDialogContent>
+    </GlassDialog>
   )
 }

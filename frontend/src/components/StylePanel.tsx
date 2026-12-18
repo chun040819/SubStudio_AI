@@ -2,7 +2,7 @@ import { type Message, useI18n } from '@/lib/i18n'
 import type { ReactNode } from 'react'
 import type { Decoration, PresetName, Project, StyleCatalog, SubtitleStyle } from '@/api'
 import { CheckField, RangeSlider } from '@/components/fields'
-import { SegmentedTabs } from '@/components/SegmentedTabs'
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 import { useStore } from '@/store'
 
 const PRESET_LABELS: Record<PresetName, Message> = { shortform: 'Short-form', lecture: 'Lecture', cinema: 'Cinema' }
@@ -21,10 +21,10 @@ function Choice<T extends string>({
   return (
     <div className="flex flex-col gap-1">
       <span className="text-muted-foreground text-xs">{label}</span>
-      <SegmentedTabs
+      <GlassTabs
         aria-label={label}
         size="sm"
-        stretch
+        className="[&_[role=radio]]:flex-1 [&_[role=radio]]:px-2"
         value={value}
         options={options.map(([option, text]) => ({ value: option, label: text }))}
         // Re-picking the current option is not an edit, so the Preset stays.
@@ -113,10 +113,10 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
       <legend className="text-muted-foreground mb-2">{t('Subtitle Style')}</legend>
 
       <div className="flex flex-col gap-1">
-        <SegmentedTabs
+        <GlassTabs
           aria-label={t('Preset')}
           size="sm"
-          stretch
+          className="[&_[role=radio]]:flex-1 [&_[role=radio]]:px-2"
           value={style.preset}
           options={presetNames.map((name) => ({ value: name, label: t(PRESET_LABELS[name]) }))}
           onValueChange={(name) => {

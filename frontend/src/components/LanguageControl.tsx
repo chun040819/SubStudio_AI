@@ -1,4 +1,4 @@
-import { SegmentedTabs } from '@/components/SegmentedTabs'
+import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 import { setInterfaceLanguage, useI18n } from '@/lib/i18n'
 
 const languages = [
@@ -9,7 +9,7 @@ const languages = [
 export function LanguageControl() {
   const { language, t } = useI18n()
   return (
-    <SegmentedTabs
+    <GlassTabs
       aria-label={t('Interface language')}
       value={language}
       options={languages}
