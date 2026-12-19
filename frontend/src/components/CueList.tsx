@@ -1,8 +1,15 @@
 import { type Message, useI18n } from '@/lib/i18n'
 import { CheckField, TextField } from '@/components/fields'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Lock, LockOpen, Merge, MoreHorizontal, Plus, Redo2, RefreshCw, Scissors, Search, Timer, Trash2, Undo2 } from 'lucide-react'
 import { byStart, isNewCue, NEW_CUE_PREFIX, type Cue, type TargetLanguage } from '@/api'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
+import { Textarea } from '@/components/ui/textarea'
+import { formatTime } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import { player, usePlayheadValue } from '@/lib/player'
 import { useStore } from '@/store'
 
@@ -168,38 +175,66 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
     assistantText: (id, range) => latest.current.assistantText(id, range),
   }), [])
 
+  const [query, setQuery] = useState('')
+  const search = useDeferredValue(query.trim().toLocaleLowerCase())
+  const shown = useMemo(() => search
+    ? cues.filter((cue) => cue.text.toLocaleLowerCase().includes(search) || !!cue.translation?.toLocaleLowerCase().includes(search))
+    : cues, [cues, search])
+  const indexOf = useMemo(() => new Map(cues.map((cue, index) => [cue.id, index])), [cues])
+
   return (
-    <aside className="flex min-h-0 flex-col border-r text-sm">
-      <div className="flex items-center justify-between border-b px-4 py-2">
-        <span className="text-muted-foreground">{t(cues.length === 1 ? '{count} Cue' : '{count} Cues', { count: cues.length })}</span>
-        <GlassButton size="sm" material="tinted" disabled={locked} onClick={add}>
-          {t('Add at playhead')}
-        </GlassButton>
+    <aside className="bg-card flex min-h-0 flex-col border-r text-sm max-lg:max-h-[70dvh]">
+      <div className="flex items-center gap-1 border-b px-3 py-2">
+        <h2 className="font-semibold">{t('Subtitles')}</h2>
+        <Badge variant="secondary" className="tabular-nums">{cues.length}</Badge>
+        <span className="sr-only">{t(cues.length === 1 ? '{count} Cue' : '{count} Cues', { count: cues.length })}</span>
+        <div className="ml-auto flex items-center gap-0.5">
+          <Button variant="ghost" size="icon-sm" aria-label={t('Undo')} title={t('Undo')} disabled={locked || !canUndo} onClick={undo}><Undo2 /></Button>
+          <Button variant="ghost" size="icon-sm" aria-label={t('Redo')} title={t('Redo')} disabled={locked || !canRedo} onClick={redo}><Redo2 /></Button>
+          <Button size="sm" disabled={locked} onClick={add}>
+            <Plus data-icon="inline-start" />
+            {t('Add at playhead')}
+          </Button>
+        </div>
       </div>
-      <div className="flex gap-2 border-b px-4 py-2">
-        <GlassButton size="sm" material="tinted" disabled={locked || !canUndo} onClick={undo}>{t('Undo')}</GlassButton>
-        <GlassButton size="sm" material="tinted" disabled={locked || !canRedo} onClick={redo}>{t('Redo')}</GlassButton>
-      </div>
-      {locked && <p className="text-muted-foreground border-b p-4">{t('Locked while a Job is running.')}</p>}
+      {cues.length > 0 && (
+        <div className="relative border-b px-3 py-2">
+          <Search aria-hidden className="text-muted-foreground pointer-events-none absolute top-1/2 left-5 size-3.5 -translate-y-1/2" />
+          <TextField type="search" aria-label={t('Search Cues')} placeholder={t('Search Cues')} value={query}
+            onValueChange={setQuery} className="h-8 pl-7" />
+        </div>
+      )}
+      {locked && <p className="bg-muted text-muted-foreground border-b px-3 py-2 text-xs">{t('Locked while a Job is running.')}</p>}
       {cues.length === 0 ? (
-        <p className="text-muted-foreground p-4">{t('No Cues yet.')}</p>
+        <Empty className="flex-none">
+          <EmptyHeader>
+            <EmptyTitle>{t('No Cues yet.')}</EmptyTitle>
+            <EmptyDescription>{t('Generate Cues')}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : shown.length === 0 ? (
+        <p className="text-muted-foreground p-4 text-center">{t('No Cues match "{query}".', { query: query.trim() })}</p>
       ) : (
-        <ol inert={locked} className={`overflow-y-auto ${locked ? 'opacity-50' : ''}`}>
-          {cues.map((cue, index) => (
-            <CueRow
-              key={cue.id}
-              ref={cue.id === active ? activeRow : undefined}
-              cue={cue}
-              assistant={!!assistantSelection}
-              assistantSelected={assistantIds.has(cue.id)}
-              active={cue.id === active}
-              overlaps={overlaps.has(cue.id)}
-              targetLang={targetLang}
-              canSplit={splittableIds.has(cue.id)}
-              canMerge={index + 1 < cues.length}
-              actions={actions}
-            />
-          ))}
+        <ol inert={locked} className={cn('min-h-0 flex-1 overflow-y-auto', locked && 'opacity-50')}>
+          {shown.map((cue) => {
+            const index = indexOf.get(cue.id) ?? 0
+            return (
+              <CueRow
+                key={cue.id}
+                ref={cue.id === active ? activeRow : undefined}
+                cue={cue}
+                index={index}
+                assistant={!!assistantSelection}
+                assistantSelected={assistantIds.has(cue.id)}
+                active={cue.id === active}
+                overlaps={overlaps.has(cue.id)}
+                targetLang={targetLang}
+                canSplit={splittableIds.has(cue.id)}
+                canMerge={index + 1 < cues.length}
+                actions={actions}
+              />
+            )
+          })}
         </ol>
       )}
     </aside>
@@ -227,6 +262,8 @@ type RowProps = {
   assistantSelected: boolean
   ref?: React.Ref<HTMLLIElement>
   cue: Cue
+  /** Position in the whole list, shown as the Cue number. */
+  index: number
   active: boolean
   overlaps: boolean
   /** Absent until the Project has a target language; then the Cue can be re-translated. */
@@ -236,7 +273,7 @@ type RowProps = {
   actions: RowActions
 }
 
-const CueRow = memo(function CueRow({ ref, cue, active, overlaps, targetLang, canSplit, canMerge, actions, assistant, assistantSelected }: RowProps) {
+const CueRow = memo(function CueRow({ ref, cue, index, active, overlaps, targetLang, canSplit, canMerge, actions, assistant, assistantSelected }: RowProps) {
   const { t } = useI18n()
   const id = cue.id
   const onChange = (fields: Partial<Cue>) => actions.change(id, fields)
@@ -266,23 +303,48 @@ const CueRow = memo(function CueRow({ ref, cue, active, overlaps, targetLang, ca
     if (player.video) player.video.currentTime = cue.start
   }
 
+  const stop = (event: React.SyntheticEvent) => event.stopPropagation()
+  const canProtect = !!range && !isNewCue(cue)
+
   return (
     <li
       ref={ref}
       onClick={seek}
-      className={`flex flex-col gap-1 border-b px-4 py-2 ${active ? 'bg-accent' : ''}`}
+      aria-current={active || undefined}
+      className={cn('defer-row group/cue relative flex flex-col gap-1.5 border-b px-3 py-2.5 motion-safe:transition-colors',
+        active ? 'bg-accent/70 before:bg-primary before:absolute before:inset-y-0 before:left-0 before:w-0.5' : 'hover:bg-muted/50')}
     >
-      <div className="flex items-center gap-1 text-xs tabular-nums" onClick={(event) => event.stopPropagation()}>
+      <div className="flex items-center gap-1 text-xs tabular-nums" onClick={stop}>
         {onAssistantToggle && (
           <CheckField hideLabel checked={!!assistantSelected} onChange={() => onAssistantToggle()} label={t('Select Cue for Assistant')} />
         )}
+        <span className="text-muted-foreground w-7 shrink-0 font-medium">#{index + 1}</span>
         <TimeInput key={`s${cue.start}`} field="start" value={cue.start} onCommit={(v) => setTime('start', v)} />
+        <span aria-hidden className="text-muted-foreground">–</span>
         <TimeInput key={`e${cue.end}`} field="end" value={cue.end} onCommit={(v) => setTime('end', v)} />
-        <GlassButton size="sm" className="ml-auto" aria-label={t('Delete Cue')} onClick={onDelete}>
-          ✕
-        </GlassButton>
+        <div className="ml-auto flex items-center">
+          <Button variant="ghost" size="icon-xs" aria-label={t('Split at playhead')} title={t('Split at playhead')} disabled={!onSplit}
+            onClick={() => onSplit?.(selection.current?.text === cue.text ? selection.current?.cursor : undefined)}>
+            <Scissors />
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-xs" aria-label={t('More Cue actions')} title={t('More Cue actions')}><MoreHorizontal /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" onClick={stop}>
+              <DropdownMenuItem disabled={!onMerge} onSelect={() => onMerge?.()}><Merge />{t('Merge with next')}</DropdownMenuItem>
+              <DropdownMenuItem disabled={!canProtect} onSelect={() => range && onProtect({ ...range, text: cue.text })}><Lock />{t('Protect selection')}</DropdownMenuItem>
+              {onRetranslate && (
+                // A Cue the server has not given an ID yet cannot be asked for.
+                <DropdownMenuItem disabled={isNewCue(cue)} onSelect={onRetranslate}><RefreshCw />{t('Re-translate')}</DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={onDelete}><Trash2 />{t('Delete Cue')}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
-      <textarea
+      <Textarea
         aria-label={t('Cue text')}
         value={cue.text}
         rows={Math.max(1, cue.text.split('\n').length)}
@@ -295,20 +357,20 @@ const CueRow = memo(function CueRow({ ref, cue, active, overlaps, targetLang, ca
             ? { text: value, cursor: selectionStart }
             : null
         }}
-        className="bg-background w-full resize-none rounded border px-2 py-1"
+        className="bg-background min-h-0 resize-none px-2 py-1.5"
       />
       {range && onAssistantText && (
-        <GlassButton size="sm" className="self-start" onClick={(event) => {
+        <Button variant="outline" size="xs" className="self-start" onClick={(event) => {
           event.stopPropagation()
           onAssistantText({
             start: Array.from(cue.text.slice(0, range.start)).length,
             end: Array.from(cue.text.slice(0, range.end)).length,
             text: cue.text.slice(range.start, range.end),
           })
-        }}>{t('Use selected text as scope')}</GlassButton>
+        }}>{t('Use selected text as scope')}</Button>
       )}
       {(targetLang || cue.translation !== null) && (
-        <textarea
+        <Textarea
           aria-label={t('Translation')}
           placeholder={targetLang ? t('Translation ({language})', { language: targetLang }) : t('Translation')}
           value={translation}
@@ -316,60 +378,40 @@ const CueRow = memo(function CueRow({ ref, cue, active, overlaps, targetLang, ca
           // Marked as edited by hand on save; an emptied box removes the Translation.
           onChange={(event) => onChange({ translation: event.target.value || null })}
           onFocus={seek}
-          className="bg-background w-full resize-none rounded border px-2 py-1 text-amber-700 dark:text-amber-300"
+          className="bg-background text-info min-h-0 resize-none px-2 py-1.5"
         />
       )}
       {(cue.translationStale || (onRetranslate && cue.translation === null && cue.text.trim())) && (
-        <div className="flex items-center gap-2 text-xs" onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-center gap-2 text-xs" onClick={stop}>
           {cue.translationStale && (
-            <span role="status" className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">
+            <Badge role="status" variant="outline" className="border-warning/40 text-warning">
               {t('Stale Translation: the original changed')}
-            </span>
+            </Badge>
           )}
           {onRetranslate && (
-            <GlassButton
-              size="sm"
-              className="ml-auto"
-              // A Cue the server has not given an ID yet cannot be asked for.
-              disabled={isNewCue(cue)}
-              onClick={onRetranslate}
-            >
+            <Button variant="ghost" size="xs" className="ml-auto" disabled={isNewCue(cue)} onClick={onRetranslate}>
+              <RefreshCw data-icon="inline-start" />
               {t('Re-translate')}
-            </GlassButton>
+            </Button>
           )}
         </div>
       )}
-      <div className="flex flex-wrap gap-1" onClick={(event) => event.stopPropagation()}>
-        <GlassButton
-          size="sm"
-          disabled={!onSplit}
-          onClick={() => onSplit?.(selection.current?.text === cue.text ? selection.current?.cursor : undefined)}
-        >
-          {t('Split at playhead')}
-        </GlassButton>
-        <GlassButton size="sm" disabled={!onMerge} onClick={onMerge}>{t('Merge with next')}</GlassButton>
-        <GlassButton
-          size="sm"
-          disabled={!range || isNewCue(cue)}
-          onClick={() => range && onProtect({ ...range, text: cue.text })}
-        >
-          {t('Protect selection')}
-        </GlassButton>
-      </div>
       {cue.protectedRanges?.map((item) => (
-        <div key={item.id} className="flex items-center gap-2 text-xs" onClick={(event) => event.stopPropagation()}>
-          <span className={`rounded px-1.5 py-0.5 ${item.flagged ? 'bg-amber-100 text-amber-800' : 'bg-accent'}`}
+        <div key={item.id} className="flex items-center gap-2 text-xs" onClick={stop}>
+          <Badge variant="outline" className={cn(item.flagged && 'border-warning/40 text-warning')}
             title={item.flagged ? t('Changed ambiguously: not protected') : t('Protected text')}>
+            <Lock />
             {item.text}
-          </span>
-          {item.flagged && <span role="status" className="text-amber-700">{t('Changed ambiguously: not protected')}</span>}
-          <GlassButton size="sm" className="ml-auto" disabled={isNewCue(cue)} onClick={() => onUnlock(item.id)}>
+          </Badge>
+          {item.flagged && <span role="status" className="text-warning">{t('Changed ambiguously: not protected')}</span>}
+          <Button variant="ghost" size="xs" className="ml-auto" disabled={isNewCue(cue)} onClick={() => onUnlock(item.id)}>
+            <LockOpen data-icon="inline-start" />
             {t('Unlock')}
-          </GlassButton>
+          </Button>
         </div>
       ))}
       {timeError && <p className="text-destructive text-xs">{t(timeError)}</p>}
-      {overlaps && !timeError && <p className="text-xs text-amber-600">{t('Overlaps a neighbouring Cue')}</p>}
+      {overlaps && !timeError && <p className="text-warning text-xs">{t('Overlaps a neighbouring Cue')}</p>}
     </li>
   )
 })
@@ -384,9 +426,10 @@ function TimeInput({ field, value, onCommit }: { field: 'start' | 'end'; value: 
     setDraft(String(value))
   }
   return (
-    <span className="flex items-center gap-0.5">
+    <span className="flex items-center">
       <TextField
         aria-label={t(field === 'start' ? 'Start time (seconds)' : 'End time (seconds)')}
+        title={formatTime(value)}
         type="number"
         step="0.1"
         min="0"
@@ -394,16 +437,12 @@ function TimeInput({ field, value, onCommit }: { field: 'start' | 'end'; value: 
         onValueChange={(value) => setDraft(value)}
         onBlur={commit}
         onKeyDown={(event) => event.key === 'Enter' && commit()}
-        className="w-24"
+        className="h-7 w-[4.75rem] px-1.5 text-xs md:text-xs"
       />
-      <GlassButton
-        size="sm"
-        title={setToPlayhead}
-        aria-label={setToPlayhead}
-        onClick={() => onCommit(player.video?.currentTime ?? 0)}
-      >
-        ⏱
-      </GlassButton>
+      <Button variant="ghost" size="icon-xs" title={setToPlayhead} aria-label={setToPlayhead}
+        onClick={() => onCommit(player.video?.currentTime ?? 0)}>
+        <Timer />
+      </Button>
     </span>
   )
 }

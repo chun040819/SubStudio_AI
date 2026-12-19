@@ -8,17 +8,17 @@ SubStudio AI is a local subtitle studio for video creators, teachers, and studen
 
 ## Screenshots
 
-All interface controls use [Liquid Glass UI](https://liquidglass.onemorethink.dev) (WebGL2 glass buttons, tabs, selects, sliders, checkboxes, dialogs and accordions; see [ADR 0005](docs/adr/0005-use-liquid-glass-for-interface-controls.md)). The first three screenshots were taken from the Docker image with the public-domain demo clip and no API key.
+Interface controls use [shadcn/ui](https://ui.shadcn.com) (Radix); see [ADR 0018](docs/adr/0018-use-shadcn-for-interface-controls.md). The screenshots predate the redesign. The first three screenshots were taken from the Docker image with the public-domain demo clip and no API key.
 
 **Projects.** Import a video or reopen a saved Project.
 
 ![Home screen with the upload area and a saved Project](images/home.png)
 
-**Generate.** Choose the speech language from a glass select that opens inside the dialog.
+**Generate.** Choose the speech language from a select that opens inside the dialog.
 
-![The Regenerate ASR dialog with the source-language glass select open](images/generate.png)
+![The Regenerate ASR dialog with the source-language select open](images/generate.png)
 
-**Edit.** Edit Cues and timing beside the preview, and style captions with glass tabs, sliders and checkboxes.
+**Edit.** Edit Cues and timing beside the preview, and style captions with tabs, sliders and checkboxes.
 
 ![Cue editor, preview, timeline and subtitle style controls](images/bilingual-editor.png)
 
@@ -48,7 +48,7 @@ FastAPI stores each Project on disk and runs one background Job at a time. FFmpe
 | Backend | Python 3.12, FastAPI, uv |
 | Speech recognition | NKUST iAI `Asr` (Whisper large-v3-turbo), via the OpenAI-compatible API |
 | Translation and AI Polish | NKUST iAI `Furen-std`, with structured responses keyed by Cue ID |
-| Interface | TypeScript, React, Vite, Zustand, Tailwind CSS, Liquid Glass UI (UI SDK) |
+| Interface | TypeScript, React, Vite, Zustand, Tailwind CSS, shadcn/ui |
 | Media and text | FFmpeg, ffprobe, libass, OpenCC `s2twp`, Noto Sans TC and Noto Serif TC |
 | Runtime | Single-user local app, packaged as one Docker container with an optional macOS development setup |
 
@@ -125,7 +125,7 @@ The latest recorded results, versions, failures, and unsupported checks are in [
 
 ## 7. References and credits
 
-- [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass) (MIT) and [UI SDK](https://www.npmjs.com/package/@ui-sdk/react) provide the interface controls.
+- [shadcn/ui](https://ui.shadcn.com) (MIT) and Radix UI provide the interface controls.
 - [Course term project guide](https://github.com/dr-chenglung/term-project-guide), [Whisper paper](https://arxiv.org/abs/2212.04356), and [NKUST iAI gateway](https://www.iai.nkust.edu.tw/aihub/).
 - [FFmpeg filters](https://ffmpeg.org/ffmpeg-filters.html#subtitles), [libass](https://github.com/libass/libass), and [OpenCC](https://github.com/BYVoid/OpenCC).
 - Noto Sans TC and Noto Serif TC ship under the [SIL Open Font License](backend/fonts/OFL.txt).

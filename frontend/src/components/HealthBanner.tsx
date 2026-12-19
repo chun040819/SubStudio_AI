@@ -1,5 +1,7 @@
+import { TriangleAlert } from 'lucide-react'
+
 import { Diagnostic } from '@/components/Diagnostic'
-import { GlassCard } from '@/components/liquid-glass/glass-card'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
@@ -9,16 +11,17 @@ export function HealthBanner() {
   if (!health || (health.ffmpeg.ok && health.apiKey.ok)) return null
 
   return (
-    <GlassCard role="alert" tint={0.9} className="m-2 space-y-2 p-3 text-sm">
-      <p className="text-destructive font-medium">{t('Setup problem')}</p>
-      <div className="space-y-2">
+    <Alert variant="destructive" className="rounded-none border-x-0 border-t-0">
+      <TriangleAlert />
+      <AlertTitle>{t('Setup problem')}</AlertTitle>
+      <AlertDescription className="grid gap-2">
         {!health.ffmpeg.ok && (
           <Diagnostic detail={health.ffmpeg.message} fallback="Check the FFmpeg installation and subtitle support." announce={false} />
         )}
         {!health.apiKey.ok && (
           <Diagnostic detail={health.apiKey.message} fallback="Check the iAI API key configuration." announce={false} />
         )}
-      </div>
-    </GlassCard>
+      </AlertDescription>
+    </Alert>
   )
 }

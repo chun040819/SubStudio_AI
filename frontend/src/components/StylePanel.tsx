@@ -2,7 +2,8 @@ import { type Message, useI18n } from '@/lib/i18n'
 import type { ReactNode } from 'react'
 import type { Decoration, PresetName, Project, StyleCatalog, SubtitleStyle } from '@/api'
 import { CheckField, RangeSlider } from '@/components/fields'
-import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
+import { Separator } from '@/components/ui/separator'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useStore } from '@/store'
 
 const PRESET_LABELS: Record<PresetName, Message> = { shortform: 'Short-form', lecture: 'Lecture', cinema: 'Cinema' }
@@ -21,15 +22,21 @@ function Choice<T extends string>({
   return (
     <div className="flex flex-col gap-1">
       <span className="text-muted-foreground text-xs">{label}</span>
-      <GlassTabs
-        aria-label={label}
+      <ToggleGroup
+        type="single"
+        variant="outline"
         size="sm"
-        className="[&_[role=radio]]:flex-1 [&_[role=radio]]:px-2"
+        spacing={0}
+        aria-label={label}
         value={value}
-        options={options.map(([option, text]) => ({ value: option, label: text }))}
+        className="w-full"
         // Re-picking the current option is not an edit, so the Preset stays.
-        onValueChange={(option) => option !== value && onChange(option)}
-      />
+        onValueChange={(option) => option && option !== value && onChange(option as T)}
+      >
+        {options.map(([option, text]) => (
+          <ToggleGroupItem key={option} value={option} className="min-w-0 flex-1 truncate">{text}</ToggleGroupItem>
+        ))}
+      </ToggleGroup>
     </div>
   )
 }
@@ -58,7 +65,6 @@ function Slider({
     <div className={`group-disabled:pointer-events-none group-disabled:opacity-50 ${disabled ? 'pointer-events-none opacity-50' : ''}`}>
       <RangeSlider
         label={`${label} (${unit})`}
-        size="sm"
         value={value}
         min={min}
         max={max}
@@ -71,22 +77,25 @@ function Slider({
 
 function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   return (
-    <label className="flex items-center justify-between text-xs">
+    <label className="flex items-center justify-between gap-2 text-xs">
       <span className="text-muted-foreground">{label}</span>
-      <input
-        type="color"
-        value={value.toLowerCase()}
-        onChange={(event) => onChange(event.target.value)}
-        className="h-6 w-10 cursor-pointer rounded border bg-transparent"
-      />
+      <span className="flex items-center gap-2">
+        <span className="text-muted-foreground font-mono uppercase">{value}</span>
+        <input
+          type="color"
+          value={value.toLowerCase()}
+          onChange={(event) => onChange(event.target.value)}
+          className="border-input size-7 cursor-pointer rounded-md border bg-transparent p-0.5 disabled:cursor-not-allowed disabled:opacity-50"
+        />
+      </span>
     </label>
   )
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-2">
-      <h3 className="text-muted-foreground text-xs font-medium">{title}</h3>
+    <section className="flex flex-col gap-3">
+      <h4 className="text-muted-foreground text-xs font-medium tracking-wide uppercase">{title}</h4>
       {children}
     </section>
   )
@@ -109,22 +118,33 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
   const { decoration } = style
 
   return (
-    <fieldset disabled={locked} className="group flex flex-col gap-5 text-sm">
-      <legend className="text-muted-foreground mb-2">{t('Subtitle Style')}</legend>
+    <fieldset disabled={locked} aria-label={t('Subtitle Style')} className="group flex min-w-0 flex-col gap-5">
+      <div className="flex flex-col gap-0.5">
+        <h3 className="text-sm font-semibold">{t('Subtitle Style')}</h3>
+        <p className="text-muted-foreground text-xs">{t('Every change shows in the preview at once.')}</p>
+      </div>
 
-      <div className="flex flex-col gap-1">
-        <GlassTabs
-          aria-label={t('Preset')}
+      <div className="flex flex-col gap-1.5">
+        <ToggleGroup
+          type="single"
+          variant="outline"
           size="sm"
-          className="[&_[role=radio]]:flex-1 [&_[role=radio]]:px-2"
+          spacing={0}
+          aria-label={t('Preset')}
           value={style.preset}
-          options={presetNames.map((name) => ({ value: name, label: t(PRESET_LABELS[name]) }))}
+          className="w-full"
           onValueChange={(name) => {
-            if (presets && name !== 'custom' && presets[name as PresetName]) edit({ style: structuredClone(presets[name as PresetName]) })
+            if (presets && name && name !== 'custom' && presets[name as PresetName]) edit({ style: structuredClone(presets[name as PresetName]) })
           }}
-        />
+        >
+          {presetNames.map((name) => (
+            <ToggleGroupItem key={name} value={name} className="flex-1">{t(PRESET_LABELS[name])}</ToggleGroupItem>
+          ))}
+        </ToggleGroup>
         {style.preset === 'custom' && <p className="text-muted-foreground text-xs">{t('Custom — pick a Preset to start over.')}</p>}
       </div>
+
+      <Separator />
 
       <Section title={t('Text')}>
         <Choice

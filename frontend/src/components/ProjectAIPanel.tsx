@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { RefreshCw } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { CheckField, SelectField } from '@/components/fields'
 import { Disclosure } from '@/components/Disclosure'
 import { api, type AIDataType, type DiagnosticUsage, type Project, type ProjectAI } from '@/api'
@@ -37,7 +38,7 @@ export function UsageMetrics({ entry }: { entry: DiagnosticUsage }) {
   const { t, language } = useI18n()
   const number = new Intl.NumberFormat(language, { maximumFractionDigits: 2 })
   return (
-    <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1">
+    <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 text-xs">
       {(Object.keys(METRICS) as (keyof typeof METRICS)[]).map((metric) => (
         <div key={metric} className="contents">
           <dt className="text-muted-foreground">{t(METRICS[metric])}</dt>
@@ -86,55 +87,63 @@ export function ProjectAIPanel({ project }: { project: Project }) {
 
   const destination = data?.destinations.find((item) => item.id === destinationId) ?? data?.destinations[0]
   return (
-    <Disclosure className="py-3" summary={t('AI permissions & usage')} onOpenChange={setOpen}>
-      {open && (
-        <div className="mt-3 space-y-3 text-xs">
-          {error && <Diagnostic detail={error} />}
-          {!data && !error && <p role="status">{t('Loading AI permissions…')}</p>}
-          {destination && (
-            <fieldset disabled={saving} className="min-w-0 space-y-2 rounded border p-2">
-              <legend className="px-1 font-medium">{t('Allowed to send from this project')}</legend>
-              <SelectField
-                label={t('AI destination')}
-                className="w-full"
-                value={destination.id}
-                onChange={setDestinationId}
-                options={data?.destinations.map((item) => ({ value: item.id, label: item.model })) ?? []}
-              />
-              <p className="break-all text-muted-foreground">{destination.endpoint}</p>
-              <p className="text-muted-foreground">
-                {destination.tasks.map((task) => t(TASKS[task as keyof typeof TASKS])).join(' · ')}
-              </p>
-              {(Object.keys(DATA_TYPES) as AIDataType[]).map((kind) => (
-                <CheckField
-                  key={kind}
-                  label={t(DATA_TYPES[kind])}
-                  checked={destination.grants.includes(kind)}
-                  disabled={saving}
-                  onChange={(checked) => void setGrant(destination.id, kind, checked)}
+    <section aria-label={t('AI permissions & usage')} className="flex flex-col gap-3">
+      <div className="flex flex-col gap-0.5">
+        <h3 className="text-sm font-semibold">{t('AI permissions & usage')}</h3>
+        <p className="text-muted-foreground text-xs">{t('Control what this Project may send to AI services.')}</p>
+      </div>
+      <Disclosure summary={t(open ? 'Hide details' : 'Show details')} onOpenChange={setOpen}>
+        {open && (
+          <div className="flex flex-col gap-3 pt-1 text-xs">
+            {error && <Diagnostic detail={error} />}
+            {!data && !error && <p role="status" className="text-muted-foreground">{t('Loading AI permissions…')}</p>}
+            {destination && (
+              <fieldset disabled={saving} className="flex min-w-0 flex-col gap-2">
+                <legend className="mb-2 text-xs font-medium">{t('Allowed to send from this project')}</legend>
+                <SelectField
+                  label={t('AI destination')}
+                  className="w-full"
+                  value={destination.id}
+                  onChange={setDestinationId}
+                  options={data?.destinations.map((item) => ({ value: item.id, label: item.model })) ?? []}
                 />
-              ))}
-            </fieldset>
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-medium">{t('AI usage by model')}</h3>
-            <GlassButton size="sm" disabled={saving} onClick={() => {
-              setError(undefined)
-              setReload(reload + 1)
-            }}>
-              {t('Refresh AI usage')}
-            </GlassButton>
-          </div>
-          {data?.usage.length === 0 && <p className="text-muted-foreground">{t('No AI usage yet')}</p>}
-          {data?.usage.map((entry) => (
-            <div key={entry.destinationId} className="space-y-1 border-t pt-2">
-              <h4 className="break-words font-medium">{entry.model}</h4>
-              <p className="break-all text-muted-foreground">{entry.endpoint}</p>
-              <UsageMetrics entry={entry} />
+                <p className="text-muted-foreground break-all">{destination.endpoint}</p>
+                <p className="text-muted-foreground">
+                  {destination.tasks.map((task) => t(TASKS[task as keyof typeof TASKS])).join(' · ')}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(Object.keys(DATA_TYPES) as AIDataType[]).map((kind) => (
+                    <CheckField
+                      key={kind}
+                      label={t(DATA_TYPES[kind])}
+                      checked={destination.grants.includes(kind)}
+                      disabled={saving}
+                      onChange={(checked) => void setGrant(destination.id, kind, checked)}
+                    />
+                  ))}
+                </div>
+              </fieldset>
+            )}
+            <div className="flex items-center justify-between gap-2 border-t pt-3">
+              <h4 className="font-medium">{t('AI usage by model')}</h4>
+              <Button variant="ghost" size="icon-sm" aria-label={t('Refresh AI usage')} title={t('Refresh AI usage')} disabled={saving} onClick={() => {
+                setError(undefined)
+                setReload(reload + 1)
+              }}>
+                <RefreshCw />
+              </Button>
             </div>
-          ))}
-        </div>
-      )}
-    </Disclosure>
+            {data?.usage.length === 0 && <p className="text-muted-foreground">{t('No AI usage yet')}</p>}
+            {data?.usage.map((entry) => (
+              <div key={entry.destinationId} className="flex flex-col gap-1 rounded-md border p-2">
+                <h5 className="font-medium break-words">{entry.model}</h5>
+                <p className="text-muted-foreground break-all">{entry.endpoint}</p>
+                <UsageMetrics entry={entry} />
+              </div>
+            ))}
+          </div>
+        )}
+      </Disclosure>
+    </section>
   )
 }

@@ -3,8 +3,12 @@ import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type Candidate, type CandidateGrade, type CandidateSource, type CandidateType, type Project } from '@/api'
 import { CueDiff } from '@/components/PolishControl'
 import { Diagnostic } from '@/components/Diagnostic'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
+import { SpellCheck } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
+} from '@/components/ui/dialog'
 import { formatDuration } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
@@ -73,7 +77,7 @@ function Row({
         : null
   const audio = `/api/projects/${projectId}/video#t=${candidate.cueStartUs / 1_000_000},${candidate.cueEndUs / 1_000_000}`
   return (
-    <li className="space-y-2 py-3">
+    <li className="defer-row space-y-2 py-3">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <CheckField
           hideLabel
@@ -82,10 +86,10 @@ function Row({
           disabled={locked || !acceptable(candidate)}
           onChange={onSelect}
         />
-        <span className="font-medium">{t(candidate.grade)}</span>
+        <Badge variant={candidate.grade === 'Strong' ? 'default' : 'secondary'}>{t(candidate.grade)}</Badge>
         <span className="text-muted-foreground">{t(candidate.type)}</span>
         <span className="text-muted-foreground tabular-nums">{formatDuration(candidate.cueStartUs / 1_000_000)}</span>
-        {note && <span role="status" className="text-destructive">{note}</span>}
+        {note && <span role="status" className="text-warning">{note}</span>}
       </div>
       {!candidate.stale && <CueDiff original={cueText} text={apply(cueText, candidate, replacement)} />}
       <ul className="text-muted-foreground list-disc space-y-0.5 pl-5 text-xs">
@@ -104,7 +108,7 @@ function Row({
           />
         )}
         {(candidate.status === 'pending' || candidate.status === 'inspect') && (
-          <GlassButton size="sm" disabled={locked} onClick={onReject}>{t('Reject')}</GlassButton>
+          <Button size="sm" variant="ghost" disabled={locked} onClick={onReject}>{t('Reject')}</Button>
         )}
       </div>
     </li>
@@ -165,54 +169,58 @@ export function CorrectionReview({ project, locked, cueIds }: {
 
   const total = items.filter((c) => c.status !== 'blocked').length
   return (
-    <GlassDialog open={open} onOpenChange={setOpen}>
-      <GlassDialogTrigger asChild disabled={locked}>
-        <GlassButton size="sm" material="tinted" disabled={locked}>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="ghost" disabled={locked}>
+          <SpellCheck />
           {open || total > 0 ? t('Corrections ({count})', { count: total }) : t('Correction review')}
-        </GlassButton>
-      </GlassDialogTrigger>
-      <GlassDialogContent className="w-[min(46rem,calc(100%-2rem))]! max-h-[85dvh] overflow-auto">
-        <GlassDialogTitle>{t('Correction suggestions')}</GlassDialogTitle>
-        <p className="text-muted-foreground text-xs">
-          {t('Corrections come from video and Glossary evidence, separate from AI Polish. Nothing changes until you confirm.')}
-        </p>
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>{t('Correction suggestions')}</DialogTitle>
+          <DialogDescription>
+            {t('Corrections come from video and Glossary evidence, separate from AI Polish. Nothing changes until you confirm.')}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="-mx-1 flex max-h-[70dvh] flex-col gap-4 overflow-y-auto px-1">
         {cueIds && (
-          <GlassButton size="sm" material="tinted" disabled={locked || !cueIds.length}
-            onClick={() => void findCorrections(cueIds)}>{t('Find corrections in selected Cues')}</GlassButton>
+          <Button size="sm" variant="secondary" className="self-start" disabled={locked || !cueIds.length}
+            onClick={() => void findCorrections(cueIds)}>{t('Find corrections in selected Cues')}</Button>
         )}
         <div className="flex flex-wrap items-end gap-2 text-xs">
           <SelectField label={t('Grade')} className="w-40" value={grade} onChange={(value) => setGrade(value as CandidateGrade | '')}
             options={[{ value: '', label: t('All') }, ...GRADES.map((g) => ({ value: g, label: t(g) }))]} />
           <SelectField label={t('Type')} className="w-40" value={type} onChange={(value) => setType(value as CandidateType | '')}
             options={[{ value: '', label: t('All') }, ...TYPES.map((k) => ({ value: k, label: t(k) }))]} />
-          <label className="grid gap-1">{t('From')}
+          <label className="grid gap-1.5 text-sm font-medium">{t('From')}
             <TextField className="w-24" inputMode="decimal" value={from} onValueChange={(value) => setFrom(value)} />
           </label>
-          <label className="grid gap-1">{t('To')}
+          <label className="grid gap-1.5 text-sm font-medium">{t('To')}
             <TextField className="w-24" inputMode="decimal" value={to} onValueChange={(value) => setTo(value)} />
           </label>
         </div>
         {(error || loadError) && <Diagnostic detail={(error ?? loadError)!} />}
         <div className="flex flex-wrap items-center gap-2">
-          <GlassButton
-            size="sm" disabled={locked || selectable.length === 0}
+          <Button
+            size="sm" variant="outline" disabled={locked || selectable.length === 0}
             onClick={() => setSelected(new Set(selectable.map((c) => c.id)))}
           >
             {t('Select all acceptable')}
-          </GlassButton>
-          <GlassButton size="sm" disabled={locked || chosen.length === 0} onClick={() => void run('reject', chosen)}>
+          </Button>
+          <Button size="sm" variant="outline" disabled={locked || chosen.length === 0} onClick={() => void run('reject', chosen)}>
             {t('Reject selected ({count})', { count: chosen.length })}
-          </GlassButton>
-          <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked || chosen.length === 0} onClick={() => setConfirming(true)}>
+          </Button>
+          <Button size="sm" disabled={locked || chosen.length === 0} onClick={() => setConfirming(true)}>
             {t('Accept selected ({count})', { count: chosen.length })}
-          </GlassButton>
+          </Button>
         </div>
         {confirming && chosen.length > 0 && (
-          <div role="alertdialog" className="bg-muted flex flex-wrap items-center justify-between gap-2 rounded p-2 text-sm">
+          <div role="alertdialog" className="bg-accent text-accent-foreground flex flex-wrap items-center justify-between gap-2 rounded-lg p-3 text-sm">
             <span>{t('Apply {count} corrections to the Cues? Unselected Cues stay unchanged. One Undo reverts them all.', { count: chosen.length })}</span>
-            <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked} onClick={() => void run('accept', chosen)}>
+            <Button size="sm" disabled={locked} onClick={() => void run('accept', chosen)}>
               {t('Confirm {count}', { count: chosen.length })}
-            </GlassButton>
+            </Button>
           </div>
         )}
         {items.length === 0 && <p role="status" className="text-muted-foreground text-sm">{t('No corrections match.')}</p>}
@@ -240,10 +248,11 @@ export function CorrectionReview({ project, locked, cueIds }: {
             />
           ))}
         </ul>
-        <GlassDialogFooter>
-          <GlassDialogClose>{t('Close')}</GlassDialogClose>
-        </GlassDialogFooter>
-      </GlassDialogContent>
-    </GlassDialog>
+        </div>
+        <DialogFooter>
+          <DialogClose asChild><Button variant="outline">{t('Close')}</Button></DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

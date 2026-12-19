@@ -1,8 +1,21 @@
 import { api, type Job, type JobType } from '@/api'
 import { useState } from 'react'
 import { Diagnostic } from '@/components/Diagnostic'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
+import { Pause, Play, RotateCcw, X } from 'lucide-react'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { Progress } from '@/components/ui/progress'
+import { Spinner } from '@/components/ui/spinner'
+import { cn } from '@/lib/utils'
 import { type Message, useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
@@ -34,27 +47,33 @@ function Retry({ job, cueCount }: { job: Job; cueCount: number }) {
 
   if (!replacesCues) {
     return (
-      <GlassButton size="sm" material="tinted" disabled={startingJob} onClick={() => void controlJob('retry')}>
+      <Button size="sm" disabled={startingJob} onClick={() => void controlJob('retry')}>
+        <RotateCcw data-icon="inline-start" />
         {t('Retry')}
-      </GlassButton>
+      </Button>
     )
   }
 
   return (
-    <GlassDialog alert>
-      <GlassDialogTrigger asChild disabled={startingJob}>
-        <GlassButton size="sm" material="tinted" disabled={startingJob}>{t('Retry')}</GlassButton>
-      </GlassDialogTrigger>
-      <GlassDialogContent>
-        <GlassDialogTitle>
-          {t('Retry Generate and replace all {count} existing Cues, including your edits?', { count: cueCount })}
-        </GlassDialogTitle>
-        <GlassDialogFooter>
-          <GlassDialogClose>{t('Cancel')}</GlassDialogClose>
-          <GlassDialogClose variant="destructive" onClick={() => void controlJob('retry')}>{t('Retry')}</GlassDialogClose>
-        </GlassDialogFooter>
-      </GlassDialogContent>
-    </GlassDialog>
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button size="sm" disabled={startingJob}>
+          <RotateCcw data-icon="inline-start" />
+          {t('Retry')}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {t('Retry Generate and replace all {count} existing Cues, including your edits?', { count: cueCount })}
+          </AlertDialogTitle>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={() => void controlJob('retry')}>{t('Retry')}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 
@@ -93,8 +112,9 @@ export function JobStatus({ job, cueCount, global = false }: { job: Job; cueCoun
   const fraction = showProgress ? job.message.match(/\((\d+\/\d+)(?: batches)?\)$/)?.[1] : undefined
 
   return (
-    <div className={global ? 'border-b bg-popover px-4 py-2 text-sm'
-      : 'bg-popover/95 text-popover-foreground pointer-events-none absolute inset-x-4 top-4 z-10 max-h-[80%] overflow-auto rounded-xl border p-3 text-sm has-[details[open]]:pointer-events-auto'}>
+    <div className={cn('text-sm', global
+      ? 'border-b bg-accent/60 px-4 py-2'
+      : 'bg-popover/95 text-popover-foreground pointer-events-none absolute inset-x-3 top-3 z-10 max-h-[80%] overflow-auto rounded-xl border p-3 shadow-lg backdrop-blur-sm has-[[data-state=open]]:pointer-events-auto')}>
       {controlError && <Diagnostic detail={controlError} />}
       {job.status === 'failed' ? (
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -104,28 +124,38 @@ export function JobStatus({ job, cueCount, global = false }: { job: Job; cueCoun
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p role="status">
-              {label}
-              {showProgress && job.draftName && ` · ${job.draftName}`}
-              {fraction && ` (${fraction})`}
-              {showProgress && ` — ${percent}%`}
+            <p role="status" className="flex min-w-0 items-center gap-2">
+              {job.status === 'running' && <Spinner className="text-primary shrink-0" />}
+              <span className="min-w-0">
+                {label}
+                {showProgress && job.draftName && ` · ${job.draftName}`}
+                {fraction && ` (${fraction})`}
+              </span>
+              {showProgress && <span className="text-muted-foreground tabular-nums">{percent}%</span>}
             </p>
             {showProgress && (
-              <div className="pointer-events-auto flex gap-2">
+              <div className="pointer-events-auto flex gap-1">
                 {!global && job.status === 'running' && (
-                  <GlassButton size="sm" disabled={startingJob} onClick={() => void stop('pause')}>{t('Pause')}</GlassButton>
+                  <Button size="sm" variant="ghost" disabled={startingJob} onClick={() => void stop('pause')}>
+                    <Pause data-icon="inline-start" />
+                    {t('Pause')}
+                  </Button>
                 )}
                 {!global && recoverable && job.params && (
-                  <GlassButton size="sm" disabled={startingJob} onClick={() => void controlJob('resume')}>{t('Resume')}</GlassButton>
+                  <Button size="sm" variant="outline" disabled={startingJob} onClick={() => void controlJob('resume')}>
+                    <Play data-icon="inline-start" />
+                    {t('Resume')}
+                  </Button>
                 )}
-                <GlassButton size="sm" disabled={startingJob || sending}
+                <Button size="sm" variant="ghost" disabled={startingJob || sending}
                   onClick={() => void stop(recoverable ? 'discard' : 'cancel')}>
+                  <X data-icon="inline-start" />
                   {t(recoverable ? 'Discard job' : 'Cancel job')}
-                </GlassButton>
+                </Button>
               </div>
             )}
           </div>
-          {showProgress && <progress aria-label={t(message)} className="mt-2 h-2 w-full" value={job.progress} max={1} />}
+          {showProgress && <Progress aria-label={t(message)} className="mt-2" value={percent} />}
         </>
       )}
     </div>

@@ -2,10 +2,12 @@ import { useConfirm } from '@/components/Confirm'
 import { useEffect, useState } from 'react'
 import { CheckField, SelectField } from '@/components/fields'
 import { api, type ASRApply, type ASRComparison, type ASRRun, type Cue, type Project } from '@/api'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { AudioLines } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import {
-  GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogTitle, GlassDialogTrigger,
-} from '@/components/liquid-glass/glass-dialog'
+  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
+} from '@/components/ui/dialog'
 import { formatTime } from '@/lib/format'
 import { type Message, useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
@@ -141,11 +143,11 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
           {groups.length > changed.length && (
             <CheckField checked={showUnchanged} onChange={setShowUnchanged} label={t('Show unchanged Cues')} />
           )}
-          <div className="grid min-h-0 gap-2 overflow-y-auto">
+          <div className="grid min-h-0 gap-2">
             {(showUnchanged ? groups : changed).map((group) => {
               const batchable = group.batchable
               return (
-                <article key={group.id} className="rounded-lg border bg-background/40 p-3">
+                <article key={group.id} className="defer-row rounded-lg border bg-card p-3">
                   <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
                     {canApply && batchable && group.kind !== 'unchanged' ? (
                       <CheckField
@@ -155,7 +157,7 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
                         label={t(labels[group.kind])}
                       />
                     ) : <span>{t(labels[group.kind])}</span>}
-                    {group.protected && <span className="text-destructive text-xs">{t('Protected Cues')}</span>}
+                    {group.protected && <Badge variant="outline" className="border-warning/40 text-warning">{t('Protected Cues')}</Badge>}
                     {group.kind !== 'unchanged' && group.before.some((cue) => cue.translation) &&
                       (group.before.length !== 1 || group.after.length !== 1 || group.before[0].text !== group.after[0].text) && (
                       <span className="text-muted-foreground text-xs">
@@ -165,10 +167,10 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
                       </span>
                     )}
                     {canApply && group.kind !== 'unchanged' && (
-                      <GlassButton size="sm" className="ml-auto" onClick={() => void (async () => {
+                      <Button size="sm" variant="outline" className="ml-auto" onClick={() => void (async () => {
                         if (group.protected && !(await confirm(t('Replace this group of protected Cues?')))) return
                         void submit({ mode: 'selected', groups: [group.id], confirmed: group.protected })
-                      })()}>{t('Apply change')}</GlassButton>
+                      })()}>{t('Apply change')}</Button>
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-3">
@@ -180,14 +182,14 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
             })}
           </div>
           {current && changed.length > 0 && (
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <GlassButton size="sm" disabled={!canApply || selected.length === 0} onClick={() =>
-                void submit({ mode: 'batch', groups: selected })}>{t('Apply selected ({count})', { count: selected.length })}</GlassButton>
-              <GlassButton size="sm" disabled={!canApply} onClick={() => void (async () => {
+            <div className="bg-background sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+              <Button size="sm" variant="outline" disabled={!canApply} onClick={() => void (async () => {
                 if (await confirm(t('Replace all Cue differences, including protected edits and uncertain matches?'))) {
                   void submit({ mode: 'full', confirmed: true })
                 }
-              })()}>{t('Replace all Cues')}</GlassButton>
+              })()}>{t('Replace all Cues')}</Button>
+              <Button size="sm" disabled={!canApply || selected.length === 0} onClick={() =>
+                void submit({ mode: 'batch', groups: selected })}>{t('Apply selected ({count})', { count: selected.length })}</Button>
             </div>
           )}
         </>
@@ -202,18 +204,25 @@ export function ASRReview({ project, locked }: { project: Project; locked: boole
   const [open, setOpen] = useState(false)
   if (!project.hasAsrRuns && !project.originalAsr && !project.cues) return null
   return (
-    <GlassDialog open={open} onOpenChange={(next) => {
+    <Dialog open={open} onOpenChange={(next) => {
       if (next) void flush()
       setOpen(next)
     }}>
-      <GlassDialogTrigger asChild disabled={locked}>
-        <GlassButton size="sm" disabled={locked}>{t('Compare ASR Runs')}</GlassButton>
-      </GlassDialogTrigger>
-      <GlassDialogContent className="max-h-[85dvh] w-[min(58rem,calc(100%-2rem))]! overflow-y-auto">
-        <GlassDialogTitle>{t('Compare ASR Runs')}</GlassDialogTitle>
-        {open && <Review project={project} locked={locked} />}
-        <GlassDialogClose className="self-end">{t('Close')}</GlassDialogClose>
-      </GlassDialogContent>
-    </GlassDialog>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="ghost" disabled={locked}><AudioLines />{t('Compare ASR Runs')}</Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-4xl">
+        <DialogHeader>
+          <DialogTitle>{t('Compare ASR Runs')}</DialogTitle>
+          <DialogDescription>{t('See how another transcription differs from your Cues and apply only the changes you want.')}</DialogDescription>
+        </DialogHeader>
+        <div className="-mx-1 flex max-h-[70dvh] flex-col gap-4 overflow-y-auto px-1">
+          {open && <Review project={project} locked={locked} />}
+        </div>
+        <DialogFooter>
+          <DialogClose asChild><Button variant="outline">{t('Close')}</Button></DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

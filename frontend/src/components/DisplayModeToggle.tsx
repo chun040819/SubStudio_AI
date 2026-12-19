@@ -1,5 +1,5 @@
 import type { DisplayMode, Project } from '@/api'
-import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { displayModeNames, untranslatedCount } from '@/lib/display'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
@@ -12,24 +12,34 @@ export function DisplayModeToggle({ project, locked }: { project: Project; locke
   const edit = useStore((s) => s.edit)
   const current = project.displayMode ?? 'original'
   return (
-    <fieldset disabled={locked} className="flex flex-col gap-2 text-sm">
-      <legend className="text-muted-foreground mb-2">{t('Display Mode')}</legend>
-      <GlassTabs
-        aria-label={t('Display Mode')}
+    <section aria-label={t('Display Mode')} className="flex flex-col gap-3">
+      <div className="flex flex-col gap-0.5">
+        <h3 className="text-sm font-semibold">{t('Display Mode')}</h3>
+        <p className="text-muted-foreground text-xs">{t('Which text the preview and subtitle files show.')}</p>
+      </div>
+      <ToggleGroup
+        type="single"
+        variant="outline"
         size="sm"
-        className="[&_[role=radio]]:flex-1 [&_[role=radio]]:px-2"
+        spacing={0}
+        aria-label={t('Display Mode')}
+        disabled={locked}
         value={current}
-        options={modes.map((value) => ({ value, label: t(displayModeNames[value]) }))}
+        className="w-full"
         onValueChange={(mode) => {
-          if (!locked && mode !== current) edit({ displayMode: mode })
+          if (!locked && mode && mode !== current) edit({ displayMode: mode as DisplayMode })
         }}
-      />
+      >
+        {modes.map((value) => (
+          <ToggleGroupItem key={value} value={value} className="flex-1">{t(displayModeNames[value])}</ToggleGroupItem>
+        ))}
+      </ToggleGroup>
       {current !== 'original' && !project.targetLang ? (
         <p className="text-muted-foreground text-xs">{t('No Translation yet; use Translate first.')}</p>
       ) : (
         <UntranslatedNote project={project} />
       )}
-    </fieldset>
+    </section>
   )
 }
 
@@ -46,5 +56,5 @@ export function UntranslatedNote({ project }: { project: Project }) {
     : count === 1
       ? '{count} Cue has no Translation and will show the original only.'
       : '{count} Cues have no Translation and will show the original only.'
-  return <p className="text-xs text-amber-400">{t(message, { count })}</p>
+  return <p className="text-warning text-xs">{t(message, { count })}</p>
 }

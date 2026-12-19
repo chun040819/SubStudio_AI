@@ -1,7 +1,10 @@
 import { useRef, useState } from 'react'
 import { CheckField, TextField } from '@/components/fields'
 import { api, type FillerReport, type Project } from '@/api'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { Search } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
 import type { useDrafts } from '@/lib/drafts'
 import { formatTime } from '@/lib/format'
 import { useI18n, type Message } from '@/lib/i18n'
@@ -59,13 +62,17 @@ export function FillerPanel({ project, drafts, locked }: {
   }
 
   return (
-    <section aria-label={t('Review filler cuts')} className="flex shrink-0 flex-col gap-2 rounded-lg border p-3 text-sm">
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-        <h3 className="self-center font-medium">{t('Review filler cuts')}</h3>
-        <label className="flex flex-wrap items-center gap-2">
-          {t('Custom filler terms (comma-separated)')}
+    <section aria-label={t('Review filler cuts')} className="flex flex-col gap-3">
+      <div className="flex flex-col gap-0.5">
+        <h3 className="text-sm font-semibold">{t('Review filler cuts')}</h3>
+        <p className="text-muted-foreground text-xs">{t('Find hesitation words such as "um" and cut them in a draft.')}</p>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="filler-terms" className="text-xs">{t('Custom filler terms (comma-separated)')}</Label>
+        <div className="flex gap-2">
           <TextField
-            className="w-full"
+            id="filler-terms"
+            className="min-w-0 flex-1"
             value={custom}
             disabled={disabled}
             onValueChange={(value) => {
@@ -76,20 +83,23 @@ export function FillerPanel({ project, drafts, locked }: {
               setError(null)
             }}
           />
-        </label>
-        <GlassButton size="sm" disabled={disabled} onClick={() => void review(false)}>{t('Find fillers')}</GlassButton>
+          <Button variant="outline" disabled={disabled} onClick={() => void review(false)}>
+            <Search />
+            {t('Find fillers')}
+          </Button>
+        </div>
       </div>
 
-      {error && <p role="alert" className="text-destructive">{error}</p>}
-      {report?.candidates.length === 0 && <p role="status">{t('No filler candidates')}</p>}
+      {error && <p role="alert" className="text-destructive text-xs">{error}</p>}
+      {report?.candidates.length === 0 && <p role="status" className="text-muted-foreground text-xs">{t('No filler candidates')}</p>}
       {report && report.candidates.length > 0 && (
         <>
-          <ul className="max-h-56 divide-y overflow-y-auto">
+          <ul className="max-h-64 divide-y overflow-y-auto rounded-md border text-xs">
             {report.candidates.map((item) => {
               const chars = Array.from(item.cueText)
               return (
-                <li key={item.id} className="py-1.5">
-                  <div className="flex flex-wrap items-center gap-x-3">
+                <li key={item.id} className="defer-row px-2 py-2 [contain-intrinsic-size:auto_none_auto_3rem]">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <CheckField
                       hideLabel
                       label={item.term}
@@ -102,24 +112,24 @@ export function FillerPanel({ project, drafts, locked }: {
                         setError(null)
                       }}
                     />
-                    {item.range && <span className="tabular-nums">{formatTime(item.range.startUs / US)} – {formatTime(item.range.endUs / US)}</span>}
-                    <span>{chars.slice(0, item.from).join('')}<mark>{item.term}</mark>{chars.slice(item.to).join('')}</span>
-                    {item.repeated && <span className="text-muted-foreground">{t('Repeated filler')}</span>}
-                    {item.reason && <span className="text-muted-foreground">{t(reasons[item.reason])}</span>}
+                    {item.range && <span className="text-muted-foreground tabular-nums">{formatTime(item.range.startUs / US)} – {formatTime(item.range.endUs / US)}</span>}
+                    <span className="min-w-0 basis-full">{chars.slice(0, item.from).join('')}<mark className="bg-warning/25 text-foreground rounded-sm px-0.5">{item.term}</mark>{chars.slice(item.to).join('')}</span>
+                    {item.repeated && <Badge variant="outline">{t('Repeated filler')}</Badge>}
+                    {item.reason && <Badge variant="outline" className="text-muted-foreground">{t(reasons[item.reason])}</Badge>}
                   </div>
                 </li>
               )
             })}
           </ul>
-          <GlassButton className="self-start" size="sm" disabled={disabled || !selectedIds.length} onClick={() => void review(true)}>
+          <Button className="self-start" variant="outline" size="sm" disabled={disabled || !selectedIds.length} onClick={() => void review(true)}>
             {t('Preview selected filler cuts')}
-          </GlassButton>
+          </Button>
         </>
       )}
 
       {impact && (
-        <div className="flex flex-col gap-2 border-t pt-2" aria-live="polite">
-          <p className="tabular-nums">
+        <div className="flex flex-col gap-2 border-t pt-3 text-xs" aria-live="polite">
+          <p className="font-medium tabular-nums">
             {t('Preview duration changes from {before} to {after} s', {
               before: (impact.beforeDurationUs / US).toFixed(3), after: (impact.afterDurationUs / US).toFixed(3),
             })}
@@ -137,10 +147,10 @@ export function FillerPanel({ project, drafts, locked }: {
             })}
             {impact.warnings.map((warning) => <li key={warning} className="text-muted-foreground">{t(timelineWarnings[warning])}</li>)}
           </ul>
-          <GlassButton className="self-start" size="sm" material="tinted" disabled={disabled || staged} onClick={() => void stage()}>
+          <Button className="self-start" size="sm" disabled={disabled || staged} onClick={() => void stage()}>
             {t('Stage as a new draft')}
-          </GlassButton>
-          {staged && <p role="status">{t('Staged. Review and commit it in Draft Edit Plans.')}</p>}
+          </Button>
+          {staged && <p role="status" className="text-success">{t('Staged. Review and commit it in Draft Edit Plans.')}</p>}
         </div>
       )}
     </section>
