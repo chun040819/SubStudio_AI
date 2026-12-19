@@ -1,8 +1,12 @@
 import { create } from 'zustand'
+import { messages as shell } from '@/lib/messages/shell'
+import { messages as toolbar } from '@/lib/messages/toolbar'
+import { messages as panels } from '@/lib/messages/panels'
+import { messages as assistant } from '@/lib/messages/assistant'
 
 export type InterfaceLanguage = 'en' | 'zh-TW'
 
-const taiwanese = {
+const base = {
   'Diagnostics': '診斷',
   'Check components, AI usage and local storage.': '查看元件狀態、AI 用量與本機儲存空間。',
   'Checking diagnostics…': '正在檢查系統狀態…',
@@ -593,6 +597,8 @@ const taiwanese = {
   'Draft: {name}': '草稿：{name}',
   'Committed Project only': '僅已提交的專案',
 } as const
+
+const taiwanese = { ...base, ...shell, ...toolbar, ...panels, ...assistant } as const
 
 export type Message = keyof typeof taiwanese
 

@@ -1,10 +1,26 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { api } from '@/api'
 import { JobStatus } from '@/components/JobStatus'
 import { HealthBanner } from '@/components/HealthBanner'
 import { Home } from '@/components/Home'
-import { Workspace } from '@/components/Workspace'
+import { Spinner } from '@/components/ui/spinner'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
+
+// The editor is most of the bundle; Home loads without it and fetches it while the user picks a video.
+const loadWorkspace = () => import('@/components/Workspace')
+const Workspace = lazy(() => loadWorkspace().then((module) => ({ default: module.Workspace })))
+
+function Loading() {
+  const { t } = useI18n()
+  return (
+    <div role="status" className="text-muted-foreground flex flex-1 items-center justify-center gap-2 text-sm">
+      <Spinner />
+      {t('Loading…')}
+    </div>
+  )
+}
 
 export default function App() {
   const current = useStore((s) => s.current)
@@ -41,6 +57,14 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    const idle = window.requestIdleCallback?.(() => void loadWorkspace()) ?? window.setTimeout(() => void loadWorkspace(), 1500)
+    return () => {
+      if (window.cancelIdleCallback) window.cancelIdleCallback(idle)
+      else window.clearTimeout(idle)
+    }
+  }, [])
+
+  useEffect(() => {
     void checkHealth()
     void loadStyles()
   }, [checkHealth, loadStyles])
@@ -57,12 +81,18 @@ export default function App() {
   }, [])
 
   return (
-    <div className="flex h-dvh flex-col">
-      <HealthBanner />
-      {activity && activity.projectId !== current?.id && (
-        <JobStatus job={activity.job} cueCount={0} global />
-      )}
-      {current ? <Workspace key={current.id} project={current} /> : <Home />}
-    </div>
+    <TooltipProvider delayDuration={300}>
+      <div className="flex h-dvh flex-col">
+        <HealthBanner />
+        {activity && activity.projectId !== current?.id && (
+          <JobStatus job={activity.job} cueCount={0} global />
+        )}
+        {current ? (
+          <Suspense fallback={<Loading />}>
+            <Workspace key={current.id} project={current} />
+          </Suspense>
+        ) : <Home />}
+      </div>
+    </TooltipProvider>
   )
 }

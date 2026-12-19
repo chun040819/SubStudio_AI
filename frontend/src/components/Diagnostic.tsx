@@ -1,4 +1,7 @@
-import { Disclosure } from '@/components/Disclosure'
+import { ChevronRight } from 'lucide-react'
+
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { cn } from '@/lib/utils'
 import { type Message, useI18n } from '@/lib/i18n'
 
 const knownDetails = new Map<string, Message>([
@@ -44,15 +47,21 @@ export function Diagnostic({ detail, summary, fallback = 'Something went wrong.'
   const { t } = useI18n()
   const known = detail ? describe(detail) : undefined
   return (
-    <div className={`min-w-0 text-sm ${className}`}>
+    <div className={cn('min-w-0 text-sm', className)}>
       <p role={announce ? 'alert' : undefined} className="text-destructive">
         {summary ?? t(known ?? fallback)}
         {summary && known && <span className="block">{t(known)}</span>}
       </p>
       {detail && known !== detail && (
-        <Disclosure className="pointer-events-auto mt-1 text-muted-foreground" summary={t('Technical details')}>
-          <p className="break-all whitespace-pre-wrap">{detail}</p>
-        </Disclosure>
+        <Collapsible className="group/details text-muted-foreground pointer-events-auto mt-1">
+          <CollapsibleTrigger className="hover:text-foreground inline-flex items-center gap-1 rounded text-xs">
+            <ChevronRight className="size-3.5 transition-transform group-data-[state=open]/details:rotate-90" />
+            {t('Technical details')}
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <pre className="bg-muted mt-1 max-h-40 overflow-auto rounded-md p-2 font-mono text-xs break-all whitespace-pre-wrap">{detail}</pre>
+          </CollapsibleContent>
+        </Collapsible>
       )}
     </div>
   )

@@ -2,11 +2,12 @@ import { useId, type ComponentProps, type ReactNode } from 'react'
 
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { cn } from '@/lib/utils'
 
-// Thin call-site adapters over shadcn controls: they only translate the app's
+// Labelled field compositions of shadcn controls: they only translate the app's
 // call shape (label text, option lists, plain-value callbacks).
 
 export function CheckField({ label, hideLabel, onChange, checked, disabled, name }: {
@@ -22,7 +23,7 @@ export function CheckField({ label, hideLabel, onChange, checked, disabled, name
   return (
     <span className="inline-flex items-center gap-2">
       <Checkbox id={id} name={name} checked={checked} disabled={disabled} onCheckedChange={(next) => onChange(next === true)} />
-      <label htmlFor={id} className={hideLabel ? 'sr-only' : 'text-sm'}>{label}</label>
+      <Label htmlFor={id} className={cn(hideLabel ? 'sr-only' : 'font-normal')}>{label}</Label>
     </span>
   )
 }
@@ -44,7 +45,7 @@ export function SelectField({ label, options, value, onChange, disabled, classNa
   const id = useId()
   return (
     <div className={cn('flex flex-col gap-1.5', className)}>
-      <label htmlFor={id} className="text-sm font-medium">{label}</label>
+      <Label htmlFor={id}>{label}</Label>
       <Select value={value === '' ? NONE : value} disabled={disabled} onValueChange={(next) => onChange(next === NONE ? '' : next)}>
         <SelectTrigger id={id} className="w-full">
           <SelectValue placeholder={placeholder} />
@@ -61,9 +62,7 @@ export function SelectField({ label, options, value, onChange, disabled, classNa
   )
 }
 
-export function TextField({ size: _size, clearable: _clearable, onValueChange, onChange, className, ...rest }: Omit<ComponentProps<typeof Input>, 'size'> & {
-  size?: 'sm' | 'md' | 'lg'
-  clearable?: boolean
+export function TextField({ onValueChange, onChange, className, ...rest }: ComponentProps<typeof Input> & {
   onValueChange?: (value: string) => void
 }) {
   return (
@@ -78,7 +77,7 @@ export function TextField({ size: _size, clearable: _clearable, onValueChange, o
   )
 }
 
-export function RangeSlider({ label, value = 0, onChange, min = 0, max = 100, step = 1, showValue = true, name, size: _size }: {
+export function RangeSlider({ label, value = 0, onChange, min = 0, max = 100, step = 1, showValue = true, name }: {
   label?: string
   value?: number
   onChange?: (value: number) => void
@@ -87,7 +86,6 @@ export function RangeSlider({ label, value = 0, onChange, min = 0, max = 100, st
   step?: number
   showValue?: boolean
   name?: string
-  size?: 'sm' | 'md' | 'lg' | 'xl'
 }) {
   return (
     <div className="flex flex-col gap-1.5">

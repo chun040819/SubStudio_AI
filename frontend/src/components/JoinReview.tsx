@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckField, TextField } from '@/components/fields'
 import { api, type CaptionOptions, type Join, type Project } from '@/api'
-import { AppButton } from '@/components/AppButton'
+import { Play } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import { formatTime } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
@@ -50,10 +52,10 @@ export function JoinReview({ project, captions }: { project: Project; captions: 
 
   return (
     <section aria-label={t('Join review')} className="flex flex-col gap-3 text-sm">
-      <h2 className="font-medium">{t('Join review')}</h2>
+      <h2 className="text-sm font-semibold">{t('Join review')}</h2>
       <div className="flex flex-wrap items-center gap-4">
         <CheckField checked={fades.enabled} onChange={(enabled) => setFades({ ...fades, enabled })} label={t('Audio fades at joins')} />
-        <label className="flex items-center gap-2">
+        <label className="flex items-center gap-2 text-sm">
           {t('Fade length (ms)')}
           <TextField
             type="number" min={1} max={100} step={1} value={String(fades.ms)} disabled={!fades.enabled}
@@ -67,17 +69,20 @@ export function JoinReview({ project, captions }: { project: Project; captions: 
       <ul className="flex flex-wrap gap-2">
         {joins.map((join) => (
           <li key={join.index}>
-            <AppButton size="sm" disabled={reviewing?.index === join.index && !reviewing.url && !reviewing.error} onClick={() => void review(join)}>
-              {t('Join at {time}', { time: formatTime(join.previewUs / US) })}
-            </AppButton>
+            <Button size="sm" variant={reviewing?.index === join.index ? 'secondary' : 'outline'}
+              disabled={reviewing?.index === join.index && !reviewing.url && !reviewing.error} onClick={() => void review(join)}>
+              <Play />{t('Join at {time}', { time: formatTime(join.previewUs / US) })}
+            </Button>
           </li>
         ))}
       </ul>
-      {reviewing && !reviewing.url && !reviewing.error && <span role="status">{t('Preparing proxy…')}</span>}
+      {reviewing && !reviewing.url && !reviewing.error && (
+        <span role="status" className="text-muted-foreground flex items-center gap-2"><Spinner />{t('Preparing proxy…')}</span>
+      )}
       {reviewing?.error && <span role="alert" className="text-destructive">{reviewing.error}</span>}
       {reviewing?.url && (
         <div className="flex flex-col gap-1">
-          <video src={reviewing.url} controls loop autoPlay className="max-h-64 w-fit rounded" />
+          <video src={reviewing.url} controls loop autoPlay className="bg-stage max-h-64 w-fit rounded-md" />
           <span className="text-muted-foreground text-xs">
             {t('Looping up to 2 s either side. This proxy uses the same cuts and captions as the exported video.')}
           </span>

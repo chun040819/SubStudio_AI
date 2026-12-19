@@ -1,11 +1,11 @@
 import { api, isRunning, type CaptionOptions, type Project } from '@/api'
 import { UntranslatedNote } from '@/components/DisplayModeToggle'
-import { AppButton } from '@/components/AppButton'
+import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useI18n } from '@/lib/i18n'
 import { displayModeNames } from '@/lib/display'
 import { useStore } from '@/store'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, Download } from 'lucide-react'
 
 const itemLayout = 'h-auto! min-h-10 py-2 whitespace-normal!'
 const formats = [
@@ -19,7 +19,7 @@ function download(href: string) {
   link.click()
 }
 
-/** Top-bar menu for the current Display Mode; the backend names each download `<project>.<lang>.<ext>`. */
+/** Toolbar menu for the current Display Mode; the backend names each download `<project>.<lang>.<ext>`. */
 export function ExportMenu({ project, captions }: { project: Project; captions: CaptionOptions }) {
   const { t } = useI18n()
   const flush = useStore((state) => state.flush)
@@ -29,7 +29,7 @@ export function ExportMenu({ project, captions }: { project: Project; captions: 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <AppButton size="sm" material="tinted" icon={<ChevronDown />} iconPosition="end">{t('Export')}</AppButton>
+        <Button size="sm"><Download />{t('Export')}<ChevronDown /></Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
         {formats.map(({ kind, label, warning }) => (

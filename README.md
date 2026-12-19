@@ -8,7 +8,7 @@ SubStudio AI is a local subtitle studio for video creators, teachers, and studen
 
 ## Screenshots
 
-Interface controls use [shadcn/ui](https://ui.shadcn.com) (Radix) after the WebGL Liquid Glass controls proved too slow to open selects and dialogs. The first three screenshots were taken from the Docker image with the public-domain demo clip and no API key.
+Interface controls use [shadcn/ui](https://ui.shadcn.com) (Radix); see [ADR 0018](docs/adr/0018-use-shadcn-for-interface-controls.md). The screenshots predate the redesign. The first three screenshots were taken from the Docker image with the public-domain demo clip and no API key.
 
 **Projects.** Import a video or reopen a saved Project.
 

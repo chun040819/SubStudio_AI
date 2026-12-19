@@ -1,8 +1,10 @@
 import { useState } from 'react'
-import { AppButton } from '@/components/AppButton'
+import { Activity, Download, RefreshCw } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Disclosure } from '@/components/Disclosure'
 import { api, type CleanupPreview, type DiagnosticReport } from '@/api'
-import { AppDialog, AppDialogClose, AppDialogContent, AppDialogDescription, AppDialogTitle, AppDialogTrigger } from '@/components/AppDialog'
 import { UsageMetrics } from '@/components/ProjectAIPanel'
 import { useI18n } from '@/lib/i18n'
 
@@ -68,15 +70,19 @@ export function DiagnosticsPanel() {
   }
 
   return (
-    <AppDialog onOpenChange={(open) => { if (open && !busy) void refresh() }}>
-      <AppDialogTrigger size='sm'>{t('Diagnostics')}</AppDialogTrigger>
-      <AppDialogContent className='!w-[min(36rem,calc(100%-2rem))] !max-w-none'>
-        <AppDialogTitle>{t('Diagnostics')}</AppDialogTitle>
-        <AppDialogDescription>{t('Check components, AI usage and local storage.')}</AppDialogDescription>
-        <div className='min-h-0 space-y-4 overflow-y-auto overscroll-contain pr-2 text-sm'>
-          {busy && <p role='status'>{t('Checking diagnostics…')}</p>}
+    <Dialog onOpenChange={(open) => { if (open && !busy) void refresh() }}>
+      <DialogTrigger asChild>
+        <Button variant='ghost' size='sm'><Activity />{t('Diagnostics')}</Button>
+      </DialogTrigger>
+      <DialogContent className='flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-xl'>
+        <DialogHeader>
+          <DialogTitle>{t('Diagnostics')}</DialogTitle>
+          <DialogDescription>{t('Check components, AI usage and local storage.')}</DialogDescription>
+        </DialogHeader>
+        <div className='-mx-1 min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-1 text-sm'>
+          {busy && <p role='status' className='text-muted-foreground'>{t('Checking diagnostics…')}</p>}
           {error && <p className='text-destructive' role='alert'>{error}</p>}
-          {feedback && <p role='status'>{feedback}</p>}
+          {feedback && <p role='status' className='text-success'>{feedback}</p>}
           {report && (
             <>
               <section className='space-y-2'>
@@ -87,17 +93,20 @@ export function DiagnosticsPanel() {
                     [t('VAD (silence detection)'), report.components.vad], [t('AI provider'), report.provider.ok],
                   ] as const).map(([label, ok]) => (
                     <div key={label} className='contents'>
-                      <dt>{label}</dt><dd>{t(ok ? 'Available' : 'Unavailable')}</dd>
+                      <dt className='text-muted-foreground'>{label}</dt>
+                      <dd className='text-right'>
+                        <Badge variant='outline' className={ok ? 'text-success' : 'text-destructive'}>{t(ok ? 'Available' : 'Unavailable')}</Badge>
+                      </dd>
                     </div>
                   ))}
-                  <dt>{t('Alignment')}</dt><dd>{t(ALIGNMENT[report.components.alignment])}</dd>
-                  <dt>{t('Schema version')}</dt><dd>{report.schemaVersion}</dd>
+                  <dt className='text-muted-foreground'>{t('Alignment')}</dt><dd className='text-right'>{t(ALIGNMENT[report.components.alignment])}</dd>
+                  <dt className='text-muted-foreground'>{t('Schema version')}</dt><dd className='text-right tabular-nums'>{report.schemaVersion}</dd>
                 </dl>
                 {Object.entries(report.projectSchemas).map(([version, count]) => (
                   <p key={version} className='text-muted-foreground'>{t('Schema {version} · {count} projects', { version, count })}</p>
                 ))}
                 {report.unreadableProjects > 0 && (
-                  <p role='status'>{t('{count} projects could not be inspected.', { count: report.unreadableProjects })}</p>
+                  <p role='status' className='text-warning'>{t('{count} projects could not be inspected.', { count: report.unreadableProjects })}</p>
                 )}
                 <Disclosure summary={t('Provider capabilities')}>
                   <ul className='space-y-1'>
@@ -114,50 +123,50 @@ export function DiagnosticsPanel() {
                   </ul>
                 </Disclosure>
               </section>
-              <section className='space-y-2 border-t pt-3'>
+              <section className='space-y-2 border-t pt-4'>
                 <h3 className='font-semibold'>{t('Local storage')}</h3>
                 {preview && (
-                  <div className='space-y-2 rounded-lg border p-3'>
+                  <div className='bg-muted/40 space-y-2 rounded-lg border p-3'>
                     <h4 className='font-medium'>{t('Cleanup preview')}</h4>
-                    <p>{t('Proxies expire after 7 days. Invalid caches expire after 30 days.')}</p>
+                    <p className='text-muted-foreground text-xs'>{t('Proxies expire after 7 days. Invalid caches expire after 30 days.')}</p>
                     {preview.skipped > 0 && <p>{t('Some files could not be inspected.')}</p>}
                     <dl className='grid grid-cols-[1fr_auto] gap-x-4 gap-y-1'>
-                      <dt>{t('Review proxies')}</dt><dd>{preview.proxies.files} · {size(preview.proxies.bytes)}</dd>
-                      <dt>{t('Invalid caches')}</dt><dd>{preview.invalidCaches.files} · {size(preview.invalidCaches.bytes)}</dd>
+                      <dt>{t('Review proxies')}</dt><dd className='text-right tabular-nums'>{preview.proxies.files} · {size(preview.proxies.bytes)}</dd>
+                      <dt>{t('Invalid caches')}</dt><dd className='text-right tabular-nums'>{preview.invalidCaches.files} · {size(preview.invalidCaches.bytes)}</dd>
                     </dl>
-                    <AppButton size='sm' material='tinted'
+                    <Button size='sm'
                       disabled={busy || preview.proxies.files + preview.invalidCaches.files === 0}
                       onClick={() => void refresh(preview.token)}>
                       {t('Clean up expired files')}
-                    </AppButton>
+                    </Button>
                   </div>
                 )}
                 <dl className='grid grid-cols-[1fr_auto] gap-x-4 gap-y-1'>
                   {Object.entries(report.storage.categories).map(([category, bytes]) => (
                     <div className='contents' key={category}>
-                      <dt>{t(STORAGE[category as keyof typeof STORAGE])}</dt><dd>{size(bytes)}</dd>
+                      <dt className='text-muted-foreground'>{t(STORAGE[category as keyof typeof STORAGE])}</dt><dd className='text-right tabular-nums'>{size(bytes)}</dd>
                     </div>
                   ))}
-                  <dt>{t('Free disk space')}</dt>
-                  <dd>{report.storage.freeBytes === null ? t('Not available') : size(report.storage.freeBytes)}</dd>
+                  <dt className='text-muted-foreground'>{t('Free disk space')}</dt>
+                  <dd className='text-right tabular-nums'>{report.storage.freeBytes === null ? t('Not available') : size(report.storage.freeBytes)}</dd>
                 </dl>
                 {report.storage.scanErrors > 0 && <p>{t('Some files could not be inspected.')}</p>}
               </section>
-              <section className='space-y-2 border-t pt-3'>
+              <section className='space-y-2 border-t pt-4'>
                 <h3 className='font-semibold'>{t('AI usage by model')}</h3>
-                {report.usage.length === 0 && <p>{t('No AI usage yet')}</p>}
+                {report.usage.length === 0 && <p className='text-muted-foreground'>{t('No AI usage yet')}</p>}
                 {report.usage.map((entry) => (
                   <Disclosure key={entry.model} summary={`${entry.model} · ${t('Provider calls')} ${number.format(entry.calls)}`}>
                     <UsageMetrics entry={entry} />
                   </Disclosure>
                 ))}
               </section>
-              <section className='space-y-2 border-t pt-3'>
+              <section className='space-y-2 border-t pt-4'>
                 <h3 className='font-semibold'>{t('Recent Job failures')}</h3>
-                {report.recentFailures.length === 0 && <p>{t('No recent Job failures.')}</p>}
-                <ul className='space-y-1'>
+                {report.recentFailures.length === 0 && <p className='text-muted-foreground'>{t('No recent Job failures.')}</p>}
+                <ul className='space-y-1 text-xs'>
                   {[...report.recentFailures].reverse().map((failure, index) => (
-                    <li key={`${failure.jobId}-${index}`}>
+                    <li key={`${failure.jobId}-${index}`} className='text-muted-foreground break-all'>
                       {new Date(failure.at * 1000).toLocaleString(language)} · {failure.type} · {failure.jobId}
                     </li>
                   ))}
@@ -166,12 +175,14 @@ export function DiagnosticsPanel() {
             </>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2">
-          <AppButton size='sm' disabled={busy} onClick={() => void refresh()}>{t('Refresh')}</AppButton>
-          <AppButton size='sm' asChild><a href='/api/diagnostics?export=true' download>{t('Export sanitized logs')}</a></AppButton>
-          <AppDialogClose className="ml-auto">{t('Close')}</AppDialogClose>
-        </div>
-      </AppDialogContent>
-    </AppDialog>
+        <DialogFooter className='sm:justify-between'>
+          <div className='flex flex-wrap gap-2'>
+            <Button variant='outline' size='sm' disabled={busy} onClick={() => void refresh()}><RefreshCw />{t('Refresh')}</Button>
+            <Button variant='ghost' size='sm' asChild><a href='/api/diagnostics?export=true' download><Download />{t('Export sanitized logs')}</a></Button>
+          </div>
+          <DialogClose asChild><Button variant='outline' size='sm'>{t('Close')}</Button></DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

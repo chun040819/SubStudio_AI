@@ -1,16 +1,20 @@
 import { useState } from 'react'
+import { Languages } from 'lucide-react'
 import { CheckField, SelectField } from '@/components/fields'
 import { isRunning, TARGET_LANGUAGES, type Draft, type Project, type TargetLanguage } from '@/api'
-import { AppButton } from '@/components/AppButton'
-import { AppDialog, AppDialogClose, AppDialogContent, AppDialogFooter, AppDialogTitle, AppDialogTrigger } from '@/components/AppDialog'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
+} from '@/components/ui/dialog'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
-/** Top-bar Translate button: translates every Cue into one target language. */
+/** Toolbar Translate button: translates every Cue into one target language. */
 export function TranslateControl({ project, draft, loadingDraft }: { project: Project; draft?: Draft; loadingDraft: boolean }) {
   const { t } = useI18n()
   const translate = useStore((s) => s.translate)
   const startingJob = useStore((s) => s.startingJob)
+  const [open, setOpen] = useState(false)
   const [target, setTarget] = useState<TargetLanguage>(project.targetLang ?? 'en')
   const [overwrite, setOverwrite] = useState(false)
   const cues = project.cues ?? []
@@ -18,22 +22,29 @@ export function TranslateControl({ project, draft, loadingDraft }: { project: Pr
   const disabled = loadingDraft || startingJob || isRunning(project) || cues.length === 0 || Boolean(draft && draft.baseRevisionId !== project.revisionId)
 
   return (
-    <AppDialog onOpenChange={(open) => {
-      if (open) {
+    <Dialog open={open} onOpenChange={(next) => {
+      if (next) {
         setTarget(project.targetLang ?? 'en')
         setOverwrite(false)
       }
+      setOpen(next)
     }}>
-      <AppDialogTrigger asChild disabled={disabled}>
-        <AppButton size="sm" material="tinted" disabled={disabled}>{t('Translate')}</AppButton>
-      </AppDialogTrigger>
-      <AppDialogContent>
-        <AppDialogTitle>{draft ? t('Translate Cues in {name}', { name: draft.name }) : t('Translate Cues')}</AppDialogTitle>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="ghost" disabled={disabled}><Languages />{t('Translate')}</Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
         <form
-          method="dialog"
           className="flex flex-col gap-4"
-          onSubmit={() => void translate({ target, overwriteEdited: overwrite }, draft?.id)}
+          onSubmit={(event) => {
+            event.preventDefault()
+            setOpen(false)
+            void translate({ target, overwriteEdited: overwrite }, draft?.id)
+          }}
         >
+          <DialogHeader>
+            <DialogTitle>{draft ? t('Translate Cues in {name}', { name: draft.name }) : t('Translate Cues')}</DialogTitle>
+            <DialogDescription>{t('AI writes a Translation under every Cue. Your original text stays as it is.')}</DialogDescription>
+          </DialogHeader>
           <SelectField
             label={t('Translate into')}
             className="w-full"
@@ -48,12 +59,12 @@ export function TranslateControl({ project, draft, loadingDraft }: { project: Pr
               label={t(edited === 1 ? 'Replace {count} manually edited Translation' : 'Replace {count} manually edited Translations', { count: edited })}
             />
           )}
-          <AppDialogFooter>
-            <AppDialogClose>{t('Cancel')}</AppDialogClose>
-            <AppDialogClose type="submit" variant="solid" disabled={disabled}>{t('Translate')}</AppDialogClose>
-          </AppDialogFooter>
+          <DialogFooter>
+            <DialogClose asChild><Button type="button" variant="outline">{t('Cancel')}</Button></DialogClose>
+            <Button type="submit" disabled={disabled}>{t('Translate')}</Button>
+          </DialogFooter>
         </form>
-      </AppDialogContent>
-    </AppDialog>
+      </DialogContent>
+    </Dialog>
   )
 }

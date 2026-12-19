@@ -1,8 +1,7 @@
 import type { AssistantScope } from '@/api'
 import { TextField } from '@/components/fields'
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { isRunning, isProjectLocked, type Cue, type DraftPreview, type CaptionOptions, type Project } from '@/api'
-import { AssistantPanel } from '@/components/AssistantPanel'
 import { ASRReview } from '@/components/ASRReview'
 import { ProjectAIPanel } from '@/components/ProjectAIPanel'
 import { DraftPanel } from '@/components/DraftPanel'
@@ -21,16 +20,24 @@ import { Preview } from '@/components/Preview'
 import { ResegmentReview } from '@/components/ResegmentReview'
 import { StylePanel } from '@/components/StylePanel'
 import { TranslateControl } from '@/components/TranslateControl'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Bot, Info, Layers, Palette, Sparkles } from 'lucide-react'
 import { Diagnostic } from '@/components/Diagnostic'
-import { LanguageControl } from '@/components/LanguageControl'
-import { AppButton } from '@/components/AppButton'
+import { SettingsMenu } from '@/components/SettingsMenu'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Separator } from '@/components/ui/separator'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Toggle } from '@/components/ui/toggle'
+import { cn } from '@/lib/utils'
 import { useDrafts } from '@/lib/drafts'
 import { useI18n } from '@/lib/i18n'
 import { formatDuration } from '@/lib/format'
 import { useStore } from '@/store'
 
 const NO_CUES: Cue[] = []
+
+// Loaded the first time the Assistant opens.
+const AssistantPanel = lazy(() => import('@/components/AssistantPanel').then((module) => ({ default: module.AssistantPanel })))
 
 function ProjectName({ name, locked }: { name: string; locked: boolean }) {
   const { t } = useI18n()
@@ -52,7 +59,7 @@ function ProjectName({ name, locked }: { name: string; locked: boolean }) {
         if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
         event.currentTarget.blur()
       }}
-      className="w-64 min-w-0"
+      className="h-8 w-56 min-w-0 border-transparent bg-transparent font-medium shadow-none hover:border-input focus-visible:border-ring dark:bg-transparent"
     />
   )
 }
@@ -62,7 +69,8 @@ function SaveIndicator() {
   const { t } = useI18n()
   const labels = { saved: 'Saved', saving: 'Saving…', failed: 'Not saved' } as const
   return (
-    <span aria-live="polite" className={`text-xs ${state === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
+    <span aria-live="polite" className={cn('flex items-center gap-1.5 text-xs', state === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>
+      <span aria-hidden className={cn('size-1.5 rounded-full', state === 'saved' ? 'bg-success' : state === 'saving' ? 'bg-warning motion-safe:animate-pulse' : 'bg-destructive')} />
       {t(labels[state])}
     </span>
   )
@@ -121,32 +129,41 @@ export function Workspace({ project }: { project: Project }) {
     }
   }, [running, project.id, refresh])
 
+  const sidebarTab = 'shrink-0 basis-0 flex-1 gap-1.5 px-1.5 text-xs'
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-card px-4 py-2.5">
-        <AppButton size="sm" material="tinted" icon={<ArrowLeft />} iconPosition="start" onClick={close}>
-          {t('Projects')}
-        </AppButton>
-        <ProjectName key={project.name} name={project.name} locked={locked} />
-        <SaveIndicator />
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {!hasAudio && <span className="text-muted-foreground text-xs">{t('This video has no audio track')}</span>}
+      <header className="bg-card sticky top-0 z-20 flex flex-col border-b">
+        <div className="flex h-12 items-center gap-2 px-3">
+          <Button variant="ghost" size="icon-sm" aria-label={t('Back to Projects')} title={t('Back to Projects')} onClick={close}>
+            <ArrowLeft />
+          </Button>
+          <ProjectName key={project.name} name={project.name} locked={locked} />
+          <SaveIndicator />
+          <div className="ml-auto flex items-center gap-1.5">
+            <Toggle variant="outline" size="sm" pressed={assistant} onPressedChange={setAssistant} aria-label={t('Assistant')}>
+              <Bot />
+              <span className="max-sm:sr-only">{t('Assistant')}</span>
+            </Toggle>
+            <ExportMenu project={project} captions={captions} />
+            <SettingsMenu />
+          </div>
+        </div>
+        <div role="toolbar" aria-label={t('AI tools')} className="flex items-center gap-1 overflow-x-auto border-t px-3 py-1.5 [scrollbar-width:none]">
           <GenerateControl project={project} />
+          <Separator orientation="vertical" className="mx-1 data-vertical:h-5" />
           <ASRReview key={`asr-${project.id}`} project={project} locked={locked} />
           <TranslateControl project={project} draft={drafts.active} loadingDraft={drafts.busy} />
           <PolishControl key={project.id} project={project} locked={locked} />
           <CorrectionReview key={`fix-${project.id}`} project={project} locked={locked} />
           <ResegmentReview key={`seg-${project.id}`} project={project} locked={locked} />
-          <AppButton size="sm" material="tinted" aria-pressed={assistant} onClick={() => setAssistant((open) => !open)}>
-            {t('Assistant')}
-          </AppButton>
-          <ExportMenu project={project} captions={captions} />
-          <LanguageControl />
+          {!hasAudio && <Badge variant="outline" className="border-warning/40 text-warning ml-auto shrink-0">{t('This video has no audio track')}</Badge>}
         </div>
       </header>
       {error && <Diagnostic detail={error} className="border-b px-4 py-2" />}
 
-      <div className={`grid min-h-0 flex-1 overflow-y-auto lg:min-h-[36rem] lg:overflow-hidden ${assistant ? 'lg:grid-cols-[18rem_minmax(0,1fr)_17rem_20rem]' : 'lg:grid-cols-[18rem_minmax(0,1fr)_17rem]'}`}>
+      <div className={cn('grid min-h-0 flex-1 lg:min-h-[36rem] lg:overflow-hidden',
+        assistant ? 'lg:grid-cols-[20rem_minmax(0,1fr)_19rem] 2xl:grid-cols-[22rem_minmax(0,1fr)_20rem_22rem]' : 'lg:grid-cols-[20rem_minmax(0,1fr)_19rem] xl:grid-cols-[22rem_minmax(0,1fr)_20rem]')}>
         <CueList
           cues={cues}
           assistantSelection={assistant ? {
@@ -159,41 +176,60 @@ export function Workspace({ project }: { project: Project }) {
           targetLang={project.targetLang ?? null}
         />
 
-        <main className="relative order-first flex min-h-64 flex-col items-center gap-2 bg-black p-4 lg:order-none lg:min-h-0">
+        <main className="bg-stage text-stage-foreground relative order-first flex min-h-64 flex-col items-center gap-2 p-3 lg:order-none lg:min-h-0">
           {previewDraft && (
-            <span className="max-w-full truncate text-xs text-white">
+            <Badge variant="secondary" className="max-w-full truncate">
               {t('Draft playback: {name}', { name: previewDraft.name })}
-            </span>
+            </Badge>
           )}
           <Preview key={project.id} project={project} cues={cues} cuts={playbackCuts} captions={captions} setCaptions={setCaptions} />
           {project.lastJob && <JobStatus job={project.lastJob} cueCount={cues.length} />}
         </main>
 
-        <aside className="flex flex-col gap-6 overflow-y-auto border-l p-4">
-          <ProjectAIPanel key={project.id} project={project} />
-          <DraftPanel project={project} drafts={drafts} lockedDraftId={lockedDraftId} locked={locked} preview={preview} setPreview={setReview} />
-          {hasAudio && <FillerPanel key={`${project.id}:${project.revisionId}`} project={project} drafts={drafts} locked={locked} />}
-          <DisplayModeToggle project={project} locked={locked} />
-          <StylePanel project={project} locked={locked} />
-          <dl className="grid grid-cols-2 gap-y-2 text-sm">
-            <dt className="text-muted-foreground">{t('Duration')}</dt>
-            <dd>{formatDuration(durationSec)}</dd>
-            <dt className="text-muted-foreground">{t('Resolution')}</dt>
-            <dd>
-              {width}×{height}
-            </dd>
-            <dt className="text-muted-foreground">{t('Codec')}</dt>
-            <dd>{codec}</dd>
-            <dt className="text-muted-foreground">{t('Audio')}</dt>
-            <dd>{t(hasAudio ? 'Yes' : 'No audio track')}</dd>
-          </dl>
-        </aside>
-        {assistant && <AssistantPanel key={project.id} project={project} draft={drafts.active} scope={assistantScope} setScope={setAssistantScope} onClose={() => setAssistant(false)} />}
+        <Tabs defaultValue="style" className={cn('min-h-0 gap-0 border-l bg-card', assistant && 'max-2xl:hidden')}>
+          <TabsList className="m-3 mb-0 w-auto shrink-0">
+            <TabsTrigger value="style" className={sidebarTab}><Palette />{t('Style')}</TabsTrigger>
+            <TabsTrigger value="drafts" className={sidebarTab}><Layers />{t('Drafts')}</TabsTrigger>
+            <TabsTrigger value="ai" className={sidebarTab}><Sparkles />{t('AI')}</TabsTrigger>
+            <TabsTrigger value="info" className={sidebarTab}><Info />{t('Video info')}</TabsTrigger>
+          </TabsList>
+          {/* Panels stay mounted so a switch keeps their state; inactive ones are display:none. */}
+          <TabsContent forceMount value="style" className="flex min-h-0 flex-col gap-6 overflow-y-auto p-4 data-[state=inactive]:hidden">
+            <DisplayModeToggle project={project} locked={locked} />
+            <StylePanel project={project} locked={locked} />
+          </TabsContent>
+          <TabsContent forceMount value="drafts" className="flex min-h-0 flex-col gap-6 overflow-y-auto p-4 data-[state=inactive]:hidden">
+            <DraftPanel project={project} drafts={drafts} lockedDraftId={lockedDraftId} locked={locked} preview={preview} setPreview={setReview} />
+            {hasAudio && <FillerPanel key={`${project.id}:${project.revisionId}`} project={project} drafts={drafts} locked={locked} />}
+          </TabsContent>
+          <TabsContent forceMount value="ai" className="flex min-h-0 flex-col gap-6 overflow-y-auto p-4 data-[state=inactive]:hidden">
+            <ProjectAIPanel key={project.id} project={project} />
+          </TabsContent>
+          <TabsContent forceMount value="info" className="overflow-y-auto p-4 data-[state=inactive]:hidden">
+            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
+              <dt className="text-muted-foreground">{t('Duration')}</dt>
+              <dd className="tabular-nums">{formatDuration(durationSec)}</dd>
+              <dt className="text-muted-foreground">{t('Resolution')}</dt>
+              <dd className="tabular-nums">{width}×{height}</dd>
+              <dt className="text-muted-foreground">{t('Codec')}</dt>
+              <dd>{codec}</dd>
+              <dt className="text-muted-foreground">{t('Audio')}</dt>
+              <dd>{t(hasAudio ? 'Yes' : 'No audio track')}</dd>
+            </dl>
+          </TabsContent>
+        </Tabs>
+        {assistant && (
+          <Suspense fallback={<div className="bg-card border-l" />}>
+            <AssistantPanel key={project.id} project={project} draft={drafts.active} scope={assistantScope} setScope={setAssistantScope} onClose={() => setAssistant(false)} />
+          </Suspense>
+        )}
       </div>
       <TimelineEditor key={`timeline:${project.id}`} project={project} cues={cues} cuts={playbackCuts} drafts={drafts} locked={locked}
         onAssistantRange={assistant ? (interval) => setAssistantScope({ interval }) : undefined} />
       <JoinReview key={`join:${project.id}`} project={project} captions={captions} />
-      <PausePanel key={`pauses:${project.id}`} project={project} drafts={drafts} locked={locked} />
+      <div className="bg-card border-t p-4">
+        <PausePanel key={`pauses:${project.id}`} project={project} drafts={drafts} locked={locked} />
+      </div>
     </div>
   )
 }
