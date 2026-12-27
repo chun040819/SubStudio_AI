@@ -2,7 +2,7 @@ import { Plus, Timer, Trash2 } from 'lucide-react'
 import { type Message, useI18n } from '@/lib/i18n'
 import { formatTime } from '@/lib/format'
 import { CheckField, TextField } from '@/components/fields'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { byStart, isNewCue, NEW_CUE_PREFIX, type Cue, type TargetLanguage } from '@/api'
 import { AppButton, IconButton } from '@/components/AppButton'
 import { player, usePlayheadValue } from '@/lib/player'
@@ -109,6 +109,8 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
     const cue: Cue = { id: newCueId(), start, end: round(start + DEFAULT_LENGTH), text: '', translation: null }
     edit({ cues: sorted([...cues, cue]) }, true)
     setChosen(cue)
+    // An empty Cue matches no search.
+    setQuery('')
   }
 
   const split = (cue: Cue, cursor?: number) => {
@@ -181,6 +183,15 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
     assistantText: (id, range) => latest.current.assistantText(id, range),
   }), [])
 
+  const [query, setQuery] = useState('')
+  const search = useDeferredValue(query.trim().toLocaleLowerCase())
+  // The Cue being edited stays, so typing cannot make its editor vanish.
+  const shown = useMemo(() => search
+    ? cues.filter((cue) => cue.id === editing || cue.text.toLocaleLowerCase().includes(search)
+      || cue.translation?.toLocaleLowerCase().includes(search))
+    : cues, [cues, search, editing])
+  const lastId = cues.at(-1)?.id
+
   return (
     <>
       <header className="flex items-center gap-2">
@@ -188,15 +199,21 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
         <span className="text-muted-foreground text-sm">{t(cues.length === 1 ? '{count} Cue' : '{count} Cues', { count: cues.length })}</span>
         <IconButton label={t('Add at playhead')} disabled={locked} onClick={add}><Plus className="ap-icon" /></IconButton>
       </header>
+      {cues.length > 0 && (
+        <TextField type="search" aria-label={t('Search Cues')} placeholder={t('Search Cues')} value={query}
+          onValueChange={setQuery} className="ap-search" />
+      )}
       {locked && <p role="status" className="ap-footnote">{t('Locked while a Job is running.')}</p>}
       {cues.length === 0 ? (
         <div className="ap-group ap-form text-center">
           <p className="text-muted-foreground text-sm">{t('No Cues yet.')}</p>
           {empty}
         </div>
+      ) : shown.length === 0 ? (
+        <p role="status" className="text-muted-foreground p-4 text-center text-sm">{t('No Cues match "{query}".', { query: query.trim() })}</p>
       ) : (
         <ol inert={locked} className={`ap-group ${locked ? 'opacity-50' : ''}`}>
-          {cues.map((cue, index) => (
+          {shown.map((cue) => (
             <CueRow
               key={cue.id}
               ref={cue.id === active ? activeRow : undefined}
@@ -208,7 +225,7 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
               overlaps={overlaps.has(cue.id)}
               targetLang={targetLang}
               canSplit={splittableIds.has(cue.id)}
-              canMerge={index + 1 < cues.length}
+              canMerge={cue.id !== lastId}
               actions={actions}
             />
           ))}

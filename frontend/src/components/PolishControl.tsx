@@ -61,22 +61,20 @@ export function PolishControl({ project, locked }: { project: Project; locked: b
     <>
       <ToolRow icon={<WandSparkles className="ap-icon" />} title={t('AI Polish')} detail={t('Suggest easier-to-read wording to review')}
         chevron={false} disabled={locked || !canPolish} onClick={() => void polish()} />
-      <AppDialog>
-        {entries.length > 0 && (
+      {/* Goes away, open or not, once every suggestion is settled. */}
+      {entries.length > 0 && <AppDialog>
           <AppDialogTrigger>
             <ToolRow icon={<ListChecks className="ap-icon" />} title={t('AI Polish suggestions')} value={entries.length} disabled={locked} />
           </AppDialogTrigger>
-        )}
         <AppDialogContent wide>
           <AppDialogBar title={t('AI Polish suggestions')} dismiss={t('Close')} action={
-            <AppButton variant="primary" disabled={locked || entries.length === 0}
+            <AppButton variant="primary" disabled={locked}
               onClick={() => void review('accept', Object.fromEntries(entries.map(({ cue, suggestion }) => [cue.id, suggestion])))}
             >
               {t('Accept all')}
             </AppButton>
           } />
           {error && <Diagnostic detail={error} />}
-          {entries.length === 0 && <p role="status" className="text-muted-foreground text-sm">{t('No suggestions to review.')}</p>}
           <ul className="ap-group divide-y empty:hidden">
             {entries.map(({ cue, suggestion }) => (
               <li key={cue.id} className="space-y-2 p-4">
@@ -94,7 +92,7 @@ export function PolishControl({ project, locked }: { project: Project; locked: b
             ))}
           </ul>
         </AppDialogContent>
-      </AppDialog>
+      </AppDialog>}
     </>
   )
 }

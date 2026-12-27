@@ -45,6 +45,7 @@
   .ap-cue { position: relative; content-visibility: auto; contain-intrinsic-size: auto 4.5rem; }
   .ap-cue + .ap-cue::before { content: ""; position: absolute; inset-block-start: 0; inset-inline: var(--apple-space-16); border-block-start: 1px solid var(--apple-separator); }
   .ap-cue[data-active]:not(:has(textarea)) { background: var(--apple-fill); }
+  .ap-search { background: var(--apple-content-background); }
   .ap-cue-main { flex: 1; min-inline-size: 0; display: grid; gap: var(--apple-space-2); padding: var(--apple-space-12) var(--apple-space-16); overflow-wrap: anywhere; }
   .ap-cue-main:focus-visible { outline-offset: -3px; border-radius: var(--apple-radius-control); }
 

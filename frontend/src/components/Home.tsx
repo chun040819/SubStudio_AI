@@ -1,15 +1,17 @@
-import { type InterfaceLanguage, useI18n } from '@/lib/i18n'
+import { type InterfaceLanguage, type Message, useI18n } from '@/lib/i18n'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Trash2 } from 'lucide-react'
 import type { Project } from '@/api'
 import { Diagnostic } from '@/components/Diagnostic'
 import { DiagnosticsPanel } from '@/components/DiagnosticsPanel'
-import { LanguageControl } from '@/components/LanguageControl'
+import { SettingsMenu } from '@/components/SettingsMenu'
 import { AppButton, IconButton } from '@/components/AppButton'
 import { AlertBody, AppDialog, AppDialogClose, AppDialogContent, AppDialogTrigger } from '@/components/AppDialog'
 import { Group } from '@/components/ToolRow'
 import { formatDuration } from '@/lib/format'
 import { useStore } from '@/store'
+
+const steps: Message[] = ['Import a video', 'Generate Cues', 'Edit and translate', 'Style and export']
 
 export function Home() {
   const { language, t } = useI18n()
@@ -37,7 +39,7 @@ export function Home() {
         <h1 className="ap-large-title">{t('Projects')}</h1>
         <div className="flex items-center gap-2">
           <DiagnosticsPanel />
-          <LanguageControl />
+          <SettingsMenu />
         </div>
       </header>
 
@@ -97,6 +99,17 @@ export function Home() {
             {projects.map((project) => <ProjectRow key={project.id} project={project} language={language} />)}
           </Group>
         )}
+
+      <Group title={t('How it works')}>
+        <ol>
+          {steps.map((step, index) => (
+            <li key={step} className="ap-row">
+              <span className="text-muted-foreground tabular-nums">{index + 1}</span>
+              <span className="ap-row-text">{t(step)}</span>
+            </li>
+          ))}
+        </ol>
+      </Group>
       </div>
     </main>
   )

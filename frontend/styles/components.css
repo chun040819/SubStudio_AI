@@ -31,7 +31,7 @@
   .ap-app > .ap-sidebar { display: none; }
   body:not([data-view="detail"]) .ap-pane[data-pane="detail"], body[data-view="detail"] .ap-pane[data-pane="list"] { display: none; }
 
-  /* 導覽與控制層一律實色：本專案不使用 Liquid Glass（ADR 0018） */
+  /* 導覽與控制層一律實色：本專案不使用 Liquid Glass（ADR 0019） */
   .ap-tab-bar, .ap-sidebar { background: var(--apple-content-background); }
   .ap-tab-bar { box-shadow: var(--apple-shadow-nav); }
 

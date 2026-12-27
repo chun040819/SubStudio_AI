@@ -39,7 +39,8 @@ export function AppDialogContent({ wide = false, className, children }: { wide?:
   useLayoutEffect(() => {
     const element = dialog.current
     if (open && !element?.open) element?.showModal()
-    if (!open && element?.open) element.close()
+    // Also runs when the section around the dialog is hidden: an open modal there would block the whole page.
+    return () => element?.close()
   }, [open])
   return (
     <dialog
@@ -48,7 +49,7 @@ export function AppDialogContent({ wide = false, className, children }: { wide?:
       aria-labelledby={titleId}
       data-size={wide ? 'wide' : undefined}
       className={cn('ap-sheet', alert && 'ap-alert', className)}
-      onClose={(event) => { if (event.target === event.currentTarget && open) change(false) }}
+      onClose={(event) => { if (event.target === event.currentTarget && !event.currentTarget.open && open) change(false) }}
     >
       {/* Closed dialogs hold no content, so they cost nothing. */}
       {open && children}

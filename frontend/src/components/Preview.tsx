@@ -6,7 +6,7 @@ import { Fragment, memo, useEffect, useRef, useState } from 'react'
 import { api, type CaptionOptions, type CaptionSpan, type CaptionSpans, type Cue, type CutInterval, type Project } from '@/api'
 import { rows } from '@/lib/display'
 import { formatTime } from '@/lib/format'
-import { player, usePlayheadValue } from '@/lib/player'
+import { attachVideo, usePlayheadValue } from '@/lib/player'
 import { overlayCss } from '@/lib/style'
 import { useStore } from '@/store'
 
@@ -194,7 +194,7 @@ export function Preview({ project, cues, cuts, captions }: {
   }, [width, height])
 
   useEffect(() => {
-    player.video = video.current
+    const detach = video.current ? attachVideo(video.current) : undefined
     // Space plays and pauses, except while typing.
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement
@@ -205,7 +205,7 @@ export function Preview({ project, cues, cuts, captions }: {
     }
     window.addEventListener('keydown', onKey)
     return () => {
-      player.video = null
+      detach?.()
       window.removeEventListener('keydown', onKey)
     }
   }, [])

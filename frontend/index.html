@@ -4,6 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="data:," />
+    <script>
+      // Apply the saved theme before the first paint so the page does not flash the other scheme.
+      try {
+        var saved = localStorage.getItem('substudio.theme')
+        if (saved === 'light' || saved === 'dark') document.documentElement.dataset.theme = saved
+      } catch (_) {}
+    </script>
     <title>SubStudio AI</title>
     <meta name="color-scheme" content="light dark" />
   </head>

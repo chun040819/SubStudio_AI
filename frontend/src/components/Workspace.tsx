@@ -18,7 +18,7 @@ import { FillerPanel } from '@/components/FillerPanel'
 import { GenerateControl } from '@/components/GenerateControl'
 import { JobStatus } from '@/components/JobStatus'
 import { JoinReview } from '@/components/JoinReview'
-import { LanguageButton } from '@/components/LanguageControl'
+import { SettingsMenu } from '@/components/SettingsMenu'
 import { PausePanel } from '@/components/PausePanel'
 import { PolishControl } from '@/components/PolishControl'
 import { CaptionMotion, Preview } from '@/components/Preview'
@@ -187,7 +187,7 @@ export function Workspace({ project }: { project: Project }) {
         <SaveIndicator />
         <div className="ap-topbar-actions">
           <History locked={locked} />
-          <LanguageButton />
+          <SettingsMenu className="max-sm:hidden" />
           <IconButton label={t('Assistant')} aria-pressed={assistantShown} onClick={toggleAssistant}><MessageCircle className="ap-icon" /></IconButton>
         </div>
       </header>

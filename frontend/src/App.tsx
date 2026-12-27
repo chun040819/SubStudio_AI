@@ -7,7 +7,9 @@ import { useI18n } from '@/lib/i18n'
 import { connectRoute, useRoute } from '@/lib/route'
 import { useStore } from '@/store'
 
-const Workspace = lazy(() => import('@/components/Workspace').then((module) => ({ default: module.Workspace })))
+// The editor is most of the bundle; Home fetches it while the user picks a video.
+const loadWorkspace = () => import('@/components/Workspace')
+const Workspace = lazy(() => loadWorkspace().then((module) => ({ default: module.Workspace })))
 
 const BUSY_POLL_MS = 1000
 const IDLE_POLL_MS = 5000
@@ -65,6 +67,12 @@ export default function App() {
   const { projectId } = useRoute()
 
   useEffect(() => connectRoute(), [])
+
+  useEffect(() => {
+    // Safari has no requestIdleCallback.
+    const timer = window.setTimeout(() => void loadWorkspace(), 1000)
+    return () => window.clearTimeout(timer)
+  }, [])
 
   useEffect(() => {
     void checkHealth()

@@ -8,7 +8,7 @@ SubStudio AI is a local subtitle studio for video creators, teachers, and studen
 
 ## Screenshots
 
-The interface uses native controls styled after the Apple Human Interface Guidelines and follows the system's light or dark setting. The first three screenshots come from a local build with the public-domain demo clip and sample Cues.
+The interface uses native controls styled after the Apple Human Interface Guidelines and follows the system's light or dark setting unless you choose one in Settings. The first three screenshots come from a local build with the public-domain demo clip and sample Cues.
 
 **Projects.** Import a video or reopen a saved Project.
 
