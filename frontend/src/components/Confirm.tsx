@@ -1,34 +1,32 @@
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 
-import {
-  createConfirm,
-  GlassDialog,
-  GlassDialogClose,
-  GlassDialogContent,
-  GlassDialogFooter,
-  GlassDialogTitle,
-} from '@/components/liquid-glass/glass-dialog'
+import { AlertBody, AppDialog, AppDialogClose, AppDialogContent } from '@/components/AppDialog'
 import { useI18n } from '@/lib/i18n'
 
-/** Asks from code, in a Glass alert dialog (replaces `window.confirm`). Render `dialog` once in the component. */
+/** Asks from code, in an alert dialog (replaces `window.confirm`). Render `dialog` once in the component. */
 export function useConfirm(): readonly [(question: string) => Promise<boolean>, ReactNode] {
   const { t } = useI18n()
-  const [ask] = useState(() => createConfirm())
-  const [question, setQuestion] = useState('')
-  const confirm = (text: string) => {
-    setQuestion(text)
-    return ask()
+  const [question, setQuestion] = useState<string | null>(null)
+  const settle = useRef<((answer: boolean) => void) | null>(null)
+  const confirm = (text: string) =>
+    new Promise<boolean>((resolve) => {
+      settle.current = resolve
+      setQuestion(text)
+    })
+  const answer = (value: boolean) => {
+    settle.current?.(value)
+    settle.current = null
+    setQuestion(null)
   }
   const dialog = (
-    <GlassDialog alert controller={ask.controller}>
-      <GlassDialogContent>
-        <GlassDialogTitle>{question}</GlassDialogTitle>
-        <GlassDialogFooter>
-          <GlassDialogClose>{t('Cancel')}</GlassDialogClose>
-          <GlassDialogClose variant="solid" value="confirm">{t('Confirm')}</GlassDialogClose>
-        </GlassDialogFooter>
-      </GlassDialogContent>
-    </GlassDialog>
+    <AppDialog alert open={question !== null} onOpenChange={(open) => { if (!open) answer(false) }}>
+      <AppDialogContent>
+        <AlertBody title={question}>
+          <AppDialogClose>{t('Cancel')}</AppDialogClose>
+          <AppDialogClose variant="primary" onClick={() => answer(true)}>{t('Confirm')}</AppDialogClose>
+        </AlertBody>
+      </AppDialogContent>
+    </AppDialog>
   )
   return [confirm, dialog] as const
 }

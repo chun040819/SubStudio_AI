@@ -1,11 +1,12 @@
 import { useI18n } from '@/lib/i18n'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { AppButton } from '@/components/AppButton'
 import { RangeSlider, SelectField } from '@/components/fields'
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Group } from '@/components/ToolRow'
+import { Fragment, memo, useEffect, useRef, useState } from 'react'
 import { api, type CaptionOptions, type CaptionSpan, type CaptionSpans, type Cue, type CutInterval, type Project } from '@/api'
 import { rows } from '@/lib/display'
 import { formatTime } from '@/lib/format'
-import { player } from '@/lib/player'
+import { player, usePlayheadValue } from '@/lib/player'
 import { overlayCss } from '@/lib/style'
 import { useStore } from '@/store'
 
@@ -64,18 +65,63 @@ function CaptionText({ text, spans, time, start, baseColor }: {
   </>
 }
 
+/** Which words the captions emphasise and how they move; shown in the Style section. */
+export function CaptionMotion({ captions, setCaptions }: { captions: CaptionOptions; setCaptions: (captions: CaptionOptions) => void }) {
+  const { t } = useI18n()
+  return (
+    <Group form title={t('Emphasis and motion')} footnote={t('Live CSS layout and animation may differ from export.')}>
+      <SelectField label={t('Semantic Style')} value={captions.semanticStyle}
+        onChange={(value) => setCaptions({ ...captions, semanticStyle: value as CaptionOptions['semanticStyle'] })}
+        options={Object.entries(semanticStyles).map(([value, label]) => ({ value, label: t(label) }))} />
+      <SelectField label={t('Word effect')} value={captions.effect ?? 'auto'}
+        onChange={(value) => setCaptions({ ...captions, effect: value === 'auto' ? undefined : value as CaptionOptions['effect'] })}
+        options={Object.entries(wordEffects).map(([value, label]) => ({ value, label: t(label) }))} />
+    </Group>
+  )
+}
+
+/**
+ * The active Cue over the picture. Only this leaf follows the playhead: it re-renders when the Cue
+ * changes, and on every frame only while the Cue has animated words.
+ */
+const CaptionOverlay = memo(function CaptionOverlay({ project, cues, marks, videoSize }: {
+  project: Project; cues: Cue[]; marks?: CaptionSpans; videoSize: { width: number; height: number }
+}) {
+  const layout = useStore((s) => s.styles?.layout)
+  const mode = project.displayMode ?? 'original'
+  const activeId = usePlayheadValue((time) => cues.find((cue) => time >= cue.start && time < cue.end)?.id)
+  const active = cues.find((cue) => cue.id === activeId)
+  const spans = active && marks?.[active.id]
+  const animated = !!spans && [...(spans.original ?? []), ...(spans.translation ?? [])].some(({ effect }) => effect !== 'none')
+  const time = usePlayheadValue((now) => animated ? now : 0)
+  if (!active || !layout) return null
+  const css = overlayCss(project.style, layout, videoSize)
+  return (
+    <div className="pointer-events-none absolute inset-x-0 flex flex-col whitespace-pre-wrap" style={css.container}>
+      {rows(active, mode, project.style.order).map((row) => {
+        const { line, text } = css.row(row.kind)
+        return (
+          <p key={row.kind} style={line}>
+            <span style={text}>
+              <CaptionText text={row.text} spans={spans?.[row.kind] ?? []}
+                time={time} start={active.start} baseColor={project.style[row.kind].color} />
+            </span>
+          </p>
+        )
+      })}
+    </div>
+  )
+})
+
 /** The video at its own aspect ratio, with the active Cue drawn over the picture. */
-export function Preview({ project, cues, cuts, captions, setCaptions }: {
-  project: Project; cues: Cue[]; cuts?: CutInterval[]
-  captions: CaptionOptions; setCaptions: (captions: CaptionOptions) => void
+export function Preview({ project, cues, cuts, captions }: {
+  project: Project; cues: Cue[]; cuts?: CutInterval[]; captions: CaptionOptions
 }) {
   const { t } = useI18n()
   const { width, height, codec } = project.video
   const area = useRef<HTMLDivElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const [videoSize, setVideoSize] = useState({ width: 0, height: 0 })
-  const [time, setTime] = useState(0)
-  const active = cues.find((cue) => time >= cue.start && time < cue.end)
   const mode = project.displayMode ?? 'original'
   const saveState = useStore((s) => s.saveState)
   const annotationJob = project.lastJob?.type === 'render' ? undefined : project.lastJob
@@ -91,7 +137,7 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
   const preciseVideo = useRef<HTMLVideoElement>(null)
   const currentPreview = saveState === 'saved' && preview?.key === key ? preview : undefined
   const precise = Boolean(currentPreview)
-  const spans = active && saveState === 'saved' && marks?.key === key ? marks.spans[active.id] : undefined
+  const spans = saveState === 'saved' && marks?.key === key ? marks.spans : undefined
   const { semanticStyle, effect } = captions
 
   useEffect(() => {
@@ -135,8 +181,6 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
     }
   }
   const [unplayable, setUnplayable] = useState(false)
-  const layout = useStore((s) => s.styles?.layout)
-  const css = layout && overlayCss(project.style, layout, videoSize)
 
   useEffect(() => {
     const element = area.current
@@ -154,7 +198,7 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
     // Space plays and pauses, except while typing.
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement
-      if (event.defaultPrevented || event.code !== 'Space' || target.closest('input, textarea, select, button, a, summary, [contenteditable], [role=menu], [role=dialog], [role=alertdialog]')) return
+      if (event.defaultPrevented || event.code !== 'Space' || target.closest('input, textarea, select, button, a, summary, [contenteditable], dialog, [role=menu], [role=dialog], [role=alertdialog]')) return
       event.preventDefault()
       const element = preciseVideo.current ?? video.current
       if (element) void (element.paused ? element.play() : element.pause())
@@ -166,55 +210,35 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
     }
   }, [])
 
-  // Checked every frame: `timeupdate` fires too rarely to keep captions in sync.
+  // Hop over cuts. Checked every frame because `timeupdate` fires too rarely, and only while playing.
   useEffect(() => {
+    const element = video.current
+    if (!element || !cuts?.length) return
     let frame = 0
-    let shown = Number.NaN
     const tick = () => {
-      const element = video.current
-      const time = element?.currentTime ?? 0
-      const cut = cuts?.find(({ start, end }) => time >= start && time < end)
-      if (cut && element && !element.paused && !element.seeking) {
-        element.currentTime = cut.end
-      }
-      // A paused video keeps its time, so idle frames schedule no render.
-      if (time !== shown) {
-        shown = time
-        setTime(time)
-      }
+      const time = element.currentTime
+      const cut = cuts.find(({ start, end }) => time >= start && time < end)
+      if (cut && !element.seeking) element.currentTime = cut.end
       frame = requestAnimationFrame(tick)
     }
-    tick()
-    return () => cancelAnimationFrame(frame)
+    const start = () => {
+      cancelAnimationFrame(frame)
+      if (!element.paused) tick()
+    }
+    const stop = () => cancelAnimationFrame(frame)
+    start()
+    element.addEventListener('play', start)
+    element.addEventListener('pause', stop)
+    return () => {
+      stop()
+      element.removeEventListener('play', start)
+      element.removeEventListener('pause', stop)
+    }
   }, [cuts])
 
   return (
     <>
-      <div className="flex max-w-full flex-wrap items-center justify-center gap-2 text-xs text-white">
-        <SelectField label={t('Semantic Style')} className="w-48" value={semanticStyle} disabled={loading}
-          onChange={(value) => { setPreview(undefined); setCaptions({ ...captions, semanticStyle: value as CaptionOptions['semanticStyle'] }) }}
-          options={Object.entries(semanticStyles).map(([value, label]) => ({ value, label: t(label) }))} />
-        <SelectField label={t('Word effect')} className="w-48" value={effect ?? 'auto'} disabled={loading}
-          onChange={(value) => {
-            setPreview(undefined)
-            setCaptions({ ...captions, effect: value === 'auto' ? undefined : value as CaptionOptions['effect'] })
-          }}
-          options={Object.entries(wordEffects).map(([value, label]) => ({ value, label: t(label) }))} />
-        <GlassButton size="sm"
-          disabled={loading || saveState !== 'saved'}
-          onClick={() => {
-            if (!currentPreview) { void openPrecise(); return }
-            if (video.current && preciseVideo.current) {
-              video.current.currentTime = currentPreview.start + preciseVideo.current.currentTime
-            }
-            setPreview(undefined)
-          }}>
-          {loading ? t('Rendering preview…') : precise ? t('Back to live CSS preview') : t('Preview with libass')}
-        </GlassButton>
-        {!precise && <span className="text-white/75">{t('Live CSS layout and animation may differ from export.')}</span>}
-        {currentPreview && <span className="text-white/75">{t('Source clip starts at {time} s', { time: currentPreview.start })}</span>}
-      </div>
-      {previewError && <p role="alert" className="text-sm text-red-300">{previewError}</p>}
+      {previewError && <p role="alert" className="ap-box text-destructive text-sm">{previewError}</p>}
       <div ref={area} className="relative min-h-0 w-full flex-1">
         <div className="absolute inset-0 m-auto" style={videoSize}>
           {/* Native fullscreen would show the video without the overlay. */}
@@ -254,37 +278,20 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
               onError={() => setPreviewError(t('This browser could not play the libass preview.'))}
             />
           )}
-          {!precise && active && css && (
-            <div
-              className="pointer-events-none absolute inset-x-0 flex flex-col whitespace-pre-wrap"
-              style={css.container}
-            >
-              {rows(active, mode, project.style.order).map((row) => {
-                const { line, text } = css.row(row.kind)
-                return (
-                  <p key={row.kind} style={line}>
-                    <span style={text}>
-                      <CaptionText text={row.text} spans={spans?.[row.kind] ?? []}
-                        time={time} start={active.start} baseColor={project.style[row.kind].color} />
-                    </span>
-                  </p>
-                )
-              })}
-            </div>
-          )}
+          {!precise && <CaptionOverlay project={project} cues={cues} marks={spans} videoSize={videoSize} />}
         </div>
       </div>
       {currentPreview && (
-        <div className="flex w-full max-w-lg items-center gap-2 text-xs text-white">
-          <GlassButton size="sm" disabled={!clipDuration}
+        <div className="ap-stage-bar w-full max-w-lg">
+          <AppButton disabled={!clipDuration}
             onClick={() => {
               const element = preciseVideo.current
               if (element) void (element.paused ? element.play() : element.pause())
             }}>
             {t(clipPlaying ? 'Pause' : 'Play preview')}
-          </GlassButton>
-          <div className={`min-w-0 flex-1 ${clipDuration ? '' : 'pointer-events-none opacity-50'}`}>
-            <RangeSlider label={t('Seek within libass preview')} showValue={false} size="sm"
+          </AppButton>
+          <div className="min-w-0 flex-1">
+            <RangeSlider label={t('Seek within libass preview')} showValue={false} disabled={!clipDuration}
               min={0} max={clipDuration || 1} step={0.001} value={clipTime}
               onChange={(value) => {
                 if (preciseVideo.current) preciseVideo.current.currentTime = value
@@ -295,8 +302,22 @@ export function Preview({ project, cues, cuts, captions, setCaptions }: {
           <span className="tabular-nums">{formatTime(currentPreview.start + clipTime)}</span>
         </div>
       )}
+      <div className="ap-stage-bar">
+        <AppButton
+          disabled={loading || saveState !== 'saved'}
+          onClick={() => {
+            if (!currentPreview) { void openPrecise(); return }
+            if (video.current && preciseVideo.current) {
+              video.current.currentTime = currentPreview.start + preciseVideo.current.currentTime
+            }
+            setPreview(undefined)
+          }}>
+          {loading ? t('Rendering preview…') : precise ? t('Back to live CSS preview') : t('Preview with libass')}
+        </AppButton>
+        {currentPreview && <span>{t('Source clip starts at {time} s', { time: currentPreview.start })}</span>}
+      </div>
       {!precise && unplayable && (
-        <p role="alert" className="text-destructive text-sm">
+        <p role="alert" className="ap-box text-destructive text-sm">
           {t("This browser cannot play the video's codec ({codec}).", { codec })}
         </p>
       )}

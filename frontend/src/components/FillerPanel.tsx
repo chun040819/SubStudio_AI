@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { CheckField, TextField } from '@/components/fields'
 import { api, type FillerReport, type Project } from '@/api'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { AppButton } from '@/components/AppButton'
 import type { useDrafts } from '@/lib/drafts'
 import { formatTime } from '@/lib/format'
 import { useI18n, type Message } from '@/lib/i18n'
@@ -59,13 +59,10 @@ export function FillerPanel({ project, drafts, locked }: {
   }
 
   return (
-    <section aria-label={t('Review filler cuts')} className="flex shrink-0 flex-col gap-2 rounded-lg border p-3 text-sm">
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-        <h3 className="self-center font-medium">{t('Review filler cuts')}</h3>
-        <label className="flex flex-wrap items-center gap-2">
-          {t('Custom filler terms (comma-separated)')}
+    <section aria-label={t('Review filler cuts')} className="ap-group ap-form text-sm">
+        <label className="ap-label">
+          <span>{t('Custom filler terms (comma-separated)')}</span>
           <TextField
-            className="w-full"
             value={custom}
             disabled={disabled}
             onValueChange={(value) => {
@@ -77,18 +74,17 @@ export function FillerPanel({ project, drafts, locked }: {
             }}
           />
         </label>
-        <GlassButton size="sm" disabled={disabled} onClick={() => void review(false)}>{t('Find fillers')}</GlassButton>
-      </div>
+        <AppButton className="justify-justify-self-start" disabled={disabled} onClick={() => void review(false)}>{t('Find fillers')}</AppButton>
 
       {error && <p role="alert" className="text-destructive">{error}</p>}
       {report?.candidates.length === 0 && <p role="status">{t('No filler candidates')}</p>}
       {report && report.candidates.length > 0 && (
         <>
-          <ul className="max-h-56 divide-y overflow-y-auto">
+          <ul className="divide-y">
             {report.candidates.map((item) => {
               const chars = Array.from(item.cueText)
               return (
-                <li key={item.id} className="py-1.5">
+                <li key={item.id} className="py-2">
                   <div className="flex flex-wrap items-center gap-x-3">
                     <CheckField
                       hideLabel
@@ -111,20 +107,20 @@ export function FillerPanel({ project, drafts, locked }: {
               )
             })}
           </ul>
-          <GlassButton className="self-start" size="sm" disabled={disabled || !selectedIds.length} onClick={() => void review(true)}>
+          <AppButton className="justify-self-start" disabled={disabled || !selectedIds.length} onClick={() => void review(true)}>
             {t('Preview selected filler cuts')}
-          </GlassButton>
+          </AppButton>
         </>
       )}
 
       {impact && (
-        <div className="flex flex-col gap-2 border-t pt-2" aria-live="polite">
+        <div className="grid gap-3 border-t pt-3" aria-live="polite">
           <p className="tabular-nums">
             {t('Preview duration changes from {before} to {after} s', {
               before: (impact.beforeDurationUs / US).toFixed(3), after: (impact.afterDurationUs / US).toFixed(3),
             })}
           </p>
-          <ul className="max-h-40 list-inside list-disc overflow-y-auto">
+          <ul className="list-inside list-disc">
             {impact.cues.map((cue) => {
               const original = project.cues?.find((item) => item.id === cue.cueId)
               return (
@@ -137,10 +133,10 @@ export function FillerPanel({ project, drafts, locked }: {
             })}
             {impact.warnings.map((warning) => <li key={warning} className="text-muted-foreground">{t(timelineWarnings[warning])}</li>)}
           </ul>
-          <GlassButton className="self-start" size="sm" material="tinted" disabled={disabled || staged} onClick={() => void stage()}>
+          <AppButton className="justify-self-start" disabled={disabled || staged} onClick={() => void stage()}>
             {t('Stage as a new draft')}
-          </GlassButton>
-          {staged && <p role="status">{t('Staged. Review and commit it in Draft Edit Plans.')}</p>}
+          </AppButton>
+          {staged && <p role="status">{t('Staged. Review and commit it under Cutting, Drafts.')}</p>}
         </div>
       )}
     </section>

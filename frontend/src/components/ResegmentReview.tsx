@@ -1,9 +1,11 @@
+import { SplitSquareVertical } from 'lucide-react'
 import { useState } from 'react'
 import { CheckField, TextField } from '@/components/fields'
 import { api, type Project, type ReadingLimits, type Segmentation } from '@/api'
 import { Diagnostic } from '@/components/Diagnostic'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
+import { AppButton } from '@/components/AppButton'
+import { AppDialog, AppDialogBar, AppDialogContent, AppDialogTrigger } from '@/components/AppDialog'
+import { ToolRow } from '@/components/ToolRow'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
@@ -67,7 +69,7 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
   }
 
   return (
-    <GlassDialog
+    <AppDialog
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
@@ -77,17 +79,23 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
         }
       }}
     >
-      <GlassDialogTrigger asChild disabled={locked || !project.cues?.length}>
-        <GlassButton size="sm" material="tinted" disabled={locked || !project.cues?.length}>{t('Resegment')}</GlassButton>
-      </GlassDialogTrigger>
-      <GlassDialogContent className="w-[min(46rem,calc(100%-2rem))]! max-h-[85dvh] overflow-auto">
-        <GlassDialogTitle>{t('Suggested Cue boundaries')}</GlassDialogTitle>
-        <p className="text-muted-foreground text-xs">
+      <AppDialogTrigger>
+        <ToolRow icon={<SplitSquareVertical className="ap-icon" />} title={t('Resegment')} detail={t('Split or merge Cues to a readable length')}
+          disabled={locked || !project.cues?.length} />
+      </AppDialogTrigger>
+      <AppDialogContent wide>
+        <AppDialogBar title={t('Suggested Cue boundaries')} dismiss={t('Close')} action={
+          <AppButton variant="primary" disabled={locked || !current || (chosen.length === 0 && !edited)} onClick={() => void commit()}>
+            {chosen.length === 0 && edited ? t('Save limits') : t('Apply selected ({count})', { count: chosen.length })}
+          </AppButton>
+        } />
+        <div className="ap-sheet-body">
+        <p className="ap-footnote">
           {t('The words stay exactly as they are. Nothing changes until you apply, and one Undo reverts it.')}
         </p>
         {limits && (
           <form
-            className="flex flex-wrap items-end gap-2 text-xs"
+            className="ap-group ap-form grid-cols-2 items-end sm:grid-cols-4"
             onSubmit={(event) => {
               event.preventDefault()
               setEdited(true)
@@ -95,11 +103,10 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
             }}
           >
             {FIELDS.map(([key, label]) => (
-              <label key={key} className="grid gap-1">{t(label)}
+              <label key={key} className="ap-label"><span>{t(label)}</span>
                 <TextField
                   type="number"
                   step="any"
-                  className="w-28"
                   value={Number.isNaN(limits[key]) ? '' : String(limits[key])}
                   onValueChange={(value) => {
                     setLimits({ ...limits, [key]: value === '' ? Number.NaN : Number(value) })
@@ -108,7 +115,7 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
                 />
               </label>
             ))}
-            <GlassButton type="submit" size="sm" disabled={loading}>{t('Preview again')}</GlassButton>
+            <AppButton type="submit" disabled={loading}>{t('Preview again')}</AppButton>
           </form>
         )}
         {(error || loadError) && <Diagnostic detail={(error ?? loadError)!} />}
@@ -121,9 +128,9 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
             {t('{count} Cues stay outside the limits.', { count: current.warnings.length })}
           </p>
         )}
-        <ul className="divide-y">
+        <ul className="ap-group divide-y empty:hidden">
           {current?.changes.map((change) => (
-            <li key={change.changeId} className="space-y-1 py-3 text-sm">
+            <li key={change.changeId} className="space-y-2 p-4 text-sm">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <CheckField
                   label={t(KINDS[change.kind])}
@@ -160,13 +167,8 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
             </li>
           ))}
         </ul>
-        <GlassDialogFooter>
-          <GlassDialogClose>{t('Close')}</GlassDialogClose>
-          <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked || !current || (chosen.length === 0 && !edited)} onClick={() => void commit()}>
-            {chosen.length === 0 && edited ? t('Save limits') : t('Apply selected ({count})', { count: chosen.length })}
-          </GlassButton>
-        </GlassDialogFooter>
-      </GlassDialogContent>
-    </GlassDialog>
+        </div>
+      </AppDialogContent>
+    </AppDialog>
   )
 }

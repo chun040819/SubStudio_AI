@@ -1,5 +1,7 @@
 # Use Liquid Glass UI for shared controls
 
+**Superseded by [ADR 0018](./0018-solid-native-controls-with-section-navigation.md).**
+
 We vendor the official Liquid Glass UI v3.2 controls from its [shadcn registry](https://liquidglass.onemorethink.dev/docs/installation) for the dark interface. Keeping the upstream WebGL2 renderer intact gives us its shared glass material, interaction behavior, and CSS fallback. The dialog, menu, and segmented control use the version of UI SDK pinned by the registry (`0.1.0-beta.13`).
 
 ## Considered options

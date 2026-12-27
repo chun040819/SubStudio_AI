@@ -1,44 +1,70 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { api } from '@/api'
-import { JobStatus } from '@/components/JobStatus'
 import { HealthBanner } from '@/components/HealthBanner'
 import { Home } from '@/components/Home'
-import { Workspace } from '@/components/Workspace'
+import { JobStatus } from '@/components/JobStatus'
+import { useI18n } from '@/lib/i18n'
+import { connectRoute, useRoute } from '@/lib/route'
 import { useStore } from '@/store'
 
-export default function App() {
-  const current = useStore((s) => s.current)
-  const checkHealth = useStore((s) => s.checkHealth)
-  const loadStyles = useStore((s) => s.loadStyles)
+const Workspace = lazy(() => import('@/components/Workspace').then((module) => ({ default: module.Workspace })))
 
+const BUSY_POLL_MS = 1000
+const IDLE_POLL_MS = 5000
+
+function Loading() {
+  const { t } = useI18n()
+  return <p role="status" className="text-muted-foreground m-auto">{t('Loading…')}</p>
+}
+
+/** A Job of another Project, shown above whatever is open. */
+function BackgroundJob() {
+  const currentId = useStore((s) => s.current?.id)
   const [activity, setActivity] = useState<Awaited<ReturnType<typeof api.activeJob>>>(null)
 
+  // Restarts when a Project opens or closes, so its running Job shows at once.
   useEffect(() => {
     let stopped = false
     let timer: number
     let last: Awaited<ReturnType<typeof api.activeJob>> = null
     const poll = async () => {
+      let active: typeof last = null
       try {
-        const active = await api.activeJob()
+        // A tab nobody sees does not need fresh progress.
+        if (document.hidden) return
+        active = await api.activeJob()
         if (active) last = active
         else if (last && (last.job.status === 'running' || last.job.status === 'pausing')) {
           const job = await api.readJob(last.job.id).catch(() => null)
           last = job ? { ...last, job } : null
         }
-        // Each poll parses a fresh object. Keep the old one when nothing changed, so App and the
-        // whole Workspace below it do not re-render every second while a Job runs.
+        // Each poll parses a fresh object; keep the old one when nothing changed.
         const next = last
         if (!stopped) setActivity((shown) => JSON.stringify(shown) === JSON.stringify(next) ? shown : next)
+      } catch {
+        // The next poll tries again.
       } finally {
-        if (!stopped) timer = window.setTimeout(() => { void poll().catch(() => undefined) }, 1000)
+        if (!stopped) timer = window.setTimeout(() => void poll(), active ? BUSY_POLL_MS : IDLE_POLL_MS)
       }
     }
-    void poll().catch(() => undefined)
+    void poll()
     return () => {
       stopped = true
       window.clearTimeout(timer)
     }
-  }, [])
+  }, [currentId])
+
+  if (!activity || activity.projectId === currentId) return null
+  return <JobStatus job={activity.job} cueCount={0} global />
+}
+
+export default function App() {
+  const current = useStore((s) => s.current)
+  const checkHealth = useStore((s) => s.checkHealth)
+  const loadStyles = useStore((s) => s.loadStyles)
+  const { projectId } = useRoute()
+
+  useEffect(() => connectRoute(), [])
 
   useEffect(() => {
     void checkHealth()
@@ -57,12 +83,13 @@ export default function App() {
   }, [])
 
   return (
-    <div className="flex h-dvh flex-col">
+    <div className="ap-shell">
       <HealthBanner />
-      {activity && activity.projectId !== current?.id && (
-        <JobStatus job={activity.job} cueCount={0} global />
-      )}
-      {current ? <Workspace key={current.id} project={current} /> : <Home />}
+      <BackgroundJob />
+      {current
+        ? <Suspense fallback={<Loading />}><Workspace key={current.id} project={current} /></Suspense>
+        // An address that names a Project opens it without flashing the list first.
+        : projectId ? <Loading /> : <Home />}
     </div>
   )
 }

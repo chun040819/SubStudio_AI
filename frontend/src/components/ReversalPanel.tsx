@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CheckField } from '@/components/fields'
 import { api, type Reversal } from '@/api'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { AppButton } from '@/components/AppButton'
 import { type Message, useI18n } from '@/lib/i18n'
 
 const TOOL: Record<Reversal['steps'][number]['tool'], Message> = {
@@ -66,7 +66,7 @@ export function ReversalPanel({ projectId, conversationId, planId, version, busy
   const done = !listing.blockers.includes('CHANGED_SINCE') && active.length > 0
   const sure = !!preview?.digest && preview.blockers.length === 0
   return (
-    <section aria-label={t('Reverse changes')} className="space-y-2 rounded border p-2 text-sm">
+    <section aria-label={t('Reverse changes')} className="space-y-2 ap-box text-sm">
       <p className="font-medium">{t('Reverse changes')}</p>
       {listing.blockers.includes('CHANGED_SINCE') && (
         <p role="status">{t('The Project was edited after this task. Reversal is unavailable.')}</p>
@@ -95,15 +95,14 @@ export function ReversalPanel({ projectId, conversationId, planId, version, busy
       {sure && <p>{t('Reversing changes {count} Cues', { count: preview.changes.length })}</p>}
       {error && <p role="alert">{error}</p>}
       <div className="flex flex-wrap gap-2">
-        <GlassButton size="sm" material="tinted" disabled={busy || working || !sure} onClick={() => void apply()}>
+        <AppButton disabled={busy || working || !sure} onClick={() => void apply()}>
           {t('Reverse selected steps')}
-        </GlassButton>
-        <GlassButton
-          size="sm" material="tinted" disabled={busy || working || !done}
+        </AppButton>
+        <AppButton disabled={busy || working || !done}
           onClick={() => void choose(active.map((step) => step.id))}
         >
           {t('Undo whole task')}
-        </GlassButton>
+        </AppButton>
       </div>
       <p className="text-muted-foreground text-xs">{t('Redo with Undo on the Project history.')}</p>
     </section>

@@ -1,5 +1,5 @@
 import type { DisplayMode, Project } from '@/api'
-import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
+import { SegmentedTabs } from '@/components/SegmentedTabs'
 import { displayModeNames, untranslatedCount } from '@/lib/display'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
@@ -12,12 +12,9 @@ export function DisplayModeToggle({ project, locked }: { project: Project; locke
   const edit = useStore((s) => s.edit)
   const current = project.displayMode ?? 'original'
   return (
-    <fieldset disabled={locked} className="flex flex-col gap-2 text-sm">
-      <legend className="text-muted-foreground mb-2">{t('Display Mode')}</legend>
-      <GlassTabs
+    <fieldset disabled={locked} aria-label={t('Display Mode')} className="grid gap-2">
+      <SegmentedTabs
         aria-label={t('Display Mode')}
-        size="sm"
-        className="[&_[role=radio]]:flex-1 [&_[role=radio]]:px-2"
         value={current}
         options={modes.map((value) => ({ value, label: t(displayModeNames[value]) }))}
         onValueChange={(mode) => {
@@ -46,5 +43,5 @@ export function UntranslatedNote({ project }: { project: Project }) {
     : count === 1
       ? '{count} Cue has no Translation and will show the original only.'
       : '{count} Cues have no Translation and will show the original only.'
-  return <p className="text-xs text-amber-400">{t(message, { count })}</p>
+  return <p className="text-xs text-warning">{t(message, { count })}</p>
 }

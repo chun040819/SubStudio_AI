@@ -1,6 +1,8 @@
+import { ListChecks, WandSparkles } from 'lucide-react'
 import { Diagnostic } from '@/components/Diagnostic'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
+import { AppButton } from '@/components/AppButton'
+import { AppDialog, AppDialogBar, AppDialogContent, AppDialogTrigger } from '@/components/AppDialog'
+import { ToolRow } from '@/components/ToolRow'
 import { useI18n } from '@/lib/i18n'
 import type { Project } from '@/api'
 import { formatDuration } from '@/lib/format'
@@ -28,13 +30,13 @@ export function CueDiff({ original, text }: { original: string; text: string }) 
   const { prefix, removed, added, suffix } = cueDiff(original, text)
   return (
     <div className="grid gap-2 sm:grid-cols-2">
-      <div className="rounded bg-muted p-2 text-sm">
+      <div className="ap-box text-sm">
         <p className="text-muted-foreground mb-1 text-xs">{t('Original')}</p>
         <p className="whitespace-pre-wrap break-words">
           {prefix}<del className="text-destructive">{removed}</del>{suffix}
         </p>
       </div>
-      <div className="rounded bg-muted p-2 text-sm">
+      <div className="ap-box text-sm">
         <p className="text-muted-foreground mb-1 text-xs">{t('Suggested')}</p>
         <p className="whitespace-pre-wrap break-words">
           {text ? <>{prefix}<ins className="font-medium">{added}</ins>{suffix}</> : t('Remove all text')}
@@ -57,50 +59,42 @@ export function PolishControl({ project, locked }: { project: Project; locked: b
 
   return (
     <>
-      <GlassButton size="sm" material="tinted" disabled={locked || !canPolish} onClick={() => void polish()}>
-        {t('AI Polish')}
-      </GlassButton>
-      <GlassDialog>
+      <ToolRow icon={<WandSparkles className="ap-icon" />} title={t('AI Polish')} detail={t('Suggest easier-to-read wording to review')}
+        chevron={false} disabled={locked || !canPolish} onClick={() => void polish()} />
+      <AppDialog>
         {entries.length > 0 && (
-          <GlassDialogTrigger asChild disabled={locked}>
-            <GlassButton size="sm" material="tinted" disabled={locked}>
-              {t('Review ({count})', { count: entries.length })}
-            </GlassButton>
-          </GlassDialogTrigger>
+          <AppDialogTrigger>
+            <ToolRow icon={<ListChecks className="ap-icon" />} title={t('AI Polish suggestions')} value={entries.length} disabled={locked} />
+          </AppDialogTrigger>
         )}
-        <GlassDialogContent className="w-[min(42rem,calc(100%-2rem))]! max-h-[85dvh] overflow-auto">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <GlassDialogTitle>{t('AI Polish suggestions')}</GlassDialogTitle>
-            <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
-              disabled={locked || entries.length === 0}
+        <AppDialogContent wide>
+          <AppDialogBar title={t('AI Polish suggestions')} dismiss={t('Close')} action={
+            <AppButton variant="primary" disabled={locked || entries.length === 0}
               onClick={() => void review('accept', Object.fromEntries(entries.map(({ cue, suggestion }) => [cue.id, suggestion])))}
             >
               {t('Accept all')}
-            </GlassButton>
-          </div>
+            </AppButton>
+          } />
           {error && <Diagnostic detail={error} />}
           {entries.length === 0 && <p role="status" className="text-muted-foreground text-sm">{t('No suggestions to review.')}</p>}
-          <ul className="divide-y">
+          <ul className="ap-group divide-y empty:hidden">
             {entries.map(({ cue, suggestion }) => (
-              <li key={cue.id} className="space-y-2 py-3">
+              <li key={cue.id} className="space-y-2 p-4">
                 <p className="text-muted-foreground text-xs tabular-nums">{formatDuration(cue.start)}</p>
                 <CueDiff original={suggestion.original} text={suggestion.text} />
                 <div className="flex justify-end gap-2">
-                  <GlassButton size="sm" disabled={locked} onClick={() => void review('revert', { [cue.id]: suggestion })}>
+                  <AppButton disabled={locked} onClick={() => void review('revert', { [cue.id]: suggestion })}>
                     {t('Revert')}
-                  </GlassButton>
-                  <GlassButton size="sm" disabled={locked} onClick={() => void review('accept', { [cue.id]: suggestion })}>
+                  </AppButton>
+                  <AppButton disabled={locked} onClick={() => void review('accept', { [cue.id]: suggestion })}>
                     {t('Accept')}
-                  </GlassButton>
+                  </AppButton>
                 </div>
               </li>
             ))}
           </ul>
-          <GlassDialogFooter>
-            <GlassDialogClose>{t('Close')}</GlassDialogClose>
-          </GlassDialogFooter>
-        </GlassDialogContent>
-      </GlassDialog>
+        </AppDialogContent>
+      </AppDialog>
     </>
   )
 }

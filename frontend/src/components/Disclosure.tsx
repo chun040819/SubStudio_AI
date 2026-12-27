@@ -1,14 +1,10 @@
+import { ChevronDown } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-import {
-  GlassAccordion,
-  GlassAccordionContent,
-  GlassAccordionItem,
-  GlassAccordionTrigger,
-} from '@/components/liquid-glass/glass-accordion'
+import { cn } from '@/lib/utils'
 
-/** One collapsible section: the installed Glass accordion with a single item (replaces `<details>`). */
-export function Disclosure({ summary, children, defaultOpen = false, onOpenChange, className = '' }: {
+/** One collapsible section over native `<details>`. */
+export function Disclosure({ summary, children, defaultOpen = false, onOpenChange, className }: {
   summary: ReactNode
   children: ReactNode
   defaultOpen?: boolean
@@ -16,16 +12,12 @@ export function Disclosure({ summary, children, defaultOpen = false, onOpenChang
   className?: string
 }) {
   return (
-    <GlassAccordion
-      variant="tiles"
-      className={className}
-      defaultValue={defaultOpen ? ['item'] : []}
-      onValueChange={(value) => onOpenChange?.(value.length > 0)}
-    >
-      <GlassAccordionItem value="item">
-        <GlassAccordionTrigger>{summary}</GlassAccordionTrigger>
-        <GlassAccordionContent>{children}</GlassAccordionContent>
-      </GlassAccordionItem>
-    </GlassAccordion>
+    <details open={defaultOpen} className={cn('ap-disclosure', className)} onToggle={(event) => onOpenChange?.(event.currentTarget.open)}>
+      <summary>
+        <span className="min-w-0 break-words">{summary}</span>
+        <ChevronDown className="ap-icon" aria-hidden="true" />
+      </summary>
+      {children}
+    </details>
   )
 }

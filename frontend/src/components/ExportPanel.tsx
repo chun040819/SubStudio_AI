@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type DisplayMode, type ExportCard, type ExportFormat, type ExportState } from '@/api'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { AppButton } from '@/components/AppButton'
 import { formatDuration } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 
@@ -65,18 +65,17 @@ export function ExportPanel({ projectId, conversationId, revisionId, busy }: {
   const card = state?.view
   const blocked = card ? card.blockers.map((blocker) => blocker === 'NO_TRANSLATION' ? t('No Translation to export') : t('No Cues to export')) : []
   return (
-    <section aria-label={t('Export')} className="space-y-2 rounded border p-2 text-sm">
-      <p className="font-medium">{t('Export')}</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <SelectField label={t('Format')} className="w-40" value={format} onChange={(value) => setFormat(value as ExportFormat)}
+    <section aria-label={t('Export')} className="grid gap-2 text-sm">
+      <div className="grid grid-cols-2 items-end gap-2">
+        <SelectField label={t('Format')} value={format} onChange={(value) => setFormat(value as ExportFormat)}
           options={FORMATS.map((item) => ({ value: item, label: item.toUpperCase() }))} />
-        <SelectField label={t('Display Mode')} className="w-40" value={mode} onChange={(value) => setMode(value as DisplayMode)}
+        <SelectField label={t('Display Mode')} value={mode} onChange={(value) => setMode(value as DisplayMode)}
           options={MODES.map((item) => ({ value: item, label: item }))} />
         <TextField aria-label={t('Filename (optional)')} placeholder={t('Filename (optional)')} maxLength={120}
-          className="min-w-0 flex-1" value={filename} onValueChange={(value) => setFilename(value)} />
-        <GlassButton size="sm" material="tinted" disabled={busy || working || !conversationId || !!running} onClick={() => void request()}>
+          className="col-span-2" value={filename} onValueChange={(value) => setFilename(value)} />
+        <AppButton disabled={busy || working || !conversationId || !!running} onClick={() => void request()}>
           {t('Request export')}
-        </GlassButton>
+        </AppButton>
       </div>
       {error && <p role="alert">{error}</p>}
       {state && card && <Card card={card} blocked={blocked} />}
@@ -85,18 +84,17 @@ export function ExportPanel({ projectId, conversationId, revisionId, busy }: {
           {card.overwrite.replacesPreviousRender && (
             <CheckField checked={replace} onChange={setReplace} label={t('Replace the previous rendered video')} />
           )}
-          <GlassButton
-            size="sm" material="tinted"
+          <AppButton
             disabled={busy || working || card.blockers.length > 0 || (card.overwrite.replacesPreviousRender && !replace)}
             onClick={() => void approve()}
           >
             {t('Approve export')}
-          </GlassButton>
+          </AppButton>
         </div>
       )}
       {state?.approved && state.job && !state.ready && state.job.status !== 'failed' && (
         <progress aria-label={t('Rendering {percent}%', { percent: Math.round(state.job.progress * 100) })}
-          className="w-full" value={state.job.progress} max={1} />
+          className="ap-progress" value={state.job.progress} max={1} />
       )}
       {state?.job?.status === 'failed' && <p role="alert">{t('Export failed: {reason}', { reason: state.job.error ?? '' })}</p>}
       {state?.ready && conversationId && card && (
@@ -111,7 +109,7 @@ export function ExportPanel({ projectId, conversationId, revisionId, busy }: {
 function Card({ card, blocked }: { card: ExportCard; blocked: string[] }) {
   const { t } = useI18n()
   return (
-    <div className="space-y-0.5 rounded border p-2" aria-label={t('Export {name}', { name: card.filename })}>
+    <div className="space-y-1 ap-box" aria-label={t('Export {name}', { name: card.filename })}>
       <p className="font-medium break-all">{t('Export {name}', { name: card.filename })}</p>
       <p>{card.format.toUpperCase()} · {t('Language {language}', { language: card.language ?? '—' })} · {t('Display Mode {mode}', { mode: card.displayMode })}</p>
       <p>

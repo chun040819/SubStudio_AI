@@ -1,10 +1,12 @@
+import { SpellCheck } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type Candidate, type CandidateGrade, type CandidateSource, type CandidateType, type Project } from '@/api'
 import { CueDiff } from '@/components/PolishControl'
 import { Diagnostic } from '@/components/Diagnostic'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
+import { AppButton } from '@/components/AppButton'
+import { AppDialog, AppDialogBar, AppDialogContent, AppDialogTrigger } from '@/components/AppDialog'
+import { ToolRow } from '@/components/ToolRow'
 import { formatDuration } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
@@ -73,7 +75,7 @@ function Row({
         : null
   const audio = `/api/projects/${projectId}/video#t=${candidate.cueStartUs / 1_000_000},${candidate.cueEndUs / 1_000_000}`
   return (
-    <li className="space-y-2 py-3">
+    <li className="space-y-2 p-4">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <CheckField
           hideLabel
@@ -88,12 +90,12 @@ function Row({
         {note && <span role="status" className="text-destructive">{note}</span>}
       </div>
       {!candidate.stale && <CueDiff original={cueText} text={apply(cueText, candidate, replacement)} />}
-      <ul className="text-muted-foreground list-disc space-y-0.5 pl-5 text-xs">
+      <ul className="text-muted-foreground list-disc space-y-1 pl-5 text-xs">
         {candidate.reasons.map((reason) => <li key={reason}>{reason}</li>)}
         {candidate.sources.filter((s) => s.counted !== false).map((source, index) => <Source key={index} source={source} projectId={projectId} />)}
       </ul>
       <div className="flex flex-wrap items-center gap-2">
-        <audio controls preload="none" src={audio} className="h-8" aria-label={t('Replay audio')} />
+        <audio controls preload="none" src={audio} className="h-9 max-w-full" aria-label={t('Replay audio')} />
         {acceptable(candidate) && (
           <TextField
             aria-label={t('Edit replacement')}
@@ -104,7 +106,7 @@ function Row({
           />
         )}
         {(candidate.status === 'pending' || candidate.status === 'inspect') && (
-          <GlassButton size="sm" disabled={locked} onClick={onReject}>{t('Reject')}</GlassButton>
+          <AppButton disabled={locked} onClick={onReject}>{t('Reject')}</AppButton>
         )}
       </div>
     </li>
@@ -165,58 +167,58 @@ export function CorrectionReview({ project, locked, cueIds }: {
 
   const total = items.filter((c) => c.status !== 'blocked').length
   return (
-    <GlassDialog open={open} onOpenChange={setOpen}>
-      <GlassDialogTrigger asChild disabled={locked}>
-        <GlassButton size="sm" material="tinted" disabled={locked}>
-          {open || total > 0 ? t('Corrections ({count})', { count: total }) : t('Correction review')}
-        </GlassButton>
-      </GlassDialogTrigger>
-      <GlassDialogContent className="w-[min(46rem,calc(100%-2rem))]! max-h-[85dvh] overflow-auto">
-        <GlassDialogTitle>{t('Correction suggestions')}</GlassDialogTitle>
-        <p className="text-muted-foreground text-xs">
+    <AppDialog open={open} onOpenChange={setOpen}>
+      <AppDialogTrigger>
+        <ToolRow icon={<SpellCheck className="ap-icon" />} title={t('Correction review')} detail={t('Fix terms and names from video evidence')}
+          value={open || total > 0 ? total : undefined} disabled={locked} />
+      </AppDialogTrigger>
+      <AppDialogContent wide>
+        <AppDialogBar title={t('Correction suggestions')} dismiss={t('Close')} action={
+          <AppButton variant="primary" disabled={locked || chosen.length === 0} onClick={() => setConfirming(true)}>
+            {t('Accept selected ({count})', { count: chosen.length })}
+          </AppButton>
+        } />
+        <div className="ap-sheet-body">
+        <p className="ap-footnote">
           {t('Corrections come from video and Glossary evidence, separate from AI Polish. Nothing changes until you confirm.')}
         </p>
         {cueIds && (
-          <GlassButton size="sm" material="tinted" disabled={locked || !cueIds.length}
-            onClick={() => void findCorrections(cueIds)}>{t('Find corrections in selected Cues')}</GlassButton>
+          <AppButton disabled={locked || !cueIds.length}
+            onClick={() => void findCorrections(cueIds)}>{t('Find corrections in selected Cues')}</AppButton>
         )}
-        <div className="flex flex-wrap items-end gap-2 text-xs">
-          <SelectField label={t('Grade')} className="w-40" value={grade} onChange={(value) => setGrade(value as CandidateGrade | '')}
+        <div className="ap-group ap-form grid-cols-2 sm:grid-cols-4">
+          <SelectField label={t('Grade')} value={grade} onChange={(value) => setGrade(value as CandidateGrade | '')}
             options={[{ value: '', label: t('All') }, ...GRADES.map((g) => ({ value: g, label: t(g) }))]} />
-          <SelectField label={t('Type')} className="w-40" value={type} onChange={(value) => setType(value as CandidateType | '')}
+          <SelectField label={t('Type')} value={type} onChange={(value) => setType(value as CandidateType | '')}
             options={[{ value: '', label: t('All') }, ...TYPES.map((k) => ({ value: k, label: t(k) }))]} />
-          <label className="grid gap-1">{t('From')}
-            <TextField className="w-24" inputMode="decimal" value={from} onValueChange={(value) => setFrom(value)} />
+          <label className="ap-label"><span>{t('From')}</span>
+            <TextField inputMode="decimal" value={from} onValueChange={(value) => setFrom(value)} />
           </label>
-          <label className="grid gap-1">{t('To')}
-            <TextField className="w-24" inputMode="decimal" value={to} onValueChange={(value) => setTo(value)} />
+          <label className="ap-label"><span>{t('To')}</span>
+            <TextField inputMode="decimal" value={to} onValueChange={(value) => setTo(value)} />
           </label>
         </div>
         {(error || loadError) && <Diagnostic detail={(error ?? loadError)!} />}
         <div className="flex flex-wrap items-center gap-2">
-          <GlassButton
-            size="sm" disabled={locked || selectable.length === 0}
+          <AppButton disabled={locked || selectable.length === 0}
             onClick={() => setSelected(new Set(selectable.map((c) => c.id)))}
           >
             {t('Select all acceptable')}
-          </GlassButton>
-          <GlassButton size="sm" disabled={locked || chosen.length === 0} onClick={() => void run('reject', chosen)}>
+          </AppButton>
+          <AppButton disabled={locked || chosen.length === 0} onClick={() => void run('reject', chosen)}>
             {t('Reject selected ({count})', { count: chosen.length })}
-          </GlassButton>
-          <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked || chosen.length === 0} onClick={() => setConfirming(true)}>
-            {t('Accept selected ({count})', { count: chosen.length })}
-          </GlassButton>
+          </AppButton>
         </div>
         {confirming && chosen.length > 0 && (
-          <div role="alertdialog" className="bg-muted flex flex-wrap items-center justify-between gap-2 rounded p-2 text-sm">
+          <div role="alertdialog" className="ap-group flex flex-wrap items-center justify-between gap-2 p-4 text-sm">
             <span>{t('Apply {count} corrections to the Cues? Unselected Cues stay unchanged. One Undo reverts them all.', { count: chosen.length })}</span>
-            <GlassButton material="tinted" className="bg-neutral-900 text-white dark:bg-white dark:text-neutral-900" size="sm" disabled={locked} onClick={() => void run('accept', chosen)}>
+            <AppButton disabled={locked} onClick={() => void run('accept', chosen)}>
               {t('Confirm {count}', { count: chosen.length })}
-            </GlassButton>
+            </AppButton>
           </div>
         )}
         {items.length === 0 && <p role="status" className="text-muted-foreground text-sm">{t('No corrections match.')}</p>}
-        <ul className="divide-y">
+        <ul className="ap-group divide-y empty:hidden">
           {items.map((candidate) => (
             <Row
               key={candidate.id}
@@ -240,10 +242,8 @@ export function CorrectionReview({ project, locked, cueIds }: {
             />
           ))}
         </ul>
-        <GlassDialogFooter>
-          <GlassDialogClose>{t('Close')}</GlassDialogClose>
-        </GlassDialogFooter>
-      </GlassDialogContent>
-    </GlassDialog>
+        </div>
+      </AppDialogContent>
+    </AppDialog>
   )
 }

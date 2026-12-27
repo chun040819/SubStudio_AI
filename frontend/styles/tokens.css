@@ -1,0 +1,76 @@
+/* Apple HIG。由 tokens.json 產生，勿手改。 */
+@layer tokens {
+  :root {
+    color-scheme: light dark;
+    --apple-grouped-background: light-dark(#f2f2f7, #000000);
+    --apple-content-background: light-dark(#ffffff, #1c1c1e);
+    --apple-tertiary-background: light-dark(#f2f2f7, #2c2c2e);
+    --apple-label: light-dark(#000000, #ffffff);
+    --apple-secondary-label: light-dark(#6c6c70, #aeaeb2);
+    --apple-separator: light-dark(#c6c6c8, #38383a);
+    --apple-tint: light-dark(#1e6ef4, #5cb8ff);
+    --apple-tint-fill: light-dark(#1e6ef4, #1e6ef4);
+    --apple-on-tint: light-dark(#ffffff, #ffffff);
+    --apple-green: light-dark(#008932, #4ad968);
+    --apple-orange: light-dark(#c55300, #ffa056);
+    --apple-red: light-dark(#e9152d, #ff6165);
+    --apple-fill: light-dark(#7676801f, #7676803d);
+    --apple-segment-selected: light-dark(#ffffff, #636366);
+    --apple-control-knob: light-dark(#ffffff, #ffffff);
+    --apple-scrim: light-dark(#00000033, #0000007a);
+    --apple-stage: light-dark(#000000, #000000);
+    --apple-on-stage: light-dark(#ffffff, #ffffff);
+    --apple-cue: light-dark(#1e6ef459, #5cb8ff59);
+    --apple-cut: light-dark(#e9152d47, #ff616552);
+    --apple-cue-solid: light-dark(#c3d8fc, #21425c);
+    --apple-font-text: -apple-system, BlinkMacSystemFont, system-ui, "PingFang TC", "Noto Sans TC", sans-serif;
+    --apple-large-title: 700 2.125rem/1.2059 var(--apple-font-text);
+    --apple-title-1: 700 1.75rem/1.2143 var(--apple-font-text);
+    --apple-title-2: 700 1.375rem/1.2727 var(--apple-font-text);
+    --apple-title-3: 600 1.25rem/1.25 var(--apple-font-text);
+    --apple-headline: 600 1.0625rem/1.2941 var(--apple-font-text);
+    --apple-body: 400 1.0625rem/1.2941 var(--apple-font-text);
+    --apple-callout: 400 1rem/1.3125 var(--apple-font-text);
+    --apple-subhead: 400 0.9375rem/1.3333 var(--apple-font-text);
+    --apple-subhead-emphasized: 600 0.9375rem/1.3333 var(--apple-font-text);
+    --apple-footnote: 400 0.8125rem/1.3846 var(--apple-font-text);
+    --apple-caption-1: 400 0.75rem/1.3333 var(--apple-font-text);
+    --apple-caption-2: 600 0.6875rem/1.1818 var(--apple-font-text);
+    --apple-space-2: 0.125rem;
+    --apple-space-4: 0.25rem;
+    --apple-space-8: 0.5rem;
+    --apple-space-12: 0.75rem;
+    --apple-space-16: 1rem;
+    --apple-space-20: 1.25rem;
+    --apple-space-24: 1.5rem;
+    --apple-space-32: 2rem;
+    --apple-space-44: 2.75rem;
+    --apple-space-96: 6rem;
+    --apple-radius-small: 8px;
+    --apple-radius-control: 12px;
+    --apple-radius-group: 26px;
+    --apple-radius-sheet: 34px;
+    --apple-radius-capsule: 9999px;
+    --apple-shadow-nav: 0 8px 32px light-dark(#0000001f, #00000066);
+    --apple-shadow-segment: 0 1px 4px light-dark(#0000001f, #00000066);
+    --apple-shadow-sheet: 0 16px 64px light-dark(#00000033, #00000099);
+    --apple-control: 2.25rem;
+    --apple-row: 2.75rem;
+    --apple-sidebar-row: 2.25rem;
+    --apple-tab-bar: 3.875rem;
+    --apple-sidebar: 12.5rem;
+    --apple-icon: 1.375rem;
+    --apple-readable: 40rem;
+    --apple-sheet: 30rem;
+    --apple-panel: 22.5rem;
+    --apple-sheet-wide: 46rem;
+    --apple-motion: 250ms cubic-bezier(0.32, 0.72, 0, 1);
+    --grid-columns: 4; --grid-gutter: 1rem; --grid-margin: 1rem;
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+  @media (width >= 46.5rem) { :root { --grid-columns: 8; --grid-gutter: 1.25rem; --grid-margin: 1.25rem; } } /* regular */
+  @media (width >= 64rem) { :root { --grid-columns: 12; --grid-gutter: 1.5rem; --grid-margin: 1.5rem; } } /* wide */
+  @media (width >= 80rem) { :root { --grid-columns: 12; --grid-gutter: 1.5rem; --grid-margin: 1.5rem; } } /* inspector */
+  @media (pointer: coarse) { :root { --apple-control: 2.75rem; --apple-row: 3.25rem; --apple-sidebar-row: 2.75rem; } }
+}

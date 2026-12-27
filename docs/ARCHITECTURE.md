@@ -35,7 +35,7 @@ flowchart LR
 
 | Layer | Choice |
 |---|---|
-| Frontend | React, Vite, TypeScript, Tailwind CSS, shadcn/ui, Zustand. English UI. Vite dev proxy → `/api`; in the container FastAPI serves the built `frontend/dist`. |
+| Frontend | React, Vite, TypeScript, Tailwind CSS with Apple HIG tokens (ADR-0018), Zustand. Traditional Chinese and English UI. Vite dev proxy → `/api`; in the container FastAPI serves the built `frontend/dist`. |
 | Backend | Python 3.12 (uv), FastAPI, `openai` SDK (ASR + LLM), `pysubs2`, `opencc` (`s2twp`), pytest. |
 | Media | Debian ffmpeg 7 (has libass) inside the container; locally `ffmpeg-full` (Homebrew, keg-only). Via `FFMPEG_BIN` / `FFPROBE_BIN`. Startup check for `subtitles` filter. |
 | Runtime | One Docker image (`Dockerfile`, target `app`) run by `compose.yaml`: port 8000, `./data` mounted at `/data`, `.env` for the API key. Target `test` runs pytest. See ADR-0004. |

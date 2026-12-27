@@ -1,8 +1,8 @@
 import { type Message, useI18n } from '@/lib/i18n'
-import type { ReactNode } from 'react'
+import { Group } from '@/components/ToolRow'
 import type { Decoration, PresetName, Project, StyleCatalog, SubtitleStyle } from '@/api'
 import { CheckField, RangeSlider } from '@/components/fields'
-import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
+import { SegmentedTabs } from '@/components/SegmentedTabs'
 import { useStore } from '@/store'
 
 const PRESET_LABELS: Record<PresetName, Message> = { shortform: 'Short-form', lecture: 'Lecture', cinema: 'Cinema' }
@@ -21,10 +21,8 @@ function Choice<T extends string>({
   return (
     <div className="flex flex-col gap-1">
       <span className="text-muted-foreground text-xs">{label}</span>
-      <GlassTabs
+      <SegmentedTabs
         aria-label={label}
-        size="sm"
-        className="[&_[role=radio]]:flex-1 [&_[role=radio]]:px-2"
         value={value}
         options={options.map(([option, text]) => ({ value: option, label: text }))}
         // Re-picking the current option is not an edit, so the Preset stays.
@@ -54,41 +52,21 @@ function Slider({
   onChange: (value: number) => void
 }) {
   return (
-    // The slider has no disabled prop: a disabled Slider (or a locked panel) just stops answering.
-    <div className={`group-disabled:pointer-events-none group-disabled:opacity-50 ${disabled ? 'pointer-events-none opacity-50' : ''}`}>
-      <RangeSlider
-        label={`${label} (${unit})`}
-        size="sm"
-        value={value}
-        min={min}
-        max={max}
-        step={step}
-        onChange={onChange}
-      />
-    </div>
+    <RangeSlider label={`${label} (${unit})`} value={value} min={min} max={max} step={step} disabled={disabled} onChange={onChange} />
   )
 }
 
 function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   return (
-    <label className="flex items-center justify-between text-xs">
-      <span className="text-muted-foreground">{label}</span>
+    <label className="flex items-center justify-between text-sm">
+      <span>{label}</span>
       <input
         type="color"
         value={value.toLowerCase()}
         onChange={(event) => onChange(event.target.value)}
-        className="h-6 w-10 cursor-pointer rounded border bg-transparent"
+        className="ap-swatch"
       />
     </label>
-  )
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-2">
-      <h3 className="text-muted-foreground text-xs font-medium">{title}</h3>
-      {children}
-    </section>
   )
 }
 
@@ -109,14 +87,10 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
   const { decoration } = style
 
   return (
-    <fieldset disabled={locked} className="group flex flex-col gap-5 text-sm">
-      <legend className="text-muted-foreground mb-2">{t('Subtitle Style')}</legend>
-
-      <div className="flex flex-col gap-1">
-        <GlassTabs
+    <fieldset disabled={locked} aria-label={t('Subtitle Style')} className="grid min-w-0 gap-6">
+      <Group form title={t('Preset')}>
+        <SegmentedTabs
           aria-label={t('Preset')}
-          size="sm"
-          className="[&_[role=radio]]:flex-1 [&_[role=radio]]:px-2"
           value={style.preset}
           options={presetNames.map((name) => ({ value: name, label: t(PRESET_LABELS[name]) }))}
           onValueChange={(name) => {
@@ -124,9 +98,9 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
           }}
         />
         {style.preset === 'custom' && <p className="text-muted-foreground text-xs">{t('Custom — pick a Preset to start over.')}</p>}
-      </div>
+      </Group>
 
-      <Section title={t('Text')}>
+      <Group form title={t('Text')}>
         <Choice
           label={t('Font')}
           value={style.font}
@@ -137,9 +111,9 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
           onChange={(font) => change({ font })}
         />
         <CheckField checked={style.bold} onChange={(bold) => change({ bold })} label={t('Bold')} />
-      </Section>
+      </Group>
 
-      <Section title={t('Layout')}>
+      <Group form title={t('Layout')}>
         <Choice
           label={t('Position')}
           value={style.position}
@@ -178,9 +152,9 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
           ]}
           onChange={(order) => change({ order })}
         />
-      </Section>
+      </Group>
 
-      <Section title={t('Legibility')}>
+      <Group form title={t('Legibility')}>
         <Choice
           label={t('Decoration')}
           value={decoration.type}
@@ -218,10 +192,10 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
             <ColorField label={t('Box color')} value={decoration.color} onChange={(color) => change({ decoration: { ...decoration, color } })} />
           </>
         )}
-      </Section>
+      </Group>
 
       {(['original', 'translation'] as const).map((kind) => (
-        <Section key={kind} title={t(kind === 'original' ? 'Original row' : 'Translation row')}>
+        <Group form key={kind} title={t(kind === 'original' ? 'Original row' : 'Translation row')}>
           <Slider
             label={t('Size (of video height)')}
             value={style[kind].sizePct}
@@ -231,7 +205,7 @@ export function StylePanel({ project, locked }: { project: Project; locked: bool
             onChange={(sizePct) => change({ [kind]: { ...style[kind], sizePct } })}
           />
           <ColorField label={t('Color')} value={style[kind].color} onChange={(color) => change({ [kind]: { ...style[kind], color } })} />
-        </Section>
+        </Group>
       ))}
     </fieldset>
   )

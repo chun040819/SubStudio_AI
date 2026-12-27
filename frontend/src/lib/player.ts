@@ -14,6 +14,29 @@ export function seekSourceUs(us: number) {
   if (player.video) player.video.currentTime = us / 1_000_000
 }
 
+// One frame loop serves every subscriber, and it calls them only when the playhead has moved.
+const listeners = new Set<(time: number) => void>()
+let frame = 0
+let lastTime = Number.NaN
+
+function tick() {
+  const time = player.video?.currentTime ?? 0
+  if (time !== lastTime) {
+    lastTime = time
+    for (const listener of listeners) listener(time)
+  }
+  frame = requestAnimationFrame(tick)
+}
+
+function onPlayhead(listener: (time: number) => void) {
+  if (!listeners.size) frame = requestAnimationFrame(tick)
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+    if (!listeners.size) cancelAnimationFrame(frame)
+  }
+}
+
 /**
  * The playhead in Source Time, read every frame. The caller re-renders on every frame while the video
  * plays, so keep it in small leaf components; large lists should use `usePlayheadValue` instead.
@@ -27,24 +50,16 @@ export function usePlayhead(): number {
  * caller re-renders only when the derived value changes, not on every frame of playback.
  */
 export function usePlayheadValue<T>(select: (time: number) => T): T {
-  const latest = useRef(select)
   const [value, setValue] = useState(() => select(player.video?.currentTime ?? 0))
-  const shown = useRef(value)
+  const check = useRef<(time: number) => void>(() => {})
+  // Also runs after each render: a new selector can give a new value while the playhead stands still.
   useLayoutEffect(() => {
-    latest.current = select
-  })
-  useEffect(() => {
-    let frame = 0
-    const tick = () => {
-      const next = latest.current(player.video?.currentTime ?? 0)
-      if (!Object.is(next, shown.current)) {
-        shown.current = next
-        setValue(() => next)
-      }
-      frame = requestAnimationFrame(tick)
+    check.current = (time) => {
+      const next = select(time)
+      if (!Object.is(next, value)) setValue(() => next)
     }
-    tick()
-    return () => cancelAnimationFrame(frame)
-  }, [])
+    check.current(player.video?.currentTime ?? 0)
+  })
+  useEffect(() => onPlayhead((time) => check.current(time)), [])
   return value
 }

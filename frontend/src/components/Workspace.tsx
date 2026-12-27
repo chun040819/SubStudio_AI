@@ -1,36 +1,62 @@
-import type { AssistantScope } from '@/api'
-import { TextField } from '@/components/fields'
-import { useEffect, useMemo, useState } from 'react'
-import { isRunning, isProjectLocked, type Cue, type DraftPreview, type CaptionOptions, type Project } from '@/api'
-import { AssistantPanel } from '@/components/AssistantPanel'
+import {
+  ArrowLeft, Captions, MessageCircle, Palette, Redo2, Scissors, Share, Sparkles, Undo2, type LucideIcon,
+} from 'lucide-react'
+import { Activity, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  isProjectLocked, isRunning, type AssistantScope, type CaptionOptions, type Cue, type DraftPreview, type Project,
+} from '@/api'
+import { IconButton } from '@/components/AppButton'
 import { ASRReview } from '@/components/ASRReview'
-import { ProjectAIPanel } from '@/components/ProjectAIPanel'
-import { DraftPanel } from '@/components/DraftPanel'
-import { FillerPanel } from '@/components/FillerPanel'
-import { PausePanel } from '@/components/PausePanel'
-import { JoinReview } from '@/components/JoinReview'
-import { TimelineEditor } from '@/components/TimelineEditor'
+import { CorrectionReview } from '@/components/CorrectionReview'
 import { CueList } from '@/components/CueList'
+import { Diagnostic } from '@/components/Diagnostic'
 import { DisplayModeToggle } from '@/components/DisplayModeToggle'
-import { ExportMenu } from '@/components/ExportMenu'
+import { DraftPanel } from '@/components/DraftPanel'
+import { ExportSection } from '@/components/ExportSection'
+import { TextField } from '@/components/fields'
+import { FillerPanel } from '@/components/FillerPanel'
 import { GenerateControl } from '@/components/GenerateControl'
 import { JobStatus } from '@/components/JobStatus'
+import { JoinReview } from '@/components/JoinReview'
+import { LanguageButton } from '@/components/LanguageControl'
+import { PausePanel } from '@/components/PausePanel'
 import { PolishControl } from '@/components/PolishControl'
-import { CorrectionReview } from '@/components/CorrectionReview'
-import { Preview } from '@/components/Preview'
+import { CaptionMotion, Preview } from '@/components/Preview'
+import { ProjectAIPanel } from '@/components/ProjectAIPanel'
 import { ResegmentReview } from '@/components/ResegmentReview'
+import { SegmentedTabs } from '@/components/SegmentedTabs'
 import { StylePanel } from '@/components/StylePanel'
+import { TimelineEditor } from '@/components/TimelineEditor'
+import { Group } from '@/components/ToolRow'
 import { TranslateControl } from '@/components/TranslateControl'
-import { ArrowLeft } from 'lucide-react'
-import { Diagnostic } from '@/components/Diagnostic'
-import { LanguageControl } from '@/components/LanguageControl'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { useDrafts } from '@/lib/drafts'
-import { useI18n } from '@/lib/i18n'
-import { formatDuration } from '@/lib/format'
+import { type Message, useI18n } from '@/lib/i18n'
+import { useMediaQuery } from '@/lib/media'
+import { projectHash, type Section, useRoute } from '@/lib/route'
 import { useStore } from '@/store'
 
+const AssistantPanel = lazy(() => import('@/components/AssistantPanel').then((module) => ({ default: module.AssistantPanel })))
+
 const NO_CUES: Cue[] = []
+
+const NAV: { section: Section; label: Message; icon: LucideIcon }[] = [
+  { section: 'cues', label: 'Cues', icon: Captions },
+  { section: 'tools', label: 'AI tools', icon: Sparkles },
+  { section: 'style', label: 'Style', icon: Palette },
+  { section: 'edit', label: 'Cutting', icon: Scissors },
+  { section: 'export', label: 'Export', icon: Share },
+]
+
+const EDIT_VIEWS = ['drafts', 'pauses', 'fillers', 'joins'] as const
+type EditView = (typeof EDIT_VIEWS)[number]
+const EDIT_LABELS: Record<EditView, Message> = { drafts: 'Drafts', pauses: 'Pauses', fillers: 'Fillers', joins: 'Joins' }
+
+/** Mounts its content the first time it is shown, then keeps its state while hidden without running its effects. */
+function Pane({ shown, children }: { shown: boolean; children: ReactNode }) {
+  const [visited, setVisited] = useState(shown)
+  if (shown && !visited) setVisited(true)
+  return visited || shown ? <Activity mode={shown ? 'visible' : 'hidden'}>{children}</Activity> : null
+}
 
 function ProjectName({ name, locked }: { name: string; locked: boolean }) {
   const { t } = useI18n()
@@ -44,6 +70,7 @@ function ProjectName({ name, locked }: { name: string; locked: boolean }) {
   return (
     <TextField
       aria-label={t('Project name')}
+      title={name}
       value={draft}
       disabled={locked}
       onValueChange={(value) => setDraft(value)}
@@ -52,7 +79,7 @@ function ProjectName({ name, locked }: { name: string; locked: boolean }) {
         if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
         event.currentTarget.blur()
       }}
-      className="w-64 min-w-0"
+      className="ap-topbar-name"
     />
   )
 }
@@ -62,19 +89,34 @@ function SaveIndicator() {
   const { t } = useI18n()
   const labels = { saved: 'Saved', saving: 'Saving…', failed: 'Not saved' } as const
   return (
-    <span aria-live="polite" className={`text-xs ${state === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
+    <span aria-live="polite" className={`text-xs whitespace-nowrap max-sm:sr-only ${state === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
       {t(labels[state])}
     </span>
   )
 }
 
+function History({ locked }: { locked: boolean }) {
+  const { t } = useI18n()
+  const undo = useStore((s) => s.undo)
+  const redo = useStore((s) => s.redo)
+  const canUndo = useStore((s) => !!s.current?.canUndo || s.saveState === 'saving')
+  const canRedo = useStore((s) => !!s.current?.canRedo && s.saveState === 'saved')
+  return (
+    <>
+      <IconButton label={t('Undo')} disabled={locked || !canUndo} onClick={undo}><Undo2 className="ap-icon" /></IconButton>
+      <IconButton label={t('Redo')} disabled={locked || !canRedo} onClick={redo}><Redo2 className="ap-icon" /></IconButton>
+    </>
+  )
+}
+
 export function Workspace({ project }: { project: Project }) {
   const { t } = useI18n()
+  const { section } = useRoute()
   const close = useStore((s) => s.close)
   const refresh = useStore((s) => s.refresh)
   const error = useStore((s) => s.error)
   const startingJob = useStore((s) => s.startingJob)
-  const { width, height, durationSec, codec, hasAudio } = project.video
+  const { hasAudio } = project.video
   const [captions, setCaptions] = useState<CaptionOptions>({ semanticStyle: 'minimal' })
   const cues = project.cues ?? NO_CUES
   const running = isRunning(project)
@@ -83,13 +125,24 @@ export function Workspace({ project }: { project: Project }) {
   const lockedDraftId = running ? project.lastJob?.draftId : undefined
   const previewDraft = drafts.active?.baseRevisionId === project.revisionId ? drafts.active : undefined
   const [review, setReview] = useState<DraftPreview | null>(null)
+  const [editView, setEditView] = useState<EditView>('drafts')
+
+  // Wide screens show the Assistant beside the section; narrower ones show one of the two.
+  const roomy = useMediaQuery('(width >= 80rem)')
   const [assistant, setAssistant] = useState(false)
+  const [assistantInFront, setAssistantInFront] = useState(false)
+  const assistantShown = assistant && (roomy || assistantInFront)
+  const toggleAssistant = () => {
+    setAssistant(!assistantShown)
+    setAssistantInFront(!assistantShown)
+  }
   const [assistantScope, setAssistantScope] = useState<AssistantScope>()
   const assistantCueIds = assistantScope && 'cueIds' in assistantScope ? assistantScope.cueIds : []
   const toggleAssistantCue = (id: string) => {
     const ids = assistantCueIds.includes(id) ? assistantCueIds.filter((cueId) => cueId !== id) : [...assistantCueIds, id]
     setAssistantScope(ids.length ? { cueIds: ids } : undefined)
   }
+
   const preview = review && previewDraft && review.identity.draftId === previewDraft.id
     && review.identity.draftVersion === previewDraft.version
     && review.identity.baseRevision === project.revisionId ? review : null
@@ -107,6 +160,11 @@ export function Workspace({ project }: { project: Project }) {
   }, [project.id, refresh])
 
   useEffect(() => {
+    document.title = `${project.name} — SubStudio AI`
+    return () => { document.title = 'SubStudio AI' }
+  }, [project.name])
+
+  useEffect(() => {
     if (!running) return
     let stopped = false
     let timer: number
@@ -122,78 +180,125 @@ export function Workspace({ project }: { project: Project }) {
   }, [running, project.id, refresh])
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-card px-4 py-2.5">
-        <GlassButton size="sm" material="tinted" icon={<ArrowLeft />} iconPosition="start" onClick={close}>
-          {t('Projects')}
-        </GlassButton>
+    <>
+      <header className="ap-topbar">
+        <IconButton label={t('Projects')} onClick={() => void close()}><ArrowLeft className="ap-icon" /></IconButton>
         <ProjectName key={project.name} name={project.name} locked={locked} />
         <SaveIndicator />
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {!hasAudio && <span className="text-muted-foreground text-xs">{t('This video has no audio track')}</span>}
-          <GenerateControl project={project} />
-          <ASRReview key={`asr-${project.id}`} project={project} locked={locked} />
-          <TranslateControl project={project} draft={drafts.active} loadingDraft={drafts.busy} />
-          <PolishControl key={project.id} project={project} locked={locked} />
-          <CorrectionReview key={`fix-${project.id}`} project={project} locked={locked} />
-          <ResegmentReview key={`seg-${project.id}`} project={project} locked={locked} />
-          <GlassButton size="sm" material="tinted" aria-pressed={assistant} onClick={() => setAssistant((open) => !open)}>
-            {t('Assistant')}
-          </GlassButton>
-          <ExportMenu project={project} captions={captions} />
-          <LanguageControl />
+        <div className="ap-topbar-actions">
+          <History locked={locked} />
+          <LanguageButton />
+          <IconButton label={t('Assistant')} aria-pressed={assistantShown} onClick={toggleAssistant}><MessageCircle className="ap-icon" /></IconButton>
         </div>
       </header>
-      {error && <Diagnostic detail={error} className="border-b px-4 py-2" />}
+      {error && <Diagnostic detail={error} className="bg-card px-4 py-2" />}
 
-      <div className={`grid min-h-0 flex-1 overflow-y-auto lg:min-h-[36rem] lg:overflow-hidden ${assistant ? 'lg:grid-cols-[18rem_minmax(0,1fr)_17rem_20rem]' : 'lg:grid-cols-[18rem_minmax(0,1fr)_17rem]'}`}>
-        <CueList
-          cues={cues}
-          assistantSelection={assistant ? {
-            ids: assistantCueIds,
-            toggle: toggleAssistantCue,
-            selectText: (textRange) => setAssistantScope({ textRange }),
-          } : undefined}
-          locked={locked}
-          sourceLang={project.sourceLang ?? null}
-          targetLang={project.targetLang ?? null}
-        />
+      <div className="ap-work" data-section={section} data-assistant={assistant || undefined}
+        data-view={assistantShown && !roomy ? 'assistant' : undefined}>
+        <nav className="ap-nav" aria-label={t('Project sections')}>
+          {NAV.map(({ section: target, label, icon: Icon }) => (
+            <a key={target} className="ap-nav-item" href={projectHash(project.id, target)}
+              aria-current={target === section && (roomy || !assistantShown) ? 'page' : undefined}
+              onClick={() => setAssistantInFront(false)}>
+              <Icon className="ap-icon" aria-hidden="true" />
+              {t(label)}
+            </a>
+          ))}
+        </nav>
 
-        <main className="relative order-first flex min-h-64 flex-col items-center gap-2 bg-black p-4 lg:order-none lg:min-h-0">
+        <div className="ap-stage">
           {previewDraft && (
-            <span className="max-w-full truncate text-xs text-white">
-              {t('Draft playback: {name}', { name: previewDraft.name })}
-            </span>
+            <span className="text-xs break-words">{t('Draft playback: {name}', { name: previewDraft.name })}</span>
           )}
-          <Preview key={project.id} project={project} cues={cues} cuts={playbackCuts} captions={captions} setCaptions={setCaptions} />
+          <Preview key={project.id} project={project} cues={cues} cuts={playbackCuts} captions={captions} />
           {project.lastJob && <JobStatus job={project.lastJob} cueCount={cues.length} />}
+        </div>
+
+        <TimelineEditor key={`timeline:${project.id}`} project={project} cues={cues} cuts={playbackCuts} drafts={drafts} locked={locked}
+          showTools={section === 'edit'}
+          onAssistantRange={assistant ? (interval) => setAssistantScope({ interval }) : undefined} />
+
+        <main className="ap-panel">
+          <Pane shown={section === 'cues'}>
+            <CueList
+              cues={cues}
+              empty={<GenerateControl project={project} prominent />}
+              assistantSelection={assistant ? {
+                ids: assistantCueIds,
+                toggle: toggleAssistantCue,
+                selectText: (textRange) => setAssistantScope({ textRange }),
+              } : undefined}
+              locked={locked}
+              sourceLang={project.sourceLang ?? null}
+              targetLang={project.targetLang ?? null}
+            />
+          </Pane>
+
+          <Pane shown={section === 'tools'}>
+            <h1 className="ap-large-title">{t('AI tools')}</h1>
+            <div className="ap-panel-body">
+              <Group title={t('Transcription')}>
+                <GenerateControl project={project} />
+                <ASRReview project={project} locked={locked} />
+              </Group>
+              <Group title={t('Translate and refine')}>
+                <TranslateControl project={project} draft={drafts.active} loadingDraft={drafts.busy} />
+                <PolishControl project={project} locked={locked} />
+                <CorrectionReview project={project} locked={locked} />
+                <ResegmentReview project={project} locked={locked} />
+              </Group>
+              <Group title={t('Privacy')}>
+                <ProjectAIPanel project={project} />
+              </Group>
+            </div>
+          </Pane>
+
+          <Pane shown={section === 'style'}>
+            <h1 className="ap-large-title">{t('Style')}</h1>
+            <div className="ap-panel-body">
+              <Group form title={t('Display Mode')}>
+                <DisplayModeToggle project={project} locked={locked} />
+              </Group>
+              <StylePanel project={project} locked={locked} />
+              <CaptionMotion captions={captions} setCaptions={setCaptions} />
+            </div>
+          </Pane>
+
+          <Pane shown={section === 'edit'}>
+            <h1 className="ap-large-title">{t('Cutting')}</h1>
+            <SegmentedTabs aria-label={t('Cutting tools')} value={editView} onValueChange={setEditView}
+              options={EDIT_VIEWS.map((value) => ({ value, label: t(EDIT_LABELS[value]) }))} />
+            <Pane shown={editView === 'drafts'}>
+              <DraftPanel project={project} drafts={drafts} lockedDraftId={lockedDraftId} locked={locked} preview={preview} setPreview={setReview} />
+            </Pane>
+            <Pane shown={editView === 'pauses'}>
+              <PausePanel project={project} drafts={drafts} locked={locked} />
+            </Pane>
+            <Pane shown={editView === 'fillers'}>
+              {hasAudio
+                ? <FillerPanel key={project.revisionId} project={project} drafts={drafts} locked={locked} />
+                : <p className="ap-footnote">{t('This video has no audio track')}</p>}
+            </Pane>
+            <Pane shown={editView === 'joins'}>
+              <JoinReview project={project} captions={captions} />
+            </Pane>
+          </Pane>
+
+          <Pane shown={section === 'export'}>
+            <h1 className="ap-large-title">{t('Export')}</h1>
+            <div className="ap-panel-body">
+              <ExportSection project={project} captions={captions} />
+            </div>
+          </Pane>
         </main>
 
-        <aside className="flex flex-col gap-6 overflow-y-auto border-l p-4">
-          <ProjectAIPanel key={project.id} project={project} />
-          <DraftPanel project={project} drafts={drafts} lockedDraftId={lockedDraftId} locked={locked} preview={preview} setPreview={setReview} />
-          {hasAudio && <FillerPanel key={`${project.id}:${project.revisionId}`} project={project} drafts={drafts} locked={locked} />}
-          <DisplayModeToggle project={project} locked={locked} />
-          <StylePanel project={project} locked={locked} />
-          <dl className="grid grid-cols-2 gap-y-2 text-sm">
-            <dt className="text-muted-foreground">{t('Duration')}</dt>
-            <dd>{formatDuration(durationSec)}</dd>
-            <dt className="text-muted-foreground">{t('Resolution')}</dt>
-            <dd>
-              {width}×{height}
-            </dd>
-            <dt className="text-muted-foreground">{t('Codec')}</dt>
-            <dd>{codec}</dd>
-            <dt className="text-muted-foreground">{t('Audio')}</dt>
-            <dd>{t(hasAudio ? 'Yes' : 'No audio track')}</dd>
-          </dl>
-        </aside>
-        {assistant && <AssistantPanel key={project.id} project={project} draft={drafts.active} scope={assistantScope} setScope={setAssistantScope} onClose={() => setAssistant(false)} />}
+        {assistant && (
+          <Suspense fallback={<aside className="ap-assistant"><p role="status">{t('Loading…')}</p></aside>}>
+            <AssistantPanel project={project} draft={drafts.active} scope={assistantScope} setScope={setAssistantScope}
+              onClose={() => setAssistant(false)} />
+          </Suspense>
+        )}
       </div>
-      <TimelineEditor key={`timeline:${project.id}`} project={project} cues={cues} cuts={playbackCuts} drafts={drafts} locked={locked}
-        onAssistantRange={assistant ? (interval) => setAssistantScope({ interval }) : undefined} />
-      <JoinReview key={`join:${project.id}`} project={project} captions={captions} />
-      <PausePanel key={`pauses:${project.id}`} project={project} drafts={drafts} locked={locked} />
-    </div>
+    </>
   )
 }

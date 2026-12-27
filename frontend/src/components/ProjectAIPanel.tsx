@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { AppButton } from '@/components/AppButton'
 import { CheckField, SelectField } from '@/components/fields'
 import { Disclosure } from '@/components/Disclosure'
 import { api, type AIDataType, type DiagnosticUsage, type Project, type ProjectAI } from '@/api'
@@ -86,17 +86,16 @@ export function ProjectAIPanel({ project }: { project: Project }) {
 
   const destination = data?.destinations.find((item) => item.id === destinationId) ?? data?.destinations[0]
   return (
-    <Disclosure className="py-3" summary={t('AI permissions & usage')} onOpenChange={setOpen}>
+    <Disclosure className="px-4" summary={t('AI permissions & usage')} onOpenChange={setOpen}>
       {open && (
-        <div className="mt-3 space-y-3 text-xs">
+        <div className="space-y-3 pb-4 text-xs">
           {error && <Diagnostic detail={error} />}
           {!data && !error && <p role="status">{t('Loading AI permissions…')}</p>}
           {destination && (
-            <fieldset disabled={saving} className="min-w-0 space-y-2 rounded border p-2">
-              <legend className="px-1 font-medium">{t('Allowed to send from this project')}</legend>
+            <fieldset disabled={saving} className="grid min-w-0 gap-2">
+              <legend className="mb-2 font-semibold">{t('Allowed to send from this project')}</legend>
               <SelectField
                 label={t('AI destination')}
-                className="w-full"
                 value={destination.id}
                 onChange={setDestinationId}
                 options={data?.destinations.map((item) => ({ value: item.id, label: item.model })) ?? []}
@@ -118,12 +117,12 @@ export function ProjectAIPanel({ project }: { project: Project }) {
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-medium">{t('AI usage by model')}</h3>
-            <GlassButton size="sm" disabled={saving} onClick={() => {
+            <AppButton disabled={saving} onClick={() => {
               setError(undefined)
               setReload(reload + 1)
             }}>
               {t('Refresh AI usage')}
-            </GlassButton>
+            </AppButton>
           </div>
           {data?.usage.length === 0 && <p className="text-muted-foreground">{t('No AI usage yet')}</p>}
           {data?.usage.map((entry) => (

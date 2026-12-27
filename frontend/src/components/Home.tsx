@@ -1,18 +1,24 @@
 import { type InterfaceLanguage, useI18n } from '@/lib/i18n'
 import { useEffect, useRef, useState } from 'react'
-import { Upload } from 'lucide-react'
+import { ChevronRight, Trash2 } from 'lucide-react'
 import type { Project } from '@/api'
 import { Diagnostic } from '@/components/Diagnostic'
 import { DiagnosticsPanel } from '@/components/DiagnosticsPanel'
 import { LanguageControl } from '@/components/LanguageControl'
-import { GlassButton } from '@/components/liquid-glass/glass-button'
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle, GlassDialogTrigger } from '@/components/liquid-glass/glass-dialog'
+import { AppButton, IconButton } from '@/components/AppButton'
+import { AlertBody, AppDialog, AppDialogClose, AppDialogContent, AppDialogTrigger } from '@/components/AppDialog'
+import { Group } from '@/components/ToolRow'
 import { formatDuration } from '@/lib/format'
 import { useStore } from '@/store'
 
 export function Home() {
   const { language, t } = useI18n()
-  const { projects, uploading, uploadProgress, error, loadProjects, upload } = useStore()
+  const projects = useStore((s) => s.projects)
+  const uploading = useStore((s) => s.uploading)
+  const uploadProgress = useStore((s) => s.uploadProgress)
+  const error = useStore((s) => s.error)
+  const loadProjects = useStore((s) => s.loadProjects)
+  const upload = useStore((s) => s.upload)
   const [dragging, setDragging] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
@@ -25,9 +31,10 @@ export function Home() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-3xl flex-1 space-y-6 overflow-y-auto p-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight">SubStudio AI</h1>
+    <main className="ap-home">
+      <div>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="ap-large-title">{t('Projects')}</h1>
         <div className="flex items-center gap-2">
           <DiagnosticsPanel />
           <LanguageControl />
@@ -36,6 +43,7 @@ export function Home() {
 
       <section
         aria-labelledby="video-import-title"
+        data-dragging={dragging || undefined}
         onDragOver={(event) => {
           event.preventDefault()
           setDragging(true)
@@ -46,22 +54,13 @@ export function Home() {
           setDragging(false)
           take(event.dataTransfer.files)
         }}
-        className={`grid justify-items-center gap-2 rounded-2xl border border-dashed px-5 py-9 text-center motion-safe:transition-colors ${
-          dragging ? 'border-sky-300 bg-sky-900/30' : 'border-white/20 bg-card'
-        }`}
+        className="ap-group ap-dropzone"
       >
-        <h2 id="video-import-title" className="text-lg font-semibold">{t('Drop a video here')}</h2>
+        <h2 id="video-import-title" className="ap-sheet-title">{t('Drop a video here')}</h2>
         <p className="text-muted-foreground text-sm">{t('MP4, MOV or WebM with an audio track.')}</p>
-        <GlassButton
-          material="tinted"
-          icon={<Upload />}
-          iconPosition="start"
-          className="mt-2 bg-sky-300 text-slate-950"
-          disabled={uploading}
-          onClick={() => input.current?.click()}
-        >
+        <AppButton variant="primary" className="mt-2" disabled={uploading} onClick={() => input.current?.click()}>
           {t(uploading ? 'Adding video…' : 'Choose video')}
-        </GlassButton>
+        </AppButton>
       </section>
       <input
         ref={input}
@@ -84,20 +83,21 @@ export function Home() {
                 : t('Uploading video — {percent}%', { percent: uploadProgress })}
           </p>
           {uploadProgress !== null && (
-            <progress aria-label={t('Video upload')} className="h-2 w-full" value={uploadProgress} max={100} />
+            <progress aria-label={t('Video upload')} className="ap-progress" value={uploadProgress} max={100} />
           )}
         </div>
       )}
 
       {error && <Diagnostic detail={error} />}
 
-      <section className="space-y-2">
-        <h2 className="font-medium">{t('Recent Projects')}</h2>
-        {projects.length === 0 && <p className="text-muted-foreground text-sm">{t('No Projects yet.')}</p>}
-        {projects.map((project) => (
-          <ProjectRow key={project.id} project={project} language={language} />
-        ))}
-      </section>
+      {projects.length === 0
+        ? <p className="ap-footnote">{t('No Projects yet.')}</p>
+        : (
+          <Group title={t('Recent Projects')}>
+            {projects.map((project) => <ProjectRow key={project.id} project={project} language={language} />)}
+          </Group>
+        )}
+      </div>
     </main>
   )
 }
@@ -107,29 +107,27 @@ function ProjectRow({ project, language }: { project: Project; language: Interfa
   const open = useStore((s) => s.open)
   const remove = useStore((s) => s.remove)
   const remover = (
-    <GlassDialog alert>
-      <GlassDialogTrigger asChild>
-        <GlassButton material="tinted" size="sm">{t('Delete')}</GlassButton>
-      </GlassDialogTrigger>
-      <GlassDialogContent>
-        <GlassDialogTitle>{t('Delete {name}?', { name: project.name })}</GlassDialogTitle>
-        <GlassDialogDescription>{t('This deletes the Project and its files.')}</GlassDialogDescription>
-        <GlassDialogFooter>
-          <GlassDialogClose>{t('Cancel')}</GlassDialogClose>
-          <GlassDialogClose variant="destructive" onClick={() => void remove(project.id)}>
-            {t('Delete')}
-          </GlassDialogClose>
-        </GlassDialogFooter>
-      </GlassDialogContent>
-    </GlassDialog>
+    <AppDialog alert>
+      <AppDialogTrigger>
+        <IconButton label={`${t('Delete')} ${project.name}`} variant="destructive" className="mr-3"><Trash2 className="ap-icon" /></IconButton>
+      </AppDialogTrigger>
+      <AppDialogContent>
+        <AlertBody title={t('Delete {name}?', { name: project.name })} detail={t('This deletes the Project and its files.')}>
+          <AppDialogClose>{t('Cancel')}</AppDialogClose>
+          <AppDialogClose variant="destructive" onClick={() => void remove(project.id)}>{t('Delete')}</AppDialogClose>
+        </AlertBody>
+      </AppDialogContent>
+    </AppDialog>
   )
 
   if (project.unreadable) {
     return (
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-medium">{project.name}</p>
-          <p className="text-sm text-red-300">{t('This Project cannot be read: {reason}', { reason: project.unreadable })}</p>
+      <div className="ap-project flex items-center">
+        <div className="ap-row min-w-0 flex-1">
+          <span className="ap-row-text">
+            <span className="ap-row-title break-words">{project.name}</span>
+            <span className="text-destructive text-sm break-words">{t('This Project cannot be read: {reason}', { reason: project.unreadable })}</span>
+          </span>
         </div>
         {remover}
       </div>
@@ -139,17 +137,16 @@ function ProjectRow({ project, language }: { project: Project; language: Interfa
   const { width, height, durationSec } = project.video
 
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-4 py-3">
-      <button type="button" className="min-w-0 flex-1 text-left" onClick={() => open(project)}>
-        <p className="truncate font-medium">{project.name}</p>
-        <p className="text-muted-foreground text-sm">
-          {formatDuration(durationSec)} · {width}×{height} ·{' '}
-          {new Date(project.updatedAt).toLocaleString(language)}
-        </p>
+    <div className="ap-project flex items-center">
+      <button type="button" className="ap-row min-w-0 flex-1" onClick={() => void open(project)}>
+        <span className="ap-row-text">
+          <span className="ap-row-title break-words">{project.name}</span>
+          <span className="ap-row-sub">
+            {formatDuration(durationSec)} · {width}×{height} · {new Date(project.updatedAt).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' })}
+          </span>
+        </span>
+        <ChevronRight className="ap-icon ap-chevron" aria-hidden="true" />
       </button>
-      <GlassButton material="tinted" size="sm" onClick={() => open(project)}>
-        {t('Open')}
-      </GlassButton>
       {remover}
     </div>
   )
