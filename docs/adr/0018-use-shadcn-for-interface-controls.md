@@ -1,5 +1,7 @@
 # Use shadcn/ui for interface controls
 
+**Superseded by [ADR 0019](./0019-solid-native-controls-with-section-navigation.md).**
+
 Supersedes [ADR 0005](./0005-use-liquid-glass-for-interface-controls.md).
 
 Every control comes from shadcn/ui (Radix primitives copied into `frontend/src/components/ui`), used directly at call sites rather than through app-specific button or dialog wrappers. Liquid Glass re-rasterized the page into WebGL each time a select, menu or dialog animated, which made common actions feel slow.

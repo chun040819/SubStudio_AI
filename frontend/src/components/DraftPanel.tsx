@@ -3,17 +3,12 @@ import { useState } from 'react'
 import { Disclosure } from '@/components/Disclosure'
 import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type Cue, type CutInterval, type Draft, type DraftPreview, type Project } from '@/api'
-import { Plus, Trash2 } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
+import { AppButton } from '@/components/AppButton'
 import type { useDrafts } from '@/lib/drafts'
-import { useI18n } from '@/lib/i18n'
+import { type Message, useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
 type CutInput = Record<keyof CutInterval, string>
-
-const FIELD = 'w-full'
 
 export function DraftPanel({
   project, drafts, locked, lockedDraftId, preview, setPreview,
@@ -44,14 +39,9 @@ export function DraftPanel({
   }
 
   return (
-    <section aria-label={t('Draft Edit Plans')} className="flex flex-col gap-3 text-sm">
-      <div className="flex flex-col gap-0.5">
-        <h3 className="text-sm font-semibold">{t('Draft Edit Plans')}</h3>
-        <p className="text-muted-foreground text-xs">{t('Try alternative edits without touching the committed Project.')}</p>
-      </div>
+    <section aria-label={t('Draft Edit Plans')} className="ap-group ap-form text-sm">
       <SelectField
         label={t('Active Draft')}
-        className="w-full"
         value={active?.id ?? ''}
         disabled={disabled}
         onChange={(value) => {
@@ -62,18 +52,18 @@ export function DraftPanel({
         options={[{ value: '', label: t('Committed Project') },
           ...(state?.drafts.map((draft) => ({ value: draft.id, label: draft.name })) ?? [])]}
       />
-      {error && <p role="alert" className="text-destructive text-xs break-words">{error}</p>}
+      {error && <p role="alert" className="text-destructive break-words">{error}</p>}
       {error && (
-        <Button variant="outline" size="sm" className="self-start" disabled={busy} onClick={() => void run(async () => {
+        <AppButton disabled={busy} onClick={() => void run(async () => {
           await refresh()
           return api.readDrafts(id)
         })}>
           {t('Reload drafts')}
-        </Button>
+        </AppButton>
       )}
-      {activeLocked && <Badge variant="outline" role="status" className="text-warning self-start">{t('This draft has a running Job')}</Badge>}
+      {activeLocked && <p role="status">{t('This draft has a running Job')}</p>}
       {active && revisionId && (
-        <DraftReview key={`review:${active.id}:${JSON.stringify(active.cutIntervals)}`} draft={active} preview={preview} cues={project.cues}
+        <DraftReview key={`review:${active.id}:${JSON.stringify([active.cutIntervals, active.timelineStep])}`} draft={active} preview={preview} cues={project.cues}
           disabled={disabled || activeLocked || saveState !== 'saved'} stale={active.baseRevisionId !== revisionId}
           revalidate={() => void run(() => api.revalidateDraft(id, active, revisionId))}
           review={(selection) => void run(async () => {
@@ -90,27 +80,31 @@ export function DraftPanel({
           })} />
       )}
       <form className="grid gap-2" onSubmit={(event) => { event.preventDefault(); void add() }}>
-        <Label htmlFor={`new-draft-${id}`}>{t('New draft name')}</Label>
-        <TextField id={`new-draft-${id}`} className={FIELD} maxLength={100} required value={newName} disabled={disabled}
-          onValueChange={(value) => setNewName(value)} />
+        <label className="ap-label">
+          <span>{t('New draft name')}</span>
+          <TextField maxLength={100} required value={newName} disabled={disabled}
+            onValueChange={(value) => setNewName(value)} />
+        </label>
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="outline" size="sm" disabled={disabled || !newName.trim()}><Plus />{t('Create draft')}</Button>
+          <AppButton type="submit" disabled={disabled || !newName.trim()}>{t('Create draft')}</AppButton>
           {active && (
-            <Button type="button" variant="ghost" size="sm" disabled={disabled || !newName.trim()}
-              onClick={() => void add(active)}>{t('Duplicate draft')}</Button>
+            <AppButton type="button" disabled={disabled || !newName.trim()}
+              onClick={() => void add(active)}>{t('Duplicate draft')}</AppButton>
           )}
         </div>
       </form>
       {active && (
-        <Disclosure summary={t('Edit draft')}>
         <DraftEditor key={`${active.id}:${active.version}`} draft={active} stale={active.baseRevisionId !== revisionId}
           disabled={disabled || activeLocked} duration={project.video.durationSec}
           save={(edit) => void run(() => api.editDraft(id, active.id, edit))}
           discard={() => void run(() => api.discardDraft(id, active.id))} />
-        </Disclosure>
       )}
     </section>
   )
+}
+
+const STEP_LABELS: Record<NonNullable<Draft['timelineStep']>['action'], Message> = {
+  remove: 'Remove selection', keep: 'Keep only selection', trim: 'Keep only selection', restore: 'Restore cut',
 }
 
 function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review, selectChanges, commit }: {
@@ -126,13 +120,15 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
 }) {
   const { t } = useI18n()
   if (stale) {
-    return <Button variant="outline" size="sm" className="self-start" disabled={disabled} onClick={revalidate}>{t('Revalidate draft')}</Button>
+    return <AppButton disabled={disabled} onClick={revalidate}>{t('Revalidate draft')}</AppButton>
   }
-  if (!draft.cutIntervals.length && !draft.translationProposal) return null
+  const step = draft.timelineStep
+  if (!draft.cutIntervals.length && !step && !draft.translationProposal) return null
   const candidates = draft.cutIntervals.map((cut, index) => ({
     cut, id: `cut-${index}`, range: `${cut.start}:${cut.end}`,
   }))
-  const selected = draft.selectedCutIds ? [...draft.selectedCutIds] : candidates.map(({ id }) => id)
+  const selected = draft.selectedCutIds ? [...draft.selectedCutIds]
+    : [...candidates.map(({ id }) => id), ...(step ? ['timeline'] : [])]
   if (draft.translationProposal && (draft.includeTranslations ?? true)) selected.push('translations')
   const toggle = (id: string) => selectChanges(
     selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id],
@@ -141,26 +137,30 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
   const affected = new Set(preview?.affectedIds)
 
   return (
-    <div className="bg-muted/40 grid gap-3 rounded-lg border p-3">
-      <fieldset className="grid gap-2" disabled={disabled}>
-        <legend className="mb-2 text-xs font-medium">{t('Review draft changes')}</legend>
+    <div className="grid gap-2 border-t pt-3">
+      <fieldset className="grid gap-1" disabled={disabled}>
+        <legend className="font-medium">{t('Review draft changes')}</legend>
         {candidates.map(({ cut, id, range }) => {
           const checked = selected.includes(id)
           return (
             <CheckField key={range} checked={checked} onChange={() => toggle(id)} label={intervals([cut])} />
           )
         })}
+        {step && (
+          <CheckField checked={selected.includes('timeline')} onChange={() => toggle('timeline')}
+            label={`${t(STEP_LABELS[step.action])}: ${intervals(step.sourceRangesUs.map(([start, end]) => ({ start: start / 1_000_000, end: end / 1_000_000 })))}`} />
+        )}
         {draft.translationProposal && (
           <CheckField checked={selected.includes('translations')} onChange={() => toggle('translations')}
             label={t('Include draft translations')} />
         )}
       </fieldset>
-      <Button variant="outline" size="sm" disabled={disabled || !selected.length} onClick={() => review(selected)}>
+      <AppButton disabled={disabled || !selected.length} onClick={() => review(selected)}>
         {t('Preview selected changes')}
-      </Button>
+      </AppButton>
       {preview && (
-        <div className="grid gap-2 border-t pt-3 text-xs" aria-live="polite">
-          <dl className="grid gap-1 break-words [&_dt]:font-medium">
+        <div className="grid gap-2 border-t pt-2" aria-live="polite">
+          <dl className="grid gap-1 break-words">
             <dt>{t('Current cuts')}</dt>
             <dd className="text-muted-foreground">{intervals(preview.beforeCutIntervals) || t('No cuts')}</dd>
             <dt>{t('Resulting cuts')}</dt>
@@ -174,7 +174,7 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
               <p className="mt-1 text-muted-foreground">{t('Playback skips cuts. Cues use source timing.')}</p>
               <ul className="mt-1 max-h-40 overflow-y-auto break-words">
                 {cues?.filter((cue) => affected.has(cue.id)).map((cue) => (
-                  <li key={cue.id} className="defer-row py-0.5 [contain-intrinsic-size:auto_none_auto_1.5rem]">{intervals([cue])} · {cue.text}</li>
+                  <li key={cue.id}>{intervals([cue])} · {cue.text}</li>
                 ))}
               </ul>
             </Disclosure>
@@ -183,12 +183,12 @@ function DraftReview({ draft, preview, cues, disabled, stale, revalidate, review
             <Disclosure defaultOpen summary={t('Draft translations ({language})', { language: preview.translationProposal.targetLang })}>
               <ul className="mt-1 max-h-40 overflow-y-auto break-words">
                 {preview.translationProposal.cues.filter((cue) => cue.translation).map((cue) => (
-                  <li key={cue.id} className="defer-row py-0.5 [contain-intrinsic-size:auto_none_auto_1.5rem]">{cue.text} · {cue.translation}</li>
+                  <li key={cue.id}>{cue.text} · {cue.translation}</li>
                 ))}
               </ul>
             </Disclosure>
           )}
-          <Button size="sm" disabled={disabled || !preview.eligible} onClick={commit}>{t('Confirm and commit')}</Button>
+          <AppButton variant="primary" disabled={disabled || !preview.eligible} onClick={commit}>{t('Confirm and commit')}</AppButton>
         </div>
       )}
     </div>
@@ -219,50 +219,54 @@ function DraftEditor({
   return (
     <>
     {confirmDialog}
-    <form className="grid gap-3 pt-1" onSubmit={(event) => {
+    <form className="grid gap-2 border-t pt-3" onSubmit={(event) => {
       event.preventDefault()
       const cutIntervals: CutInterval[] = cuts.map(({ start, end }) => ({ start: Number(start), end: Number(end) }))
-      save({ name: name.trim(), retainedPauseSec: Number(retained), cutIntervals, version: draft.version })
+      save({
+        name: name.trim(), retainedPauseSec: Number(retained), version: draft.version,
+        // Sending cuts replaces a staged timeline edit, so a rename must not send an empty list.
+        ...(!(draft.timelineStep && cutIntervals.length === 0) && { cutIntervals }),
+      })
     }}>
-      <div className="grid gap-1 text-xs">
+      <div className="grid gap-1">
         <span className="text-muted-foreground">{t('Base Revision')}</span>
-        <code className="bg-muted rounded px-1.5 py-0.5 font-mono break-all">{draft.baseRevisionId}</code>
-        {stale && <span role="status" className="text-warning">{t('Draft playback is unavailable for this earlier revision')}</span>}
+        <code className="break-all text-xs">{draft.baseRevisionId}</code>
+        {stale && <span role="status">{t('Draft playback is unavailable for this earlier revision')}</span>}
       </div>
-      <div className="grid gap-1.5">
-        <Label htmlFor={`draft-name-${draft.id}`}>{t('Draft name')}</Label>
-        <TextField id={`draft-name-${draft.id}`} className={FIELD} required maxLength={100} disabled={disabled}
+      <label className="ap-label">
+        <span>{t('Draft name')}</span>
+        <TextField required maxLength={100} disabled={disabled}
           value={name} onValueChange={(value) => setName(value)} />
-      </div>
-      <div className="grid gap-1.5">
-        <Label htmlFor={`draft-pause-${draft.id}`}>{t('Retained pause (seconds)')}</Label>
-        <TextField id={`draft-pause-${draft.id}`} className={FIELD} type="number" min="0" step="any" required disabled={disabled}
+      </label>
+      <label className="ap-label">
+        <span>{t('Retained pause (seconds)')}</span>
+        <TextField type="number" min="0" step="any" required disabled={disabled}
           value={retained} onValueChange={(value) => setRetained(value)} />
-      </div>
+      </label>
       <fieldset className="grid gap-2" disabled={disabled}>
-        <legend className="mb-2 text-sm font-medium">{t('Cuts in source time (seconds)')}</legend>
+        <legend>{t('Cuts in source time (seconds)')}</legend>
         {cuts.map(({ start, end }, index) => (
-          <div key={index} className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
-            <label className="grid min-w-0 gap-1 text-xs">{t('Start')}
-              <TextField className={FIELD} type="number" min="0" max={duration} step="any" required
+          <div key={index} className="grid grid-cols-2 gap-2">
+            <label className="ap-label"><span>{t('Start')}</span>
+              <TextField type="number" min="0" max={duration} step="any" required
                 value={start} onValueChange={(value) => updateCut(index, 'start', value)} />
             </label>
-            <label className="grid min-w-0 gap-1 text-xs">{t('End')}
-              <TextField className={FIELD} type="number" min="0" max={duration} step="any" required
+            <label className="ap-label"><span>{t('End')}</span>
+              <TextField type="number" min="0" max={duration} step="any" required
                 value={end} onValueChange={(value) => updateCut(index, 'end', value)} />
             </label>
-            <Button type="button" variant="ghost" size="icon" aria-label={t('Remove cut')} title={t('Remove cut')}
-              onClick={() => setCuts(cuts.filter((_, row) => index !== row))}><Trash2 /></Button>
+            <AppButton type="button" className="col-span-2 justify-self-start"
+              onClick={() => setCuts(cuts.filter((_, row) => index !== row))}>{t('Remove cut')}</AppButton>
           </div>
         ))}
-        <Button type="button" variant="outline" size="sm" className="justify-self-start"
-          onClick={() => setCuts([...cuts, { start: '', end: '' }])}><Plus />{t('Add cut')}</Button>
+        <AppButton type="button" className="justify-self-start"
+          onClick={() => setCuts([...cuts, { start: '', end: '' }])}>{t('Add cut')}</AppButton>
       </fieldset>
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={disabled || !name.trim()}>{t('Save draft')}</Button>
-        <Button type="button" variant="destructive" size="sm" disabled={disabled} onClick={() => {
+        <AppButton type="submit" disabled={disabled || !name.trim()}>{t('Save draft')}</AppButton>
+        <AppButton type="button" disabled={disabled} onClick={() => {
           void confirm(t('Discard draft {name}?', { name: draft.name })).then((ok) => { if (ok) discard() })
-        }}>{t('Discard draft')}</Button>
+        }}>{t('Discard draft')}</AppButton>
       </div>
     </form>
     </>

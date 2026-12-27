@@ -1,10 +1,7 @@
 import { useRef, useState } from 'react'
 import { CheckField, TextField } from '@/components/fields'
 import { api, type FillerReport, type Project } from '@/api'
-import { Search } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
+import { AppButton } from '@/components/AppButton'
 import type { useDrafts } from '@/lib/drafts'
 import { formatTime } from '@/lib/format'
 import { useI18n, type Message } from '@/lib/i18n'
@@ -62,17 +59,10 @@ export function FillerPanel({ project, drafts, locked }: {
   }
 
   return (
-    <section aria-label={t('Review filler cuts')} className="flex flex-col gap-3">
-      <div className="flex flex-col gap-0.5">
-        <h3 className="text-sm font-semibold">{t('Review filler cuts')}</h3>
-        <p className="text-muted-foreground text-xs">{t('Find hesitation words such as "um" and cut them in a draft.')}</p>
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="filler-terms" className="text-xs">{t('Custom filler terms (comma-separated)')}</Label>
-        <div className="flex gap-2">
+    <section aria-label={t('Review filler cuts')} className="ap-group ap-form text-sm">
+        <label className="ap-label">
+          <span>{t('Custom filler terms (comma-separated)')}</span>
           <TextField
-            id="filler-terms"
-            className="min-w-0 flex-1"
             value={custom}
             disabled={disabled}
             onValueChange={(value) => {
@@ -83,23 +73,19 @@ export function FillerPanel({ project, drafts, locked }: {
               setError(null)
             }}
           />
-          <Button variant="outline" disabled={disabled} onClick={() => void review(false)}>
-            <Search />
-            {t('Find fillers')}
-          </Button>
-        </div>
-      </div>
+        </label>
+        <AppButton className="justify-justify-self-start" disabled={disabled} onClick={() => void review(false)}>{t('Find fillers')}</AppButton>
 
-      {error && <p role="alert" className="text-destructive text-xs">{error}</p>}
-      {report?.candidates.length === 0 && <p role="status" className="text-muted-foreground text-xs">{t('No filler candidates')}</p>}
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {report?.candidates.length === 0 && <p role="status">{t('No filler candidates')}</p>}
       {report && report.candidates.length > 0 && (
         <>
-          <ul className="max-h-64 divide-y overflow-y-auto rounded-md border text-xs">
+          <ul className="divide-y">
             {report.candidates.map((item) => {
               const chars = Array.from(item.cueText)
               return (
-                <li key={item.id} className="defer-row px-2 py-2 [contain-intrinsic-size:auto_none_auto_3rem]">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <li key={item.id} className="py-2">
+                  <div className="flex flex-wrap items-center gap-x-3">
                     <CheckField
                       hideLabel
                       label={item.term}
@@ -112,29 +98,29 @@ export function FillerPanel({ project, drafts, locked }: {
                         setError(null)
                       }}
                     />
-                    {item.range && <span className="text-muted-foreground tabular-nums">{formatTime(item.range.startUs / US)} – {formatTime(item.range.endUs / US)}</span>}
-                    <span className="min-w-0 basis-full">{chars.slice(0, item.from).join('')}<mark className="bg-warning/25 text-foreground rounded-sm px-0.5">{item.term}</mark>{chars.slice(item.to).join('')}</span>
-                    {item.repeated && <Badge variant="outline">{t('Repeated filler')}</Badge>}
-                    {item.reason && <Badge variant="outline" className="text-muted-foreground">{t(reasons[item.reason])}</Badge>}
+                    {item.range && <span className="tabular-nums">{formatTime(item.range.startUs / US)} – {formatTime(item.range.endUs / US)}</span>}
+                    <span>{chars.slice(0, item.from).join('')}<mark>{item.term}</mark>{chars.slice(item.to).join('')}</span>
+                    {item.repeated && <span className="text-muted-foreground">{t('Repeated filler')}</span>}
+                    {item.reason && <span className="text-muted-foreground">{t(reasons[item.reason])}</span>}
                   </div>
                 </li>
               )
             })}
           </ul>
-          <Button className="self-start" variant="outline" size="sm" disabled={disabled || !selectedIds.length} onClick={() => void review(true)}>
+          <AppButton className="justify-self-start" disabled={disabled || !selectedIds.length} onClick={() => void review(true)}>
             {t('Preview selected filler cuts')}
-          </Button>
+          </AppButton>
         </>
       )}
 
       {impact && (
-        <div className="flex flex-col gap-2 border-t pt-3 text-xs" aria-live="polite">
-          <p className="font-medium tabular-nums">
+        <div className="grid gap-3 border-t pt-3" aria-live="polite">
+          <p className="tabular-nums">
             {t('Preview duration changes from {before} to {after} s', {
               before: (impact.beforeDurationUs / US).toFixed(3), after: (impact.afterDurationUs / US).toFixed(3),
             })}
           </p>
-          <ul className="max-h-40 list-inside list-disc overflow-y-auto">
+          <ul className="list-inside list-disc">
             {impact.cues.map((cue) => {
               const original = project.cues?.find((item) => item.id === cue.cueId)
               return (
@@ -147,10 +133,10 @@ export function FillerPanel({ project, drafts, locked }: {
             })}
             {impact.warnings.map((warning) => <li key={warning} className="text-muted-foreground">{t(timelineWarnings[warning])}</li>)}
           </ul>
-          <Button className="self-start" size="sm" disabled={disabled || staged} onClick={() => void stage()}>
+          <AppButton className="justify-self-start" disabled={disabled || staged} onClick={() => void stage()}>
             {t('Stage as a new draft')}
-          </Button>
-          {staged && <p role="status" className="text-success">{t('Staged. Review and commit it in Draft Edit Plans.')}</p>}
+          </AppButton>
+          {staged && <p role="status">{t('Staged. Review and commit it under Cutting, Drafts.')}</p>}
         </div>
       )}
     </section>

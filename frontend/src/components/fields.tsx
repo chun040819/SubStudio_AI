@@ -1,14 +1,10 @@
-import { useId, type ComponentProps, type ReactNode } from 'react'
+import { ChevronDown } from 'lucide-react'
+import type { ComponentProps, ReactNode } from 'react'
 
-import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Slider } from '@/components/ui/slider'
 import { cn } from '@/lib/utils'
 
-// Labelled field compositions of shadcn controls: they only translate the app's
-// call shape (label text, option lists, plain-value callbacks).
+// Native controls styled by the design system. They translate the app's call shape
+// (label text, option lists, plain-value callbacks) and hold no state.
 
 export function CheckField({ label, hideLabel, onChange, checked, disabled, name }: {
   label: string
@@ -19,91 +15,68 @@ export function CheckField({ label, hideLabel, onChange, checked, disabled, name
   disabled?: boolean
   name?: string
 }) {
-  const id = useId()
   return (
-    <span className="inline-flex items-center gap-2">
-      <Checkbox id={id} name={name} checked={checked} disabled={disabled} onCheckedChange={(next) => onChange(next === true)} />
-      <Label htmlFor={id} className={cn(hideLabel ? 'sr-only' : 'font-normal')}>{label}</Label>
-    </span>
+    <label className="ap-checkfield">
+      <input type="checkbox" className="ap-check" name={name} checked={checked} disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)} />
+      <span className={hideLabel ? 'sr-only' : 'min-w-0'}>{label}</span>
+    </label>
   )
 }
 
-export type SelectOption = { value: string; label: ReactNode; disabled?: boolean }
+export type SelectOption = { value: string; label: string; disabled?: boolean }
 
-// Radix Select forbids an empty-string item value, so '' travels as this sentinel.
-const NONE = '__none__'
-
-export function SelectField({ label, options, value, onChange, disabled, className = 'w-56', placeholder }: {
+export function SelectField({ label, options, value, onChange, disabled, className }: {
   label: ReactNode
   options: SelectOption[]
   value: string
   onChange: (value: string) => void
   disabled?: boolean
   className?: string
-  placeholder?: string
 }) {
-  const id = useId()
   return (
-    <div className={cn('flex flex-col gap-1.5', className)}>
-      <Label htmlFor={id}>{label}</Label>
-      <Select value={value === '' ? NONE : value} disabled={disabled} onValueChange={(next) => onChange(next === NONE ? '' : next)}>
-        <SelectTrigger id={id} className="w-full">
-          <SelectValue placeholder={placeholder} />
-        </SelectTrigger>
-        <SelectContent>
+    <label className={cn('ap-label', className)}>
+      <span>{label}</span>
+      <span className="ap-select">
+        <select className="ap-input" value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
           {options.map((option) => (
-            <SelectItem key={option.value} value={option.value === '' ? NONE : option.value} disabled={option.disabled}>
-              {option.label}
-            </SelectItem>
+            <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>
           ))}
-        </SelectContent>
-      </Select>
-    </div>
+        </select>
+        <ChevronDown className="ap-icon" aria-hidden="true" />
+      </span>
+    </label>
   )
 }
 
-export function TextField({ onValueChange, onChange, className, ...rest }: ComponentProps<typeof Input> & {
+export function TextField({ onValueChange, className, ...rest }: ComponentProps<'input'> & {
   onValueChange?: (value: string) => void
 }) {
-  return (
-    <Input
-      className={className}
-      onChange={(event) => {
-        onChange?.(event)
-        onValueChange?.(event.target.value)
-      }}
-      {...rest}
-    />
-  )
+  return <input className={cn('ap-input', className)} onChange={(event) => onValueChange?.(event.target.value)} {...rest} />
 }
 
-export function RangeSlider({ label, value = 0, onChange, min = 0, max = 100, step = 1, showValue = true, name }: {
-  label?: string
-  value?: number
-  onChange?: (value: number) => void
+export function RangeSlider({ label, value, onChange, min = 0, max = 100, step = 1, showValue = true, disabled }: {
+  label: string
+  value: number
+  onChange: (value: number) => void
   min?: number
   max?: number
   step?: number
   showValue?: boolean
-  name?: string
+  disabled?: boolean
 }) {
+  const range = (
+    <input type="range" className="ap-range" aria-label={label} min={min} max={max} step={step} value={value} disabled={disabled}
+      onChange={(event) => onChange(event.target.valueAsNumber)} />
+  )
+  if (!showValue) return range
   return (
-    <div className="flex flex-col gap-1.5">
-      {(label || showValue) && (
-        <div className="flex justify-between text-xs">
-          <span className="text-muted-foreground">{label}</span>
-          {showValue && <span className="tabular-nums">{value}</span>}
-        </div>
-      )}
-      <Slider
-        aria-label={label}
-        name={name}
-        min={min}
-        max={max}
-        step={step}
-        value={[value]}
-        onValueChange={([next]) => onChange?.(next)}
-      />
+    <div>
+      <div className="flex justify-between gap-2 text-xs">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="tabular-nums">{value}</span>
+      </div>
+      {range}
     </div>
   )
 }

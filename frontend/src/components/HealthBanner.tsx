@@ -1,7 +1,4 @@
-import { TriangleAlert } from 'lucide-react'
-
 import { Diagnostic } from '@/components/Diagnostic'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
@@ -11,17 +8,14 @@ export function HealthBanner() {
   if (!health || (health.ffmpeg.ok && health.apiKey.ok)) return null
 
   return (
-    <Alert variant="destructive" className="rounded-none border-x-0 border-t-0">
-      <TriangleAlert />
-      <AlertTitle>{t('Setup problem')}</AlertTitle>
-      <AlertDescription className="grid gap-2">
-        {!health.ffmpeg.ok && (
-          <Diagnostic detail={health.ffmpeg.message} fallback="Check the FFmpeg installation and subtitle support." announce={false} />
-        )}
-        {!health.apiKey.ok && (
-          <Diagnostic detail={health.apiKey.message} fallback="Check the iAI API key configuration." announce={false} />
-        )}
-      </AlertDescription>
-    </Alert>
+    <div role="alert" className="flex flex-wrap items-start gap-x-4 gap-y-1 bg-card px-4 py-2 text-sm">
+      <p className="text-destructive font-semibold">{t('Setup problem')}</p>
+      {!health.ffmpeg.ok && (
+        <Diagnostic detail={health.ffmpeg.message} fallback="Check the FFmpeg installation and subtitle support." announce={false} />
+      )}
+      {!health.apiKey.ok && (
+        <Diagnostic detail={health.apiKey.message} fallback="Check the iAI API key configuration." announce={false} />
+      )}
+    </div>
   )
 }

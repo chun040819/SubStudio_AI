@@ -1,10 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type Draft, type PauseCandidate, type PausePacing, type PauseReport, type Project } from '@/api'
-import { Search } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
+import { AppButton } from '@/components/AppButton'
 import type { useDrafts } from '@/lib/drafts'
 import { formatTime } from '@/lib/format'
 import { useI18n, type Message } from '@/lib/i18n'
@@ -91,51 +88,41 @@ export function PausePanel({ project, drafts, locked }: {
   }
 
   const removed = picked.reduce((sum, item) => sum + item.removeEndUs - item.removeStartUs, 0)
-  const input = 'w-24 tabular-nums'
+  const input = 'tabular-nums'
 
   return (
-    <section aria-label={t('Shorten pauses')} className="flex flex-col gap-3 text-sm">
-      <div className="flex flex-col gap-0.5">
-        <h3 className="text-sm font-semibold">{t('Shorten pauses')}</h3>
-        <p className="text-muted-foreground text-xs">{t('Find long silences and shorten them in a draft.')}</p>
-      </div>
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+    <section aria-label={t('Shorten pauses')} className="ap-group ap-form text-sm">
         <SelectField
           label={t('Pacing')}
-          className="w-40"
           value={pacing}
           onChange={(value) => setPacing(value as PausePacing)}
           options={PACINGS.map((item) => ({ value: item.value, label: t(item.label) }))}
         />
         {pacing === 'custom' && (
           <>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="pause-threshold">{t('Pause threshold (s)')}</Label>
-              <TextField id="pause-threshold" inputMode="decimal" className={input} value={threshold} onValueChange={(value) => setThreshold(value)} />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="pause-retain">{t('Retained Pause (s)')}</Label>
-              <TextField id="pause-retain" inputMode="decimal" className={input} value={retain} onValueChange={(value) => setRetain(value)} />
-            </div>
+            <label className="ap-label">
+              <span>{t('Pause threshold (s)')}</span>
+              <TextField inputMode="decimal" className={input} value={threshold} onValueChange={(value) => setThreshold(value)} />
+            </label>
+            <label className="ap-label">
+              <span>{t('Retained Pause (s)')}</span>
+              <TextField inputMode="decimal" className={input} value={retain} onValueChange={(value) => setRetain(value)} />
+            </label>
           </>
         )}
-        <div className="flex flex-col gap-2 pb-1.5">
-          {(['opening', 'closing'] as const).map((edge) => (
-            <CheckField
-              key={edge}
-              checked={confirmed[edge]}
-              onChange={(checked) => setConfirmed({ ...confirmed, [edge]: checked })}
-              label={`${t(EDGES[edge])}: ${t('Confirm removal')}`}
-            />
-          ))}
-        </div>
-        <Button variant="outline" disabled={busy || locked} onClick={() => void find()}>
-          <Search />
+        {(['opening', 'closing'] as const).map((edge) => (
+          <CheckField
+            key={edge}
+            checked={confirmed[edge]}
+            onChange={(checked) => setConfirmed({ ...confirmed, [edge]: checked })}
+            label={`${t(EDGES[edge])}: ${t('Confirm removal')}`}
+          />
+        ))}
+        <AppButton className="justify-self-start" disabled={busy || locked} onClick={() => void find()}>
           {t(busy ? 'Finding pauses…' : 'Find pauses')}
-        </Button>
-      </div>
+        </AppButton>
 
-      <div aria-live="polite" className="flex flex-col gap-2 text-xs">
+      <div aria-live="polite" className="flex flex-col gap-1">
         {error && <span role="alert" className="text-destructive">{error}</span>}
         {report && !report.hasAudio && <span className="text-muted-foreground">{t('The video has no audio track')}</span>}
         {report && report.hasAudio && (
@@ -143,30 +130,26 @@ export function PausePanel({ project, drafts, locked }: {
             {t('Pauses strictly longer than {threshold} s keep {retain} s', { threshold: report.thresholdSec, retain: report.retainSec })}
           </span>
         )}
-        {report?.hasAudio && !report.candidates.length && <span className="text-muted-foreground">{t('No pauses to shorten')}</span>}
-        {!!report?.candidates.length && (
-          <ul className="grid max-h-64 gap-x-4 overflow-y-auto rounded-md border sm:grid-cols-2 xl:grid-cols-3">
-            {report.candidates.map((item) => (
-              <li key={item.id} className="defer-row flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-2 py-2 [contain-intrinsic-size:auto_none_auto_2.5rem]">
-                <CheckField hideLabel checked={chosen.has(item.id)} onChange={() => toggle(item)}
-                  label={`${formatTime(item.startUs / US)} – ${formatTime(item.endUs / US)}`} />
-                <span className="tabular-nums">{formatTime(item.startUs / US)} – {formatTime(item.endUs / US)}</span>
-                <span className="text-muted-foreground">{t('Remove {seconds} s', { seconds: ((item.removeEndUs - item.removeStartUs) / US).toFixed(2) })}</span>
-                {item.uncertain && <Badge variant="outline" className="text-warning">{t('Needs review: background noise')}</Badge>}
-                {item.needsConfirmation && <Badge variant="outline" className="text-warning">{t('Edge silence stays until confirmed')}</Badge>}
-              </li>
-            ))}
-          </ul>
-        )}
+        {report?.hasAudio && !report.candidates.length && <span>{t('No pauses to shorten')}</span>}
+        {report?.candidates.map((item) => (
+          <div key={item.id} className="flex flex-wrap items-center gap-x-3">
+            <CheckField hideLabel checked={chosen.has(item.id)} onChange={() => toggle(item)}
+              label={`${formatTime(item.startUs / US)} – ${formatTime(item.endUs / US)}`} />
+            <span className="tabular-nums">{formatTime(item.startUs / US)} – {formatTime(item.endUs / US)}</span>
+            <span>{t('Remove {seconds} s', { seconds: ((item.removeEndUs - item.removeStartUs) / US).toFixed(2) })}</span>
+            {item.uncertain && <span className="text-warning">{t('Needs review: background noise')}</span>}
+            {item.needsConfirmation && <span className="text-warning">{t('Edge silence stays until confirmed')}</span>}
+          </div>
+        ))}
       </div>
 
       {report && report.candidates.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <Button size="sm" disabled={locked || drafts.busy || !picked.length} onClick={() => void stage()}>
+          <AppButton disabled={locked || drafts.busy || !picked.length} onClick={() => void stage()}>
             {t('Stage selected pauses')}
-          </Button>
-          <span className="text-muted-foreground text-xs tabular-nums">{t('Pauses to remove: {count}', { count: picked.length })} · {formatTime(removed / US)}</span>
-          {staged && <span role="status" className="text-success text-xs">{t('Staged. Review and commit it in Draft Edit Plans.')}</span>}
+          </AppButton>
+          <span className="tabular-nums">{t('Pauses to remove: {count}', { count: picked.length })} · {formatTime(removed / US)}</span>
+          {staged && <span role="status" className="text-muted-foreground">{t('Staged. Review and commit it under Cutting, Drafts.')}</span>}
         </div>
       )}
     </section>

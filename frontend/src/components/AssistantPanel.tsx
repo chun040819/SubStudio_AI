@@ -1,16 +1,15 @@
 import { useConfirm } from '@/components/Confirm'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { SelectField } from '@/components/fields'
-import { Crosshair, Eraser, MessageSquarePlus, PenLine, Search, SendHorizontal, Trash2, X } from 'lucide-react'
+import { SelectField, TextField } from '@/components/fields'
+import { SquarePen, Trash2, X } from 'lucide-react'
 import {
   api, isProjectLocked, type AssistantMessage, type AssistantReason, type AssistantReference, type AssistantScope,
   type Conversation, type Draft, type PlanAction, type PlanView, type Project,
 } from '@/api'
 import { CorrectionReview } from '@/components/CorrectionReview'
 import { Diagnostic } from '@/components/Diagnostic'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
+import { AppButton, IconButton } from '@/components/AppButton'
+import { Disclosure } from '@/components/Disclosure'
 import { ExportPanel } from '@/components/ExportPanel'
 import { PlanCard } from '@/components/PlanCard'
 import { ReversalPanel } from '@/components/ReversalPanel'
@@ -45,23 +44,20 @@ function Excerpt({ reference, onScope }: { reference: AssistantReference; onScop
   const { text, from, to } = reference.excerpt
   const time = formatDuration(reference.startUs / 1_000_000)
   return (
-    <li className="rounded-lg border bg-background p-2">
+    <li className="ap-box">
       <span className="text-muted-foreground block text-xs">
         {time} · {t(reference.row === 'original' ? 'Original' : 'Translation')}
       </span>
       <span className="block break-words text-sm">
         {text.slice(0, from)}
-        {to > from ? <mark className="rounded-sm bg-primary/20 px-0.5 text-foreground">{text.slice(from, to)}</mark> : null}
+        {to > from ? <mark>{text.slice(from, to)}</mark> : null}
         {text.slice(to)}
       </span>
-      <span className="mt-1.5 flex gap-1.5">
-        <Button size="xs" variant="outline" aria-label={t('Jump to {time}', { time })} onClick={() => seek(reference)}>
+      <span className="mt-1 flex gap-2">
+        <AppButton aria-label={t('Jump to {time}', { time })} onClick={() => seek(reference)}>
           {time}
-        </Button>
-        <Button size="xs" variant="ghost" onClick={() => onScope(reference.cueId)}>
-          <Crosshair />
-          {t('Use as scope')}
-        </Button>
+        </AppButton>
+        <AppButton onClick={() => onScope(reference.cueId)}>{t('Use as scope')}</AppButton>
       </span>
     </li>
   )
@@ -93,11 +89,11 @@ function MoreHits({ projectId, conversationId, message, onScope }: {
           {more.map((reference) => <Excerpt key={`${reference.cueId}:${reference.row}`} reference={reference} onScope={onScope} />)}
         </ul>
       )}
-      {failure && <p role="alert" className="text-destructive text-xs">{failure}</p>}
+      {failure && <p role="alert" className="text-xs">{failure}</p>}
       {shown < total && (
-        <Button size="sm" variant="outline" disabled={loading} onClick={load}>
+        <AppButton disabled={loading} onClick={load}>
           {t('Show more matches ({shown} of {total})', { shown, total })}
-        </Button>
+        </AppButton>
       )}
     </>
   )
@@ -108,11 +104,11 @@ function Bubble({ message, onScope, more }: {
 }) {
   const { t } = useI18n()
   if (message.role === 'user') {
-    return <p className="ml-8 rounded-xl rounded-br-sm bg-primary px-3 py-2 text-sm break-words text-primary-foreground">{message.body}</p>
+    return <p className="ml-6 ap-box text-sm break-words">{message.body}</p>
   }
   const { data } = message
   return (
-    <div className="mr-4 space-y-1.5 rounded-xl rounded-bl-sm bg-muted px-3 py-2 text-sm" data-kind={message.kind}>
+    <div className="mr-2 space-y-2 text-sm" data-kind={message.kind}>
       {message.kind === 'search' && (
         <p role="status">
           {t('Search results: {total}', { total: data.total ?? 0 })}
@@ -171,7 +167,7 @@ function EditBubble({ message, approved, available, onApprove, project, jobLocke
   onApprove: (messageId: string, digest: string) => void
 }) {
   const { t } = useI18n()
-  if (message.kind === 'editApplied') return <p role="status" className="text-success text-sm">{t('Subtitle edit applied')}</p>
+  if (message.kind === 'editApplied') return <p role="status" className="text-sm">{t('Subtitle edit applied')}</p>
   const preview = message.data.envelope
   if (!preview) return null
   if (preview.result?.correctionReview) {
@@ -179,8 +175,8 @@ function EditBubble({ message, approved, available, onApprove, project, jobLocke
   }
   const digest = preview.result?.digest
   return (
-    <div className="space-y-2 rounded-xl border bg-background p-3 text-sm">
-      {preview.error && <p role="alert" className="text-destructive">{preview.error.message} {preview.affectedIds.join(', ')}</p>}
+    <div className="space-y-2 ap-box text-sm">
+      {preview.error && <p role="alert">{preview.error.message} {preview.affectedIds.join(', ')}</p>}
       {preview.status === 'needsInput' && <p role="status">{t('Clarify the subtitle edit or select whole Cues.')}</p>}
       {preview.status === 'ok' && <p role="status">{t('No subtitle changes')}</p>}
       {preview.warnings.filter((warning) => warning !== 'NO_CHANGE').map((warning, index) =>
@@ -189,18 +185,18 @@ function EditBubble({ message, approved, available, onApprove, project, jobLocke
       {preview.result?.changes?.map((change) => (
         <div className="space-y-1" key={change.cueId}>
           <p className="font-medium">{change.cueId}</p>
-          <del className="block whitespace-pre-wrap break-words rounded-md bg-destructive/10 p-1.5">
+          <del className="block whitespace-pre-wrap break-words rounded  p-1">
             {editValue(change.flagsBefore ?? change.before)}
           </del>
-          <ins className="block whitespace-pre-wrap break-words rounded-md bg-success/10 p-1.5 no-underline">
+          <ins className="block whitespace-pre-wrap break-words rounded  p-1 no-underline">
             {editValue(change.flagsAfter ?? change.after)}
           </ins>
         </div>
       ))}
       {digest && !approved && (
-        <Button size="sm" disabled={!available} onClick={() => onApprove(message.id, digest)}>
+        <AppButton disabled={!available} onClick={() => onApprove(message.id, digest)}>
           {t('Apply subtitle edit')}
-        </Button>
+        </AppButton>
       )}
     </div>
   )
@@ -227,7 +223,7 @@ export function AssistantPanel({
   const [plans, setPlans] = useState<Record<string, PlanView>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const end = useRef<HTMLDivElement>(null)
+  const log = useRef<HTMLDivElement>(null)
 
   const open = useCallback(async (id: string) => {
     const read = await api.readConversation(project.id, id)
@@ -257,7 +253,8 @@ export function AssistantPanel({
     return () => { stopped = true }
   }, [project.id, open])
 
-  useEffect(() => { end.current?.scrollIntoView?.({ block: 'nearest' }) }, [messages])
+  // Only the message list scrolls; scrolling the page would hide the panel's header on phones.
+  useEffect(() => { log.current?.scrollTo?.({ top: log.current.scrollHeight }) }, [messages])
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true)
@@ -372,41 +369,40 @@ export function AssistantPanel({
 
   const shownPlans = new Set<string>()
   return (
-    <aside aria-label={t('Assistant')} className="flex min-h-0 flex-col border-l bg-card">
+    <aside aria-label={t('Assistant')} className="ap-assistant">
       {confirmDialog}
-      <header className="flex items-center gap-2 border-b px-3 py-2">
-        <h2 className="text-sm font-semibold">{t('Assistant')}</h2>
-        <Badge variant={draft ? 'secondary' : 'outline'} className="max-w-48 truncate">
-          {draft ? t('Draft: {name}', { name: draft.name }) : t('Committed Project only')}
-        </Badge>
-        <Button size="icon-sm" variant="ghost" className="ml-auto" aria-label={t('Close Assistant')} title={t('Close Assistant')} onClick={onClose}>
-          <X />
-        </Button>
+      <header className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <h2 className="ap-title">{t('Assistant')}</h2>
+          <p className="text-muted-foreground text-xs break-words">
+            {draft ? t('Draft: {name}', { name: draft.name }) : t('Committed Project only')}
+          </p>
+        </div>
+        <IconButton label={t('New chat')} disabled={busy} onClick={fresh}><SquarePen className="ap-icon" /></IconButton>
+        <IconButton label={t('Close Assistant')} onClick={onClose}><X className="ap-icon" /></IconButton>
       </header>
-      <div className="flex items-end gap-1.5 border-b px-3 py-2">
-        <SelectField
-          label={t('Chats')}
-          className="min-w-0 flex-1"
-          value={current ?? ''}
-          disabled={busy}
-          onChange={(value) => void run(() => open(value))}
-          options={[
-            ...(current ? [] : [{ value: '', label: '' }]),
-            ...conversations.map((item) => ({
-              value: item.id,
-              label: item.summary && item.summary !== item.title ? `${item.title || item.id} — ${item.summary}` : item.title || item.id,
-            })),
-          ]}
-        />
-        <Button size="icon" variant="outline" disabled={busy} aria-label={t('New chat')} title={t('New chat')} onClick={fresh}>
-          <MessageSquarePlus />
-        </Button>
-        <Button size="icon" variant="ghost" disabled={busy || !current} aria-label={t('Clear chat')} title={t('Clearing the chat keeps edit history')} onClick={() => void clear()}>
-          <Trash2 />
-        </Button>
-      </div>
-      {error && <Diagnostic detail={error} className="border-b px-3 py-2" />}
-      <div className="min-h-32 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-3" aria-live="polite">
+      {conversations.length > 0 && (
+        <div className="flex items-end gap-2">
+          <SelectField
+            label={t('Chats')}
+            className="flex-1"
+            value={current ?? ''}
+            disabled={busy}
+            onChange={(value) => void run(() => open(value))}
+            options={[
+              ...(current ? [] : [{ value: '', label: '' }]),
+              ...conversations.map((item) => ({
+                value: item.id,
+                label: item.summary && item.summary !== item.title ? `${item.title || item.id} — ${item.summary}` : item.title || item.id,
+              })),
+            ]}
+          />
+          <IconButton label={`${t('Clear chat')} — ${t('Clearing the chat keeps edit history')}`} variant="destructive"
+            disabled={busy || !current} onClick={() => void clear()}><Trash2 className="ap-icon" /></IconButton>
+        </div>
+      )}
+      {error && <Diagnostic detail={error} />}
+      <div ref={log} className="min-h-24 flex-1 space-y-3 overflow-y-auto" aria-live="polite">
         {messages.map((message) => message.kind === 'plan' ? (() => {
           const plan = message.data.planId ? plans[message.data.planId] : undefined
           if (!plan || shownPlans.has(plan.planId)) return null
@@ -428,57 +424,35 @@ export function AssistantPanel({
             available={!busy && message.revisionId === project.revisionId && message.draftId === (draft?.id ?? null)} />
         ) : <Bubble key={message.id} message={message} onScope={addScope}
           more={current && message.id === lastHits ? { projectId: project.id, conversationId: current } : undefined} />)}
-        <div ref={end} />
       </div>
-      <div className="flex flex-col gap-2 border-t px-3 py-3">
+      <Disclosure summary={t('Export')}>
         <ExportPanel projectId={project.id} conversationId={current} revisionId={project.revisionId ?? ''} busy={busy} />
-        <div className="flex min-w-0 items-center gap-2 text-xs">
-          <Badge variant={scope ? 'secondary' : 'outline'} className="min-w-0 max-w-full truncate">{scopeLabel}</Badge>
-          {scope ? (
-            <Button size="xs" variant="ghost" className="ml-auto" onClick={() => setScope()}><Eraser />{t('Clear scope')}</Button>
-          ) : (
-            <Button size="xs" variant="ghost" className="ml-auto" onClick={() => setScope({ all: true })}>{t('Select all Cues')}</Button>
-          )}
-        </div>
-        <form
-          className="flex flex-col gap-2"
-          onSubmit={(event) => { event.preventDefault(); send('target') }}
-        >
-          <Textarea
-            aria-label={t('Ask about this Project')}
-            placeholder={t('Ask or search…')}
-            rows={2}
-            className="max-h-40 min-h-16 resize-none"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              // Enter sends; Shift+Enter adds a line. Never send while an IME is composing.
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
-                event.stopPropagation()
-                return
-              }
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault()
-                event.currentTarget.form?.requestSubmit()
-              }
-            }}
-          />
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button type="button" size="sm" variant="ghost" disabled={busy || !text.trim()} onClick={() => send('search')}>
-              <Search />
-              {t('Search Cues')}
-            </Button>
-            <Button type="button" size="sm" variant="ghost" disabled={busy || !text.trim()} onClick={() => send('edit')}>
-              <PenLine />
-              {t('Request edit')}
-            </Button>
-            <Button size="sm" type="submit" className="ml-auto" disabled={busy || !text.trim()}>
-              <SendHorizontal />
-              {t('Send')}
-            </Button>
-          </div>
-        </form>
+      </Disclosure>
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="text-muted-foreground min-w-0 break-words">{scopeLabel}</span>
+        {scope
+          ? <AppButton onClick={() => setScope()}>{t('Clear scope')}</AppButton>
+          : <AppButton onClick={() => setScope({ all: true })}>{t('Select all Cues')}</AppButton>}
       </div>
+      <form
+        className="flex flex-wrap gap-2"
+        onSubmit={(event) => { event.preventDefault(); send('target') }}
+      >
+        <TextField
+          aria-label={t('Ask about this Project')}
+          placeholder={t('Ask or search…')}
+          value={text}
+          onValueChange={(value) => setText(value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) event.stopPropagation()
+          }}
+        />
+        <AppButton type="submit" disabled={busy || !text.trim()}>{t('Send')}</AppButton>
+        <AppButton disabled={busy || !text.trim()} onClick={() => send('search')}>{t('Search Cues')}</AppButton>
+        <AppButton disabled={busy || !text.trim()} onClick={() => send('edit')}>
+          {t('Request edit')}
+        </AppButton>
+      </form>
     </aside>
   )
 }

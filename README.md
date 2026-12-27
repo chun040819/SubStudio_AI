@@ -8,19 +8,19 @@ SubStudio AI is a local subtitle studio for video creators, teachers, and studen
 
 ## Screenshots
 
-Interface controls use [shadcn/ui](https://ui.shadcn.com) (Radix); see [ADR 0018](docs/adr/0018-use-shadcn-for-interface-controls.md). The screenshots predate the redesign. The first three screenshots were taken from the Docker image with the public-domain demo clip and no API key.
+The interface uses native controls styled after the Apple Human Interface Guidelines and follows the system's light or dark setting unless you choose one in Settings. The first three screenshots come from a local build with the public-domain demo clip and sample Cues.
 
 **Projects.** Import a video or reopen a saved Project.
 
-![Home screen with the upload area and a saved Project](images/home.png)
+![Home screen with the upload area and saved Projects](images/home.png)
 
-**Generate.** Choose the speech language from a select that opens inside the dialog.
+**AI tools.** The sidebar holds five sections: Cues, AI tools, Style, Cutting and Export. Each AI tool opens in its own dialog.
 
-![The Regenerate ASR dialog with the source-language select open](images/generate.png)
+![The Translate Cues dialog over the AI tools section](images/generate.png)
 
-**Edit.** Edit Cues and timing beside the preview, and style captions with tabs, sliders and checkboxes.
+**Edit.** Choose a Cue to edit its text and timing beside the preview and timeline.
 
-![Cue editor, preview, timeline and subtitle style controls](images/bilingual-editor.png)
+![Cue editor beside the preview and timeline](images/bilingual-editor.png)
 
 **Compare.** A custom Box style with English on top, shown in the browser preview on the left and the rendered MP4 on the right.
 
@@ -48,7 +48,7 @@ FastAPI stores each Project on disk and runs one background Job at a time. FFmpe
 | Backend | Python 3.12, FastAPI, uv |
 | Speech recognition | NKUST iAI `Asr` (Whisper large-v3-turbo), via the OpenAI-compatible API |
 | Translation and AI Polish | NKUST iAI `Furen-std`, with structured responses keyed by Cue ID |
-| Interface | TypeScript, React, Vite, Zustand, Tailwind CSS, shadcn/ui |
+| Interface | TypeScript, React, Vite, Zustand, Tailwind CSS |
 | Media and text | FFmpeg, ffprobe, libass, OpenCC `s2twp`, Noto Sans TC and Noto Serif TC |
 | Runtime | Single-user local app, packaged as one Docker container with an optional macOS development setup |
 
@@ -121,11 +121,11 @@ The latest recorded results, versions, failures, and unsupported checks are in [
 
 **Models at runtime** (NKUST iAI gateway, OpenAI-compatible; configured in `.env.example`): `Asr` (Whisper large-v3-turbo) for speech recognition, `Furen-std` for translation and AI Polish, and `Nkust` for vision, semantic and planning tasks.
 
-**Development tools:** Claude Code (Claude Sonnet 5.5), Caveman Code and Codex assisted with implementation, testing, the Liquid Glass UI migration and submission preparation. Claude Code also checked the browser flows with a headless Chrome script. The demo uses macOS Samantha for synthetic English narration.
+**Development tools:** Claude Code (Claude Sonnet 5.5), Caveman Code and Codex assisted with implementation, testing, the interface redesign and submission preparation. Claude Code also checked the browser flows with a headless Chrome script. The demo uses macOS Samantha for synthetic English narration.
 
 ## 7. References and credits
 
-- [shadcn/ui](https://ui.shadcn.com) (MIT) and Radix UI provide the interface controls.
+- Interface tokens and components follow the [Apple Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/). Icons come from [Lucide](https://lucide.dev) (ISC).
 - [Course term project guide](https://github.com/dr-chenglung/term-project-guide), [Whisper paper](https://arxiv.org/abs/2212.04356), and [NKUST iAI gateway](https://www.iai.nkust.edu.tw/aihub/).
 - [FFmpeg filters](https://ffmpeg.org/ffmpeg-filters.html#subtitles), [libass](https://github.com/libass/libass), and [OpenCC](https://github.com/BYVoid/OpenCC).
 - Noto Sans TC and Noto Serif TC ship under the [SIL Open Font License](backend/fonts/OFL.txt).

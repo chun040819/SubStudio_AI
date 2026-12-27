@@ -1,0 +1,76 @@
+/* Page layout. compact stacks, regular shows list + stage, wide adds the sidebar, inspector adds the Assistant. */
+@layer page {
+  .ap-shell { display: flex; flex-direction: column; block-size: 100dvh; }
+
+  .ap-home { flex: 1; min-block-size: 0; overflow-y: auto; }
+  .ap-home > div { display: grid; gap: var(--apple-space-24); inline-size: 100%; max-inline-size: calc(var(--apple-readable) + 2 * var(--grid-margin)); margin-inline: auto; padding: var(--apple-space-24) var(--grid-margin) var(--apple-space-44); }
+  .ap-project { position: relative; }
+  .ap-project + .ap-project::before { content: ""; position: absolute; inset-block-start: 0; inset-inline: var(--apple-space-16); border-block-start: 1px solid var(--apple-separator); }
+  .ap-dropzone { display: grid; justify-items: center; gap: var(--apple-space-8); padding: var(--apple-space-32) var(--apple-space-20); text-align: center; }
+  .ap-dropzone[data-dragging] { outline: 3px solid var(--apple-tint); outline-offset: -3px; border-radius: var(--apple-radius-group); }
+
+  .ap-topbar { display: flex; align-items: center; gap: var(--apple-space-8); padding: var(--apple-space-8) var(--grid-margin); }
+  .ap-topbar-name { flex: 0 1 18rem; min-inline-size: 0; background: transparent; font: var(--apple-headline); }
+  .ap-topbar-name:hover, .ap-topbar-name:focus { background: var(--apple-content-background); }
+  .ap-topbar-actions { display: flex; gap: var(--apple-space-8); margin-inline-start: auto; }
+
+  .ap-work { flex: 1; min-block-size: 0; display: flex; flex-direction: column; gap: var(--apple-space-16); overflow-y: auto; padding: 0 var(--grid-margin) var(--apple-space-96); scroll-padding-block-end: var(--apple-space-96); }
+
+  /* One <nav>: a floating tab bar on phones, a strip on tablets, a sidebar on desktops. */
+  .ap-nav { position: fixed; z-index: 3; inset-inline: var(--grid-margin); inset-block-end: max(var(--apple-space-16), env(safe-area-inset-bottom)); display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: var(--apple-space-4); border-radius: var(--apple-radius-capsule); background: var(--apple-content-background); box-shadow: var(--apple-shadow-nav); }
+  .ap-nav-item { display: grid; place-items: center; align-content: center; gap: var(--apple-space-2); min-block-size: calc(var(--apple-tab-bar) - 10px); border-radius: var(--apple-radius-capsule); font: var(--apple-caption-2); white-space: nowrap; }
+  .ap-nav-item[aria-current] { background: var(--apple-fill); }
+  .ap-nav-item[aria-current] .ap-icon { color: var(--apple-tint); }
+
+  .ap-stage { position: sticky; z-index: 2; inset-block-start: 0; flex: none; display: flex; flex-direction: column; align-items: center; gap: var(--apple-space-8); block-size: min(40dvh, 70vw); padding: var(--apple-space-8); overflow: clip; border-radius: var(--apple-radius-control); background: var(--apple-stage); color: var(--apple-on-stage); color-scheme: dark; }
+  .ap-stage-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--apple-space-8); font: var(--apple-footnote); }
+
+  .ap-timeline { display: none; flex-direction: column; gap: var(--apple-space-8); padding: var(--apple-space-12) var(--apple-space-16); border-radius: var(--apple-radius-group); background: var(--apple-content-background); font: var(--apple-footnote); }
+  .ap-work[data-section="edit"] .ap-timeline { display: flex; }
+  .ap-track { position: relative; flex: none; overflow: auto hidden; border-radius: var(--apple-radius-small); background: var(--apple-tertiary-background); }
+  .ap-track-cue { position: absolute; z-index: 1; inset-block-end: 0; block-size: var(--apple-control); min-inline-size: 1px; overflow: clip; background: var(--apple-cue-solid); font: var(--apple-caption-1); }
+  .ap-track-cue > span { display: block; border-inline-start: 1px solid var(--apple-content-background); line-height: var(--apple-control); overflow: hidden; padding-inline: var(--apple-space-4); text-overflow: ellipsis; white-space: nowrap; }
+  .ap-track-cue[aria-pressed="true"] { background: var(--apple-tint-fill); color: var(--apple-on-tint); }
+
+  .ap-panel { display: grid; gap: var(--apple-space-16); align-content: start; min-inline-size: 0; }
+  .ap-panel > * { min-inline-size: 0; }
+  .ap-panel-body { display: grid; gap: var(--apple-space-24); align-content: start; }
+  .ap-panel-body > * { min-inline-size: 0; }
+
+  .ap-assistant { display: none; flex-direction: column; gap: var(--apple-space-12); min-inline-size: 0; padding: var(--apple-space-16); border-radius: var(--apple-radius-group); background: var(--apple-content-background); }
+  .ap-work[data-view="assistant"] .ap-assistant { display: flex; }
+  .ap-work[data-view="assistant"] .ap-panel { display: none; }
+
+  /* Off-screen Cues skip layout and paint; long lists stay cheap. */
+  .ap-cue { position: relative; content-visibility: auto; contain-intrinsic-size: auto 4.5rem; }
+  .ap-cue + .ap-cue::before { content: ""; position: absolute; inset-block-start: 0; inset-inline: var(--apple-space-16); border-block-start: 1px solid var(--apple-separator); }
+  .ap-cue[data-active]:not(:has(textarea)) { background: var(--apple-fill); }
+  .ap-search { background: var(--apple-content-background); }
+  .ap-cue-main { flex: 1; min-inline-size: 0; display: grid; gap: var(--apple-space-2); padding: var(--apple-space-12) var(--apple-space-16); overflow-wrap: anywhere; }
+  .ap-cue-main:focus-visible { outline-offset: -3px; border-radius: var(--apple-radius-control); }
+
+  @media (width >= 46.5rem) {
+    .ap-work { display: grid; grid-template: "nav nav" auto "panel stage" minmax(0, 1fr) "panel timeline" auto / minmax(20rem, 5fr) minmax(0, 7fr); gap: var(--apple-space-16); overflow: hidden; padding-block-end: var(--apple-space-16); }
+    .ap-nav { position: static; grid-area: nav; justify-self: center; inline-size: 100%; max-inline-size: var(--apple-readable); box-shadow: none; }
+    .ap-nav-item { min-block-size: var(--apple-control); font: var(--apple-subhead); }
+    .ap-nav-item .ap-icon { display: none; }
+    .ap-nav-item[aria-current] { font: var(--apple-subhead-emphasized); }
+    .ap-stage { position: relative; grid-area: stage; block-size: auto; min-block-size: 0; border-radius: var(--apple-radius-group); padding: var(--apple-space-12); }
+    .ap-timeline { display: flex; grid-area: timeline; max-block-size: 45dvh; overflow-y: auto; }
+    .ap-panel, .ap-assistant { grid-area: panel; min-block-size: 0; }
+    .ap-panel { overflow-y: auto; }
+  }
+
+  @media (width >= 64rem) {
+    .ap-work { grid-template: "nav panel stage" minmax(0, 1fr) "nav panel timeline" auto / var(--apple-sidebar) minmax(18rem, var(--apple-panel)) minmax(0, 1fr); }
+    .ap-nav { grid-auto-flow: row; grid-auto-columns: auto; align-content: start; justify-self: stretch; gap: var(--apple-space-4); padding: var(--apple-space-12); border-radius: var(--apple-radius-group); }
+    .ap-nav-item { display: flex; justify-content: start; gap: var(--apple-space-12); min-block-size: var(--apple-sidebar-row); padding-inline: var(--apple-space-12); border-radius: var(--apple-radius-control); }
+    .ap-nav-item .ap-icon { display: block; color: var(--apple-tint); }
+  }
+
+  @media (width >= 80rem) {
+    .ap-work[data-assistant] { grid-template: "nav panel stage assistant" minmax(0, 1fr) "nav panel timeline assistant" auto / var(--apple-sidebar) minmax(18rem, 20rem) minmax(0, 1fr) minmax(18rem, 21rem); }
+    .ap-work[data-assistant] .ap-assistant { display: flex; grid-area: assistant; }
+    .ap-work[data-assistant] .ap-panel { display: grid; }
+  }
+}

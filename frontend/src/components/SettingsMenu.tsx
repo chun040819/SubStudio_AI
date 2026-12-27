@@ -1,17 +1,16 @@
 import { Settings2 } from 'lucide-react'
 
-import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { type InterfaceLanguage, setInterfaceLanguage, useI18n } from '@/lib/i18n'
-import { setTheme, type ThemePreference, useThemePreference } from '@/lib/theme'
+import { IconButton } from '@/components/AppButton'
+import { AppDialog, AppDialogBar, AppDialogContent, AppDialogTrigger } from '@/components/AppDialog'
+import { SegmentedTabs } from '@/components/SegmentedTabs'
+import { Group } from '@/components/ToolRow'
+import { setInterfaceLanguage, useI18n } from '@/lib/i18n'
+import { setTheme, useThemePreference } from '@/lib/theme'
+
+const languages = [
+  { value: 'zh-TW', label: <span lang="zh-TW">繁體中文</span> },
+  { value: 'en', label: <span lang="en">English</span> },
+] as const
 
 const themes = [
   { value: 'system', label: 'Match system' },
@@ -19,31 +18,27 @@ const themes = [
   { value: 'dark', label: 'Dark' },
 ] as const
 
-/** Interface language and color scheme, in one menu so the toolbars stay short. */
-export function SettingsMenu() {
+/** Interface language and color scheme, in one place so the toolbars stay short. */
+export function SettingsMenu({ className }: { className?: string }) {
   const { language, t } = useI18n()
   const theme = useThemePreference()
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={t('Settings')} title={t('Settings')}>
-          <Settings2 />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
-        <DropdownMenuLabel>{t('Interface language')}</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={language} onValueChange={(value) => setInterfaceLanguage(value as InterfaceLanguage)}>
-          <DropdownMenuRadioItem value="zh-TW"><span lang="zh-TW">繁體中文</span></DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="en"><span lang="en">English</span></DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>{t('Theme')}</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={theme} onValueChange={(value) => setTheme(value as ThemePreference)}>
-          {themes.map((option) => (
-            <DropdownMenuRadioItem key={option.value} value={option.value}>{t(option.label)}</DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <AppDialog>
+      <AppDialogTrigger>
+        <IconButton label={t('Settings')} className={className}><Settings2 className="ap-icon" /></IconButton>
+      </AppDialogTrigger>
+      <AppDialogContent>
+        <AppDialogBar title={t('Settings')} dismiss={t('Done')} />
+        <div className="ap-sheet-body">
+        <Group title={t('Interface language')} form>
+          <SegmentedTabs aria-label={t('Interface language')} value={language} options={languages} onValueChange={setInterfaceLanguage} />
+        </Group>
+        <Group title={t('Theme')} form>
+          <SegmentedTabs aria-label={t('Theme')} value={theme} onValueChange={setTheme}
+            options={themes.map(({ value, label }) => ({ value, label: t(label) }))} />
+        </Group>
+        </div>
+      </AppDialogContent>
+    </AppDialog>
   )
 }

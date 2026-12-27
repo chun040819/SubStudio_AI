@@ -1,0 +1,34 @@
+{
+  "root": ".",
+  "pages": [],
+  "viewports": [
+    {
+      "name": "desktop",
+      "width": 1440,
+      "height": 900,
+      "touch": false
+    },
+    {
+      "name": "tablet",
+      "width": 820,
+      "height": 1180,
+      "touch": true
+    },
+    {
+      "name": "mobile",
+      "width": 390,
+      "height": 844,
+      "touch": true
+    },
+    {
+      "name": "mobile-min",
+      "width": 320,
+      "height": 640,
+      "touch": true
+    }
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ]
+}

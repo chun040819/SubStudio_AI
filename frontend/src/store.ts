@@ -39,8 +39,9 @@ type State = {
   loadStyles: () => Promise<void>
   loadProjects: () => Promise<void>
   upload: (file: File) => Promise<void>
-  open: (project: Project) => Promise<void>
-  close: () => void
+  open: (project: Pick<Project, 'id'>) => Promise<void>
+  /** Saves first; the Project stays open when that is refused. */
+  close: () => Promise<void>
   remove: (id: string) => Promise<void>
   /** Generate Cues, and translate them too when given a target. */
   generate: (language: SourceLanguage, target: TargetLanguage | null) => Promise<void>

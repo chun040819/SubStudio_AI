@@ -1,13 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogFooter,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
+import { AlertBody, AppDialog, AppDialogClose, AppDialogContent } from '@/components/AppDialog'
 import { useI18n } from '@/lib/i18n'
 
 /** Asks from code, in an alert dialog (replaces `window.confirm`). Render `dialog` once in the component. */
@@ -26,15 +19,14 @@ export function useConfirm(): readonly [(question: string) => Promise<boolean>, 
     setQuestion(null)
   }
   const dialog = (
-    <AlertDialog open={question !== null} onOpenChange={(open) => { if (!open) answer(false) }}>
-      <AlertDialogContent>
-        <AlertDialogTitle>{question}</AlertDialogTitle>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
-          <AlertDialogAction onClick={() => answer(true)}>{t('Confirm')}</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <AppDialog alert open={question !== null} onOpenChange={(open) => { if (!open) answer(false) }}>
+      <AppDialogContent>
+        <AlertBody title={question}>
+          <AppDialogClose>{t('Cancel')}</AppDialogClose>
+          <AppDialogClose variant="primary" onClick={() => answer(true)}>{t('Confirm')}</AppDialogClose>
+        </AlertBody>
+      </AppDialogContent>
+    </AppDialog>
   )
   return [confirm, dialog] as const
 }

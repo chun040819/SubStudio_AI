@@ -1,13 +1,11 @@
+import { GitCompareArrows } from 'lucide-react'
 import { useConfirm } from '@/components/Confirm'
 import { useEffect, useState } from 'react'
 import { CheckField, SelectField } from '@/components/fields'
 import { api, type ASRApply, type ASRComparison, type ASRRun, type Cue, type Project } from '@/api'
-import { AudioLines } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
-} from '@/components/ui/dialog'
+import { AppButton } from '@/components/AppButton'
+import { AppDialog, AppDialogBar, AppDialogContent, AppDialogTrigger } from '@/components/AppDialog'
+import { ToolRow } from '@/components/ToolRow'
 import { formatTime } from '@/lib/format'
 import { type Message, useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
@@ -24,7 +22,7 @@ function CueExcerpt({ title, cues }: { title: string; cues: (Cue & { importedTex
   const { t } = useI18n()
   return (
     <div className="min-w-0">
-      <h4 className="text-muted-foreground text-xs font-medium">{title}</h4>
+      <h3 className="text-muted-foreground text-xs font-medium">{title}</h3>
       {cues.length === 0 && <p className="text-muted-foreground mt-1 text-sm">{t('No Cues')}</p>}
       {cues.map((cue) => (
         <div key={cue.id} className="mt-1 text-sm">
@@ -113,7 +111,7 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
       {originalAvailable !== undefined && !runs.length && <p className="text-sm">{t('No ASR Runs to compare yet.')}</p>}
       {run && (
         <>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="ap-group ap-form sm:grid-cols-2">
             <SelectField
               label={t('Compare against')}
               className="w-full min-w-0"
@@ -143,11 +141,11 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
           {groups.length > changed.length && (
             <CheckField checked={showUnchanged} onChange={setShowUnchanged} label={t('Show unchanged Cues')} />
           )}
-          <div className="grid min-h-0 gap-2">
+          <div className="grid gap-3">
             {(showUnchanged ? groups : changed).map((group) => {
               const batchable = group.batchable
               return (
-                <article key={group.id} className="defer-row rounded-lg border bg-card p-3">
+                <article key={group.id} className="ap-group p-4">
                   <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
                     {canApply && batchable && group.kind !== 'unchanged' ? (
                       <CheckField
@@ -157,7 +155,7 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
                         label={t(labels[group.kind])}
                       />
                     ) : <span>{t(labels[group.kind])}</span>}
-                    {group.protected && <Badge variant="outline" className="border-warning/40 text-warning">{t('Protected Cues')}</Badge>}
+                    {group.protected && <span className="text-destructive text-xs">{t('Protected Cues')}</span>}
                     {group.kind !== 'unchanged' && group.before.some((cue) => cue.translation) &&
                       (group.before.length !== 1 || group.after.length !== 1 || group.before[0].text !== group.after[0].text) && (
                       <span className="text-muted-foreground text-xs">
@@ -167,10 +165,10 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
                       </span>
                     )}
                     {canApply && group.kind !== 'unchanged' && (
-                      <Button size="sm" variant="outline" className="ml-auto" onClick={() => void (async () => {
+                      <AppButton className="ml-auto" onClick={() => void (async () => {
                         if (group.protected && !(await confirm(t('Replace this group of protected Cues?')))) return
                         void submit({ mode: 'selected', groups: [group.id], confirmed: group.protected })
-                      })()}>{t('Apply change')}</Button>
+                      })()}>{t('Apply change')}</AppButton>
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-3">
@@ -182,14 +180,14 @@ function Review({ project, locked }: { project: Project; locked: boolean }) {
             })}
           </div>
           {current && changed.length > 0 && (
-            <div className="bg-background sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t pt-3">
-              <Button size="sm" variant="outline" disabled={!canApply} onClick={() => void (async () => {
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <AppButton disabled={!canApply || selected.length === 0} onClick={() =>
+                void submit({ mode: 'batch', groups: selected })}>{t('Apply selected ({count})', { count: selected.length })}</AppButton>
+              <AppButton disabled={!canApply} onClick={() => void (async () => {
                 if (await confirm(t('Replace all Cue differences, including protected edits and uncertain matches?'))) {
                   void submit({ mode: 'full', confirmed: true })
                 }
-              })()}>{t('Replace all Cues')}</Button>
-              <Button size="sm" disabled={!canApply || selected.length === 0} onClick={() =>
-                void submit({ mode: 'batch', groups: selected })}>{t('Apply selected ({count})', { count: selected.length })}</Button>
+              })()}>{t('Replace all Cues')}</AppButton>
             </div>
           )}
         </>
@@ -204,25 +202,17 @@ export function ASRReview({ project, locked }: { project: Project; locked: boole
   const [open, setOpen] = useState(false)
   if (!project.hasAsrRuns && !project.originalAsr && !project.cues) return null
   return (
-    <Dialog open={open} onOpenChange={(next) => {
+    <AppDialog open={open} onOpenChange={(next) => {
       if (next) void flush()
       setOpen(next)
     }}>
-      <DialogTrigger asChild>
-        <Button size="sm" variant="ghost" disabled={locked}><AudioLines />{t('Compare ASR Runs')}</Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-4xl">
-        <DialogHeader>
-          <DialogTitle>{t('Compare ASR Runs')}</DialogTitle>
-          <DialogDescription>{t('See how another transcription differs from your Cues and apply only the changes you want.')}</DialogDescription>
-        </DialogHeader>
-        <div className="-mx-1 flex max-h-[70dvh] flex-col gap-4 overflow-y-auto px-1">
-          {open && <Review project={project} locked={locked} />}
-        </div>
-        <DialogFooter>
-          <DialogClose asChild><Button variant="outline">{t('Close')}</Button></DialogClose>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      <AppDialogTrigger>
+        <ToolRow icon={<GitCompareArrows className="ap-icon" />} title={t('Compare ASR Runs')} detail={t('Pick the better wording from each run')} disabled={locked} />
+      </AppDialogTrigger>
+      <AppDialogContent wide>
+        <AppDialogBar title={t('Compare ASR Runs')} dismiss={t('Close')} />
+        <div className="ap-sheet-body"><Review project={project} locked={locked} /></div>
+      </AppDialogContent>
+    </AppDialog>
   )
 }

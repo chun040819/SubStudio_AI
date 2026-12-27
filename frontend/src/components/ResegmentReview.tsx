@@ -1,12 +1,11 @@
+import { SplitSquareVertical } from 'lucide-react'
 import { useState } from 'react'
 import { CheckField, TextField } from '@/components/fields'
 import { api, type Project, type ReadingLimits, type Segmentation } from '@/api'
 import { Diagnostic } from '@/components/Diagnostic'
-import { Rows3 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
-} from '@/components/ui/dialog'
+import { AppButton } from '@/components/AppButton'
+import { AppDialog, AppDialogBar, AppDialogContent, AppDialogTrigger } from '@/components/AppDialog'
+import { ToolRow } from '@/components/ToolRow'
 import { useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
@@ -70,7 +69,7 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
   }
 
   return (
-    <Dialog
+    <AppDialog
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
@@ -80,20 +79,23 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
         }
       }}
     >
-      <DialogTrigger asChild>
-        <Button size="sm" variant="ghost" disabled={locked || !project.cues?.length}><Rows3 />{t('Resegment')}</Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>{t('Suggested Cue boundaries')}</DialogTitle>
-          <DialogDescription>
-            {t('The words stay exactly as they are. Nothing changes until you apply, and one Undo reverts it.')}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="-mx-1 flex max-h-[70dvh] flex-col gap-4 overflow-y-auto px-1">
+      <AppDialogTrigger>
+        <ToolRow icon={<SplitSquareVertical className="ap-icon" />} title={t('Resegment')} detail={t('Split or merge Cues to a readable length')}
+          disabled={locked || !project.cues?.length} />
+      </AppDialogTrigger>
+      <AppDialogContent wide>
+        <AppDialogBar title={t('Suggested Cue boundaries')} dismiss={t('Close')} action={
+          <AppButton variant="primary" disabled={locked || !current || (chosen.length === 0 && !edited)} onClick={() => void commit()}>
+            {chosen.length === 0 && edited ? t('Save limits') : t('Apply selected ({count})', { count: chosen.length })}
+          </AppButton>
+        } />
+        <div className="ap-sheet-body">
+        <p className="ap-footnote">
+          {t('The words stay exactly as they are. Nothing changes until you apply, and one Undo reverts it.')}
+        </p>
         {limits && (
           <form
-            className="grid grid-cols-2 items-end gap-3 sm:grid-cols-4"
+            className="ap-group ap-form grid-cols-2 items-end sm:grid-cols-4"
             onSubmit={(event) => {
               event.preventDefault()
               setEdited(true)
@@ -101,11 +103,10 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
             }}
           >
             {FIELDS.map(([key, label]) => (
-              <label key={key} className="grid gap-1.5 text-xs font-medium">{t(label)}
+              <label key={key} className="ap-label"><span>{t(label)}</span>
                 <TextField
                   type="number"
                   step="any"
-                  className="w-full"
                   value={Number.isNaN(limits[key]) ? '' : String(limits[key])}
                   onValueChange={(value) => {
                     setLimits({ ...limits, [key]: value === '' ? Number.NaN : Number(value) })
@@ -114,7 +115,7 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
                 />
               </label>
             ))}
-            <Button type="submit" size="sm" variant="outline" disabled={loading}>{t('Preview again')}</Button>
+            <AppButton type="submit" disabled={loading}>{t('Preview again')}</AppButton>
           </form>
         )}
         {(error || loadError) && <Diagnostic detail={(error ?? loadError)!} />}
@@ -127,9 +128,9 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
             {t('{count} Cues stay outside the limits.', { count: current.warnings.length })}
           </p>
         )}
-        <ul className="divide-y">
+        <ul className="ap-group divide-y empty:hidden">
           {current?.changes.map((change) => (
-            <li key={change.changeId} className="defer-row space-y-1 py-3 text-sm">
+            <li key={change.changeId} className="space-y-2 p-4 text-sm">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <CheckField
                   label={t(KINDS[change.kind])}
@@ -142,7 +143,7 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
                     return next
                   })}
                 />
-                {change.translationStale && <span className="text-warning">{t('Translation will be marked stale')}</span>}
+                {change.translationStale && <span className="text-destructive">{t('Translation will be marked stale')}</span>}
               </div>
               {(['before', 'after'] as const).map((side) => (
                 <ol key={side} className={side === 'before' ? 'text-muted-foreground' : ''}>
@@ -156,7 +157,7 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
                         <span className="text-muted-foreground ml-auto shrink-0 text-xs">
                           {cue.timing === 'estimated' && t('Estimated timing')}
                           {cue.timing === 'aligned' && t('Word-aligned')}
-                          {cue.warnings.map((warning) => <span key={warning} className="text-warning ml-2">{t(WARNINGS[warning])}</span>)}
+                          {cue.warnings.map((warning) => <span key={warning} className="text-destructive ml-2">{t(WARNINGS[warning])}</span>)}
                         </span>
                       )}
                     </li>
@@ -167,13 +168,7 @@ export function ResegmentReview({ project, locked }: { project: Project; locked:
           ))}
         </ul>
         </div>
-        <DialogFooter>
-          <DialogClose asChild><Button variant="outline">{t('Close')}</Button></DialogClose>
-          <Button disabled={locked || !current || (chosen.length === 0 && !edited)} onClick={() => void commit()}>
-            {chosen.length === 0 && edited ? t('Save limits') : t('Apply selected ({count})', { count: chosen.length })}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      </AppDialogContent>
+    </AppDialog>
   )
 }

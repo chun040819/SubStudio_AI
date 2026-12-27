@@ -1,21 +1,8 @@
 import { api, type Job, type JobType } from '@/api'
 import { useState } from 'react'
 import { Diagnostic } from '@/components/Diagnostic'
-import { Pause, Play, RotateCcw, X } from 'lucide-react'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
-import { Progress } from '@/components/ui/progress'
-import { Spinner } from '@/components/ui/spinner'
-import { cn } from '@/lib/utils'
+import { AppButton } from '@/components/AppButton'
+import { AlertBody, AppDialog, AppDialogClose, AppDialogContent, AppDialogTrigger } from '@/components/AppDialog'
 import { type Message, useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
@@ -47,33 +34,24 @@ function Retry({ job, cueCount }: { job: Job; cueCount: number }) {
 
   if (!replacesCues) {
     return (
-      <Button size="sm" disabled={startingJob} onClick={() => void controlJob('retry')}>
-        <RotateCcw data-icon="inline-start" />
+      <AppButton disabled={startingJob} onClick={() => void controlJob('retry')}>
         {t('Retry')}
-      </Button>
+      </AppButton>
     )
   }
 
   return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>
-        <Button size="sm" disabled={startingJob}>
-          <RotateCcw data-icon="inline-start" />
-          {t('Retry')}
-        </Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            {t('Retry Generate and replace all {count} existing Cues, including your edits?', { count: cueCount })}
-          </AlertDialogTitle>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={() => void controlJob('retry')}>{t('Retry')}</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <AppDialog alert>
+      <AppDialogTrigger>
+        <AppButton disabled={startingJob}>{t('Retry')}</AppButton>
+      </AppDialogTrigger>
+      <AppDialogContent>
+        <AlertBody title={t('Retry Generate and replace all {count} existing Cues, including your edits?', { count: cueCount })}>
+          <AppDialogClose>{t('Cancel')}</AppDialogClose>
+          <AppDialogClose variant="destructive" onClick={() => void controlJob('retry')}>{t('Retry')}</AppDialogClose>
+        </AlertBody>
+      </AppDialogContent>
+    </AppDialog>
   )
 }
 
@@ -112,9 +90,8 @@ export function JobStatus({ job, cueCount, global = false }: { job: Job; cueCoun
   const fraction = showProgress ? job.message.match(/\((\d+\/\d+)(?: batches)?\)$/)?.[1] : undefined
 
   return (
-    <div className={cn('text-sm', global
-      ? 'border-b bg-accent/60 px-4 py-2'
-      : 'bg-popover/95 text-popover-foreground pointer-events-none absolute inset-x-3 top-3 z-10 max-h-[80%] overflow-auto rounded-xl border p-3 shadow-lg backdrop-blur-sm has-[[data-state=open]]:pointer-events-auto')}>
+    <div className={global ? 'bg-card px-4 py-2 text-sm'
+      : 'bg-card text-foreground pointer-events-none absolute inset-x-3 top-3 z-10 max-h-[80%] overflow-auto rounded-md p-3 text-sm has-[details[open]]:pointer-events-auto'}>
       {controlError && <Diagnostic detail={controlError} />}
       {job.status === 'failed' ? (
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -124,38 +101,28 @@ export function JobStatus({ job, cueCount, global = false }: { job: Job; cueCoun
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p role="status" className="flex min-w-0 items-center gap-2">
-              {job.status === 'running' && <Spinner className="text-primary shrink-0" />}
-              <span className="min-w-0">
-                {label}
-                {showProgress && job.draftName && ` · ${job.draftName}`}
-                {fraction && ` (${fraction})`}
-              </span>
-              {showProgress && <span className="text-muted-foreground tabular-nums">{percent}%</span>}
+            <p role="status">
+              {label}
+              {showProgress && job.draftName && ` · ${job.draftName}`}
+              {fraction && ` (${fraction})`}
+              {showProgress && ` — ${percent}%`}
             </p>
             {showProgress && (
-              <div className="pointer-events-auto flex gap-1">
+              <div className="pointer-events-auto flex gap-2">
                 {!global && job.status === 'running' && (
-                  <Button size="sm" variant="ghost" disabled={startingJob} onClick={() => void stop('pause')}>
-                    <Pause data-icon="inline-start" />
-                    {t('Pause')}
-                  </Button>
+                  <AppButton disabled={startingJob} onClick={() => void stop('pause')}>{t('Pause')}</AppButton>
                 )}
                 {!global && recoverable && job.params && (
-                  <Button size="sm" variant="outline" disabled={startingJob} onClick={() => void controlJob('resume')}>
-                    <Play data-icon="inline-start" />
-                    {t('Resume')}
-                  </Button>
+                  <AppButton disabled={startingJob} onClick={() => void controlJob('resume')}>{t('Resume')}</AppButton>
                 )}
-                <Button size="sm" variant="ghost" disabled={startingJob || sending}
+                <AppButton disabled={startingJob || sending}
                   onClick={() => void stop(recoverable ? 'discard' : 'cancel')}>
-                  <X data-icon="inline-start" />
                   {t(recoverable ? 'Discard job' : 'Cancel job')}
-                </Button>
+                </AppButton>
               </div>
             )}
           </div>
-          {showProgress && <Progress aria-label={t(message)} className="mt-2" value={percent} />}
+          {showProgress && <progress aria-label={t(message)} className="ap-progress mt-2" value={job.progress} max={1} />}
         </>
       )}
     </div>

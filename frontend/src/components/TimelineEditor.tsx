@@ -1,16 +1,14 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { Eraser, Layers, Play, Repeat, Target, ZoomIn, ZoomOut } from 'lucide-react'
-import { SelectField, TextField } from '@/components/fields'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { SegmentedTabs } from '@/components/SegmentedTabs'
+import { CheckField, SelectField, TextField } from '@/components/fields'
 import { api, type Cue, type CutInterval, type Draft, type Project, type TimelineImpact, type Waveform } from '@/api'
-import { Button } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
-import { Toggle } from '@/components/ui/toggle'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Minus, Plus } from 'lucide-react'
+import { AppButton, IconButton } from '@/components/AppButton'
 import type { useDrafts } from '@/lib/drafts'
 import { timelineWarnings } from '@/lib/timeline-warnings'
 import { formatTime } from '@/lib/format'
 import { useI18n, type Message } from '@/lib/i18n'
-import { onFrame, player, usePlayhead } from '@/lib/player'
+import { player, usePlayhead } from '@/lib/player'
 import {
   clamp, fromBase, mergeCuts, mergeRanges, rangeProblem, toBase, type Range, type TimeBase,
 } from '@/lib/timeline'
@@ -59,40 +57,36 @@ function PlayheadLine({ pps }: { pps: number }) {
   return <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 w-0.5 bg-foreground" style={{ left: time * pps }} />
 }
 
-function PlayheadTime({ cuts, base }: { cuts: CutInterval[]; base: TimeBase }) {
-  const time = usePlayhead()
-  return formatTime(toBase(cuts, base, time))
-}
-
-/**
- * The Cue blocks. Memoized so dragging a selection or moving the playhead does not re-render
- * hundreds of buttons; it changes only with the Cues, the zoom or the picked Cues.
- */
+/** Every Cue on the track. Memoized: dragging a selection must not re-render hundreds of buttons. */
 const CueTrack = memo(function CueTrack({ cues, selected, pps, onPick }: {
   cues: Cue[]; selected: string[]; pps: number; onPick: (cue: Cue, extend: boolean) => void
 }) {
   const { t } = useI18n()
-  return cues.map((cue) => {
-    const picked = selected.includes(cue.id)
-    return (
-      <button
-        key={cue.id}
-        type="button"
-        aria-pressed={picked}
-        aria-label={t('Cue {text}', { text: cue.text })}
-        title={cue.text}
-        className={`absolute bottom-0 h-5 min-w-px truncate rounded-sm border px-0.5 text-left text-[10px] ${
-          picked ? 'border-primary bg-primary text-primary-foreground' : 'border-primary/50 bg-primary/25 text-foreground'
-        }`}
-        style={{ left: cue.start * pps, width: Math.max(1, (cue.end - cue.start) * pps) }}
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => onPick(cue, event.shiftKey || event.metaKey || event.ctrlKey)}
-      >
-        {cue.text}
-      </button>
-    )
-  })
+  const chosen = new Set(selected)
+  return cues.map((cue) => (
+    <button
+      key={cue.id}
+      type="button"
+      aria-pressed={chosen.has(cue.id)}
+      aria-label={t('Cue {text}', { text: cue.text })}
+      title={cue.text}
+      className="ap-track-cue"
+      style={{ left: cue.start * pps, width: Math.max(1, (cue.end - cue.start) * pps) }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => onPick(cue, event.shiftKey || event.metaKey || event.ctrlKey)}
+    >
+      {/* Text only where some of it can be read. */}
+      {(cue.end - cue.start) * pps >= 24 && <span>{cue.text}</span>}
+    </button>
+  ))
 })
+
+const NO_SELECTION: string[] = []
+
+function PlayheadTime({ cuts, base }: { cuts: CutInterval[]; base: TimeBase }) {
+  const time = usePlayhead()
+  return formatTime(toBase(cuts, base, time))
+}
 
 function TimeField({ label, value, disabled, onCommit }: {
   label: string; value: number; disabled: boolean; onCommit: (seconds: number) => void
@@ -108,8 +102,8 @@ function TimeField({ label, value, disabled, onCommit }: {
     onCommit(parsed)
   }
   return (
-    <label className="flex flex-col gap-1.5">
-      <span className="text-sm font-medium">{label}</span>
+    <label className="ap-label">
+      <span>{label}</span>
       <TextField
         inputMode="decimal"
         className="w-28 tabular-nums"
@@ -127,13 +121,15 @@ function TimeField({ label, value, disabled, onCommit }: {
   )
 }
 
-export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistantRange }: {
+export function TimelineEditor({ project, cues, cuts, drafts, locked, showTools, onAssistantRange }: {
   project: Project
   cues: Cue[]
   /** Every cut applied to playback: committed plus the active draft's. */
   cuts: CutInterval[]
   drafts: ReturnType<typeof useDrafts>
   locked: boolean
+  /** Keep the range editing row open; elsewhere it appears once a range is selected. */
+  showTools: boolean
   onAssistantRange?: (range: { startUs: number; endUs: number; timeBase: 'source' }) => void
 }) {
   const { t } = useI18n()
@@ -146,7 +142,7 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
   const [waveError, setWaveError] = useState<string | null>(null)
   // The selection lives in Source Time, so switching time base never loses it.
   const [ranges, setRanges] = useState<Range[]>([])
-  const [selectedCues, setSelectedCues] = useState<string[]>([])
+  const [selectedCues, setSelectedCues] = useState<string[]>(NO_SELECTION)
   const [action, setAction] = useState<Action>('remove')
   const [loop, setLoop] = useState(false)
   const [impact, setImpact] = useState<TimelineImpact | null>(null)
@@ -198,16 +194,21 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
 
-  // Loop the selection while it plays. The shared clock ticks per frame only during playback.
+  // Loop the selection while it plays.
   const region = loop && single && !problem ? single : null
-  const regionStart = region?.start
-  const regionEnd = region?.end
   useEffect(() => {
-    if (regionStart === undefined || regionEnd === undefined) return
-    return onFrame((time, video) => {
-      if (video && !video.paused && (time >= regionEnd || time < regionStart - 0.05)) video.currentTime = regionStart
-    })
-  }, [regionStart, regionEnd])
+    if (!region) return
+    let frame = 0
+    const tick = () => {
+      const video = player.video
+      if (video && !video.paused && (video.currentTime >= region.end || video.currentTime < region.start - 0.05)) {
+        video.currentTime = region.start
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    tick()
+    return () => cancelAnimationFrame(frame)
+  }, [region])
 
   const seek = (seconds: number) => {
     if (player.video) player.video.currentTime = clamp(seconds, 0, duration)
@@ -233,7 +234,7 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
     if (!current.moved && Math.abs(event.clientX - current.x) < 3) return
     current.moved = true
     const at = sourceAt(event)
-    setSelectedCues([])
+    setSelectedCues(NO_SELECTION)
     setRanges([{ start: Math.min(current.anchor, at), end: Math.max(current.anchor, at) }])
   }
   const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -259,10 +260,9 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
     if (first && !extend) seek(first.start)
   }
 
-  // Stable for CueTrack's memo; always acts on the latest selection.
   const latestPick = useRef(pickCue)
   useLayoutEffect(() => { latestPick.current = pickCue })
-  const onPick = useMemo(() => (cue: Cue, extend: boolean) => latestPick.current(cue, extend), [])
+  const onPick = useCallback((cue: Cue, extend: boolean) => latestPick.current(cue, extend), [])
 
   const zoomBy = (factor: number) => {
     const box = scroller.current
@@ -300,45 +300,30 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
   }, [pps, duration])
 
   if (duration <= 0) return null
+  const tools = showTools || ranges.length > 0
   const removedLabel = impact && t('Preview {before} → {after}', {
     before: formatTime(impact.beforeDurationUs / US), after: formatTime(impact.afterDurationUs / US),
   })
 
   return (
-    <section aria-label={t('Interactive timeline')} className="flex shrink-0 flex-col gap-2 border-t bg-card px-4 py-3 text-xs">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <h2 className="text-sm font-semibold">{t('Timeline')}</h2>
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          spacing={0}
+    <section aria-label={t('Interactive timeline')} className="ap-timeline">
+      <div className="flex flex-wrap items-center gap-2">
+        <SegmentedTabs
           aria-label={t('Time base')}
           value={base}
-          onValueChange={(option) => { if (option) setBase(option as TimeBase) }}
-        >
-          {(['preview', 'source'] as const).map((option) => (
-            <ToggleGroupItem key={option} value={option}>
-              {option === 'source' ? t('Source Time') : t('Preview Time')}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-        <span className="tabular-nums text-muted-foreground" aria-live="off">
-          {label}: <PlayheadTime cuts={merged} base={base} /> / {formatTime(shownDuration)}
+          options={(['preview', 'source'] as const).map((option) => ({
+            value: option,
+            label: option === 'source' ? t('Source Time') : t('Preview Time'),
+          }))}
+          onValueChange={(option) => setBase(option)}
+        />
+        <span className="text-muted-foreground tabular-nums" aria-live="off">
+          <PlayheadTime cuts={merged} base={base} /> / {formatTime(shownDuration)}
         </span>
-        <div className="ml-auto flex items-center gap-1">
-          <Toggle size="sm" variant="outline" aria-label={t('Loop selection')} title={t('Loop selection')}
-            pressed={loop} disabled={!single} onPressedChange={setLoop}>
-            <Repeat />
-          </Toggle>
-          <Separator orientation="vertical" className="mx-1 h-5" />
-          <Button size="icon-sm" variant="ghost" aria-label={t('Zoom out')} title={t('Zoom out')} disabled={zoom <= MIN_ZOOM} onClick={() => zoomBy(0.5)}>
-            <ZoomOut />
-          </Button>
-          <span className="w-10 text-center tabular-nums">{zoom}×</span>
-          <Button size="icon-sm" variant="ghost" aria-label={t('Zoom in')} title={t('Zoom in')} disabled={zoom >= MAX_ZOOM} onClick={() => zoomBy(2)}>
-            <ZoomIn />
-          </Button>
+        <div className="ml-auto flex items-center gap-2">
+          <IconButton label={t('Zoom out')} disabled={zoom <= MIN_ZOOM} onClick={() => zoomBy(0.5)}><Minus className="ap-icon" /></IconButton>
+          <span className="w-8 text-center tabular-nums">{zoom}×</span>
+          <IconButton label={t('Zoom in')} disabled={zoom >= MAX_ZOOM} onClick={() => zoomBy(2)}><Plus className="ap-icon" /></IconButton>
         </div>
       </div>
 
@@ -347,7 +332,7 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
         tabIndex={0}
         role="group"
         aria-label={t('Waveform, Cues and cuts')}
-        className="relative overflow-x-auto overflow-y-hidden rounded-lg border bg-muted/60 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="ap-track"
         onKeyDown={(event) => {
           const step = event.shiftKey ? 5 : 1
           const time = player.video?.currentTime ?? 0
@@ -363,9 +348,9 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
           onPointerUp={onPointerUp}
           onPointerCancel={() => { drag.current = null }}
         >
-          <div className="absolute inset-x-0 top-0 h-5 border-b text-[10px] text-muted-foreground" aria-hidden="true">
+          <div className="absolute inset-x-0 top-0 h-5 border-b text-[11px] text-muted-foreground" aria-hidden="true">
             {ruler.map((second) => (
-              <span key={second} className="absolute top-0.5 border-l pl-1 tabular-nums" style={{ left: x(second) }}>
+              <span key={second} className="absolute top-0.5 border-l pl-1 leading-4 tabular-nums" style={{ left: x(second) }}>
                 {formatTime(shown(second))}
               </span>
             ))}
@@ -378,14 +363,14 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
                 key={`${cut.start}-${cut.end}`}
                 role="img"
                 aria-label={t('Cut {start}–{end}', { start: formatTime(cut.start), end: formatTime(cut.end) })}
-                className="pointer-events-none absolute inset-y-0 border-x-2 border-destructive bg-destructive/20 bg-[repeating-linear-gradient(135deg,transparent_0_4px,color-mix(in_oklch,var(--destructive)_30%,transparent)_4px_8px)]"
+                className="pointer-events-none absolute inset-y-0 border-x-2 border-destructive bg-[var(--apple-cut)]"
                 style={{ left: x(cut.start), width: Math.max(2, x(cut.end) - x(cut.start)) }}
               />
             ))}
             {ranges.map((range, index) => (
               <span
                 key={index}
-                className="pointer-events-none absolute inset-y-0 border-y-2 border-primary bg-primary/20"
+                className="pointer-events-none absolute inset-y-0 border-y-2 border-primary bg-[var(--apple-cue)]"
                 style={{ left: x(range.start), width: Math.max(1, x(range.end) - x(range.start)) }}
               >
                 {single && (['start', 'end'] as const).map((edge) => (
@@ -405,7 +390,8 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
       {waveError && <p role="alert" className="text-destructive">{waveError}</p>}
       {!project.video.hasAudio && <p className="text-muted-foreground">{t('No waveform: this video has no audio track')}</p>}
 
-      <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+      {tools && (
+      <div className="flex flex-wrap items-end gap-3">
         <TimeField
           label={`${t('Start')} (${label})`}
           value={single ? shown(single.start) : 0}
@@ -420,7 +406,7 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
         />
         <SelectField
           label={t('Action')}
-          className="w-52"
+          className="w-44"
           value={action}
           onChange={(value) => setAction(value as Action)}
           options={[
@@ -429,32 +415,30 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
             { value: 'restore', label: t('Restore cut') },
           ]}
         />
-        <Button size="sm" variant="outline" disabled={!single} onClick={() => { if (single) { seek(single.start); void player.video?.play() } }}>
-          <Play />
+        <CheckField checked={loop} disabled={!single} onChange={setLoop} label={t('Loop selection')} />
+        <AppButton disabled={!single} onClick={() => { if (single) { seek(single.start); void player.video?.play() } }}>
           {t('Play selection')}
-        </Button>
-        <Button size="sm" variant="ghost" disabled={!ranges.length} onClick={() => { setRanges([]); setSelectedCues([]); setLoop(false) }}>
-          <Eraser />
+        </AppButton>
+        <AppButton disabled={!ranges.length} onClick={() => { setRanges([]); setSelectedCues(NO_SELECTION); setLoop(false) }}>
           {t('Clear selection')}
-        </Button>
+        </AppButton>
         {onAssistantRange && (
-          <Button size="sm" variant="ghost" disabled={!single || !!problem} onClick={() => {
+          <AppButton disabled={!single || !!problem} onClick={() => {
             if (single) onAssistantRange({
               startUs: Math.round(single.start * US), endUs: Math.round(single.end * US), timeBase: 'source',
             })
-          }}><Target />{t('Use time range as scope')}</Button>
+          }}>{t('Use time range as scope')}</AppButton>
         )}
-        <Button
-          size="sm"
-          className="ml-auto"
+        <AppButton
+          variant={showTools && ranges.length > 0 ? 'primary' : undefined}
           disabled={locked || drafts.busy || !impact || !!problem}
           onClick={() => void stage()}
         >
-          <Layers />
           {t('Stage in draft')}
-        </Button>
-        {staged && <span role="status" className="text-muted-foreground">{t('Staged. Review and commit it in Draft Edit Plans.')}</span>}
+        </AppButton>
+        {staged && <span role="status" className="text-muted-foreground">{t('Staged. Review and commit it under Cutting, Drafts.')}</span>}
       </div>
+      )}
 
       <div aria-live="polite" className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
         {problem && <span role="alert" className="text-destructive">{t(PROBLEMS[problem])}</span>}
@@ -471,7 +455,7 @@ export function TimelineEditor({ project, cues, cuts, drafts, locked, onAssistan
             ))}
           </>
         )}
-        {!ranges.length && <span className="text-muted-foreground">{t('Drag on the waveform or pick Cues to select a range. Shift-click adds Cues.')}</span>}
+        {tools && !ranges.length && <span className="text-muted-foreground">{t('Drag on the waveform or pick Cues to select a range. Shift-click adds Cues.')}</span>}
       </div>
     </section>
   )

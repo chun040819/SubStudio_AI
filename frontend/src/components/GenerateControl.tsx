@@ -1,11 +1,10 @@
+import { AudioLines } from 'lucide-react'
 import { useState } from 'react'
-import { AudioWaveform } from 'lucide-react'
-import { SelectField } from '@/components/fields'
 import { isRunning, TARGET_LANGUAGES, type Project, type SourceLanguage, type TargetLanguage } from '@/api'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
-} from '@/components/ui/dialog'
+import { AppButton } from '@/components/AppButton'
+import { AppDialog, AppDialogBar, AppDialogContent, AppDialogTrigger } from '@/components/AppDialog'
+import { SelectField } from '@/components/fields'
+import { ToolRow } from '@/components/ToolRow'
 import { type Message, useI18n } from '@/lib/i18n'
 import { useStore } from '@/store'
 
@@ -17,68 +16,51 @@ const languages = [
   ['ko', 'Korean'],
 ] as const satisfies ReadonlyArray<readonly [SourceLanguage, Message]>
 
-export function GenerateControl({ project }: { project: Project }) {
+/** Starts speech recognition: a list row in the tools, or the main button of an empty Cue list. */
+export function GenerateControl({ project, prominent = false }: { project: Project; prominent?: boolean }) {
   const { t } = useI18n()
   const generate = useStore((s) => s.generate)
   const startingJob = useStore((s) => s.startingJob)
-  const [open, setOpen] = useState(false)
   const [language, setLanguage] = useState<SourceLanguage>('auto')
   const [target, setTarget] = useState<TargetLanguage | ''>('')
   const running = isRunning(project) || startingJob
   const noAudio = !project.video.hasAudio
   const compare = Boolean(project.cues || project.hasAsrRuns)
-  const hasCues = Boolean(project.cues?.length)
+  const title = t(compare ? 'Regenerate ASR' : 'Generate Cues')
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button
-          size="sm"
-          variant={hasCues ? 'outline' : 'default'}
-          disabled={running || noAudio}
-          title={noAudio ? t('This video has no audio track') : undefined}
-        >
-          <AudioWaveform />
-          {t(compare ? 'Regenerate ASR' : 'Generate')}
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault()
-            setOpen(false)
-            void generate(language, compare ? null : target || null)
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{t(compare ? 'Regenerate ASR' : 'Generate Cues')}</DialogTitle>
-            <DialogDescription>
-              {t(compare ? 'Save a separate ASR Run for comparison.' : 'Transcribe the speech in this video into timed Cues.')}
-            </DialogDescription>
-          </DialogHeader>
-          <SelectField
-            label={t('Source language')}
-            className="w-full"
-            value={language}
-            onChange={(value) => setLanguage(value as SourceLanguage)}
-            options={languages.map(([value, label]) => ({ value, label: t(label) }))}
-          />
-          {!compare && (
-            <SelectField
-              label={t('Translate into')}
-              className="w-full"
-              value={target}
-              onChange={(value) => setTarget(value as TargetLanguage | '')}
-              options={[{ value: '', label: t('No translation') }, ...TARGET_LANGUAGES.map(([value, label]) => ({ value, label: t(label) }))]}
-            />
-          )}
-          <DialogFooter>
-            <DialogClose asChild><Button type="button" variant="outline">{t('Cancel')}</Button></DialogClose>
-            <Button type="submit" disabled={running}>{t(compare ? 'Regenerate ASR' : 'Generate')}</Button>
-          </DialogFooter>
+    <AppDialog>
+      <AppDialogTrigger>
+        {prominent
+          ? <AppButton wide variant="primary" disabled={running || noAudio}>{title}</AppButton>
+          : <ToolRow icon={<AudioLines className="ap-icon" />} title={title} disabled={running || noAudio}
+              detail={t(noAudio ? 'This video has no audio track' : 'Turn speech into timed Cues')} />}
+      </AppDialogTrigger>
+      <AppDialogContent>
+        <form method="dialog" onSubmit={() => void generate(language, compare ? null : target || null)}>
+          <AppDialogBar title={title} dismiss={t('Cancel')}
+            action={<AppButton type="submit" variant="primary" disabled={running}>{t('Start')}</AppButton>} />
+          <div className="ap-section">
+            <div className="ap-group ap-form">
+              <SelectField
+                label={t('Source language')}
+                value={language}
+                onChange={(value) => setLanguage(value as SourceLanguage)}
+                options={languages.map(([value, label]) => ({ value, label: t(label) }))}
+              />
+              {!compare && (
+                <SelectField
+                  label={t('Translate into')}
+                  value={target}
+                  onChange={(value) => setTarget(value as TargetLanguage | '')}
+                  options={[{ value: '', label: t('No translation') }, ...TARGET_LANGUAGES.map(([value, label]) => ({ value, label: t(label) }))]}
+                />
+              )}
+            </div>
+            {compare && <p className="ap-footnote">{t('Save a separate ASR Run for comparison.')}</p>}
+          </div>
         </form>
-      </DialogContent>
-    </Dialog>
+      </AppDialogContent>
+    </AppDialog>
   )
 }

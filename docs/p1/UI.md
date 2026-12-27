@@ -6,7 +6,7 @@ Keep Traditional Chinese (Taiwan) and English controls using the existing interf
 |---|---|
 | Home | List migrated and legacy Projects together. Open shows migration progress, retry and recovery details. One unreadable Project cannot hide others |
 | Generate | Choose language, Translation, correction, semantic analysis and optional alignment. Before external calls show destination and requested data categories, allow refusal and explain degraded behavior |
-| Workspace | Keep video and controls above waveform and Cue editor. Header contains Project, revision, save state, draft switcher, history, Assistant and Export. Narrow layouts use a dismissible panel preserving selection |
+| Workspace | Keep video and controls above waveform and Cue editor. One navigation switches between Cues, AI tools, Style, Cutting and Export, and the address records the section. Header contains Project, save state, undo and redo, and Assistant. Narrow layouts use a tab bar and keep each section's state |
 | Cue editor | Select text or multiple Cues. Show original, Translation, stale status, timing, importance and protected ranges. Expose add, delete, split, merge, retime, reanalyze and unlock. Do not silently extend scope |
 | Run comparison | Group matched, split, merged and uncertain results. Show before/after text and timing. Allow selected application or confirmed full replacement |
 | Correction review | Show highlighted diff, grade, reasons, source time, frame and region if available, OCR excerpt, replay source audio, accept/reject/edit/undo. Filter before batch acceptance and display exact count. Distinguish AI Polish |

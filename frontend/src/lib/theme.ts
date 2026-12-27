@@ -4,8 +4,6 @@ import { create } from 'zustand'
 export type ThemePreference = 'system' | 'light' | 'dark'
 
 const storageKey = 'substudio.theme'
-const query = window.matchMedia('(prefers-color-scheme: dark)')
-
 function saved(): ThemePreference {
   try {
     const value = localStorage.getItem(storageKey)
@@ -17,15 +15,13 @@ function saved(): ThemePreference {
 }
 
 function apply(preference: ThemePreference) {
-  const dark = preference === 'dark' || (preference === 'system' && query.matches)
-  const root = document.documentElement
-  root.classList.toggle('dark', dark)
-  root.style.colorScheme = dark ? 'dark' : 'light'
+  // The tokens use `light-dark()`, so without the attribute the OS setting decides.
+  if (preference === 'system') delete document.documentElement.dataset.theme
+  else document.documentElement.dataset.theme = preference
 }
 
 const useTheme = create<{ theme: ThemePreference }>(() => ({ theme: saved() }))
 apply(useTheme.getState().theme)
-query.addEventListener('change', () => apply(useTheme.getState().theme))
 
 export function setTheme(theme: ThemePreference) {
   useTheme.setState({ theme })

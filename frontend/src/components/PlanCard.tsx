@@ -1,9 +1,7 @@
 import { useState } from 'react'
 import { CheckField } from '@/components/fields'
 import type { PlanAction, PlanCut, PlanStep, PlanView } from '@/api'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { AppButton } from '@/components/AppButton'
 import { formatDuration } from '@/lib/format'
 import { type Message, useI18n } from '@/lib/i18n'
 
@@ -13,9 +11,6 @@ const STATUS: Record<PlanView['status'], Message> = {
 }
 const TOOL: Record<PlanStep['tool'], Message> = {
   find_pauses: 'Find pauses', find_fillers: 'Find fillers', translate_cues: 'Translate', highlight_terms: 'Highlight terms',
-}
-const BADGE: Record<PlanView['status'], 'default' | 'secondary' | 'destructive' | 'outline'> = {
-  ready: 'default', paused: 'secondary', failed: 'destructive', discarded: 'outline', committed: 'secondary',
 }
 const STATE: Record<PlanStep['state'], Message> = { done: 'Done', pending: 'Pending', failed: 'Failed' }
 
@@ -29,7 +24,7 @@ function Step({ step, index, open, busy, onAct }: {
   const { t } = useI18n()
   const result = step.result
   return (
-    <li className="space-y-0.5" data-state={step.state}>
+    <li className="space-y-1" data-state={step.state}>
       <p>
         <span className="font-medium">{index + 1}. {t(TOOL[step.tool])}</span>
         <span className="text-muted-foreground"> · {t(STATE[step.state])}</span>
@@ -42,17 +37,17 @@ function Step({ step, index, open, busy, onAct }: {
         )}
         {step.blockedBy && <span className="text-muted-foreground"> · {t('Waiting for {step}', { step: step.blockedBy })}</span>}
       </p>
-      {step.error && <p role="alert" className="text-destructive">{step.error.message}</p>}
+      {step.error && <p role="alert">{step.error.message}</p>}
       {open && step.state !== 'done' && (
         <p className="flex gap-2">
           {step.state === 'failed' && (
-            <Button size="xs" variant="outline" disabled={busy} onClick={() => onAct({ action: 'retry', stepId: step.id })}>
+            <AppButton disabled={busy} onClick={() => onAct({ action: 'retry', stepId: step.id })}>
               {t('Retry')}
-            </Button>
+            </AppButton>
           )}
-          <Button size="xs" variant="ghost" disabled={busy} onClick={() => onAct({ action: 'removeStep', stepId: step.id })}>
+          <AppButton disabled={busy} onClick={() => onAct({ action: 'removeStep', stepId: step.id })}>
             {t('Remove step')}
-          </Button>
+          </AppButton>
         </p>
       )}
     </li>
@@ -83,14 +78,10 @@ export function PlanCard({ plan, available, busy, onAct, revisionId, draftId }: 
   const open = plan.status === 'ready' || plan.status === 'failed' || plan.status === 'paused'
   const blocked = plan.blockers.filter((blocker) => blocker !== 'INCOMPLETE')
   return (
-    <Card size="sm" role="region" aria-label={t('Plan: {status}', { status: t(STATUS[plan.status]) })} data-status={plan.status}>
-      <CardHeader>
-        <CardTitle>{t('Plan')}</CardTitle>
-        <CardAction><Badge variant={BADGE[plan.status]}>{t(STATUS[plan.status])}</Badge></CardAction>
-        <CardDescription className="break-words">{plan.request}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-2">
-      <ol aria-label={t('Plan steps')} className="space-y-1.5">
+    <section aria-label={t('Plan: {status}', { status: t(STATUS[plan.status]) })} className="space-y-2 ap-box text-sm" data-status={plan.status}>
+      <p className="font-medium">{t('Plan: {status}', { status: t(STATUS[plan.status]) })}</p>
+      <p className="text-muted-foreground break-words">{plan.request}</p>
+      <ol aria-label={t('Plan steps')} className="space-y-2">
         {plan.steps.map((step, index) => (
           <Step key={step.id} step={step} index={index} open={open && !busy} busy={busy} onAct={onAct} />
         ))}
@@ -98,7 +89,7 @@ export function PlanCard({ plan, available, busy, onAct, revisionId, draftId }: 
       {plan.pause && (
         <div role="status" className="space-y-1">
           <p>{t('Paused: {reason}', { reason: plan.pause.message })}</p>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct({ action: 'resume' })}>{t('Resume')}</Button>
+          <AppButton disabled={busy} onClick={() => onAct({ action: 'resume' })}>{t('Resume')}</AppButton>
         </div>
       )}
       {plan.cuts && (
@@ -110,7 +101,7 @@ export function PlanCard({ plan, available, busy, onAct, revisionId, draftId }: 
           {cards.length === 0 && <p className="text-muted-foreground">{t('No cuts in this plan')}</p>}
           <ul className="space-y-1">
             {cards.map((cut) => (
-              <li key={cut.id} className="rounded-lg border bg-background p-2">
+              <li key={cut.id} className="ap-box">
                 <div className="flex items-start gap-2">
                   <CheckField
                     hideLabel
@@ -133,35 +124,33 @@ export function PlanCard({ plan, available, busy, onAct, revisionId, draftId }: 
             ))}
           </ul>
           {changed && (
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct({ action: 'select', cutIds: [...chosen] })}>
+            <AppButton disabled={busy} onClick={() => onAct({ action: 'select', cutIds: [...chosen] })}>
               {t('Apply cuts')}
-            </Button>
+            </AppButton>
           )}
         </div>
       )}
       {plan.changes.length > 0 && <p>{t('{count} Cue changes', { count: plan.changes.length })}</p>}
       {plan.warnings.map((warning) => <p className="text-muted-foreground" key={warning}>{warning}</p>)}
       {plan.status === 'ready' && blocked.includes('NOTHING_TO_APPLY') && <p role="status">{t('Nothing to apply')}</p>}
-      {plan.stale && open && <p role="alert" className="text-warning">{t('The Project changed after this plan was made. Revalidate it before applying.')}</p>}
-      {plan.status === 'committed' && <p role="status" className="text-success">{t('Compound edit applied')}</p>}
-      </CardContent>
+      {plan.stale && open && <p role="alert">{t('The Project changed after this plan was made. Revalidate it before applying.')}</p>}
+      {plan.status === 'committed' && <p role="status">{t('Compound edit applied')}</p>}
       {open && (
-        <CardFooter className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
           {plan.stale ? (
-            <Button size="sm" disabled={busy} onClick={() => onAct({ action: 'revalidate', revisionId })}>
+            <AppButton disabled={busy} onClick={() => onAct({ action: 'revalidate', revisionId })}>
               {t('Revalidate plan')}
-            </Button>
+            </AppButton>
           ) : plan.status === 'ready' && plan.digest && (
-            <Button
-              size="sm" disabled={busy || !available || changed || blocked.length > 0}
+            <AppButton disabled={busy || !available || changed || blocked.length > 0}
               onClick={() => onAct({ action: 'commit', digest: plan.digest ?? '', draftId })}
             >
               {t('Apply plan')}
-            </Button>
+            </AppButton>
           )}
-          <Button size="sm" variant="ghost" className="ml-auto" disabled={busy} onClick={() => onAct({ action: 'discard' })}>{t('Discard plan')}</Button>
-        </CardFooter>
+          <AppButton disabled={busy} onClick={() => onAct({ action: 'discard' })}>{t('Discard plan')}</AppButton>
+        </div>
       )}
-    </Card>
+    </section>
   )
 }

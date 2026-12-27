@@ -1,12 +1,32 @@
 import { create } from 'zustand'
-import { messages as shell } from '@/lib/messages/shell'
-import { messages as toolbar } from '@/lib/messages/toolbar'
-import { messages as panels } from '@/lib/messages/panels'
-import { messages as assistant } from '@/lib/messages/assistant'
 
 export type InterfaceLanguage = 'en' | 'zh-TW'
 
-const base = {
+const taiwanese = {
+  'Cues': '字幕',
+  'AI tools': 'AI 工具',
+  'Style': '樣式',
+  'Cutting': '剪輯',
+  'Cutting tools': '剪輯工具',
+  'Drafts': '草稿',
+  'Pauses': '停頓',
+  'Fillers': '贅詞',
+  'Joins': '接合點',
+  'Project sections': '專案分頁',
+  'Translate and refine': '翻譯與修訂',
+  'Privacy': '隱私與用量',
+  'Emphasis and motion': '強調與動畫',
+  'Turn speech into timed Cues': '將語音轉成有時間的字幕',
+  'Pick the better wording from each run': '從每次辨識挑出較好的結果',
+  'Add a second language below each Cue': '為每則字幕加上第二種語言',
+  'Suggest easier-to-read wording to review': '提出更易讀的寫法供你檢視',
+  'Fix terms and names from video evidence': '依影片畫面修正術語與名稱',
+  'Split or merge Cues to a readable length': '拆分或合併成容易閱讀的長度',
+  'Video': '影片',
+  'Subtitle files': '字幕檔',
+  'Source video': '來源影片',
+  'Empty Cue': '空白字幕',
+  'Finish editing': '完成編輯',
   'Diagnostics': '診斷',
   'Check components, AI usage and local storage.': '查看元件狀態、AI 用量與本機儲存空間。',
   'Checking diagnostics…': '正在檢查系統狀態…',
@@ -175,7 +195,7 @@ const base = {
   'Translation will be marked stale': '譯文將標記為待更新',
   'Translations on replaced Cues will be removed': '被取代字幕的譯文將移除',
   'Apply change': '套用變更',
-  'Apply selected ({count})': '套用所選項目（{count}）',
+  'Apply selected ({count})': '套用（{count}）',
   'Replace all Cues': '取代全部字幕',
   'Replace this group of protected Cues?': '確定要取代這組受保護的字幕？',
   'Replace all Cue differences, including protected edits and uncertain matches?': '確定要套用全部差異？這會取代受保護的編輯及配對待確認的字幕。',
@@ -373,7 +393,7 @@ const base = {
   'Play selection': '播放選取範圍',
   'Clear selection': '清除選取',
   'Stage in draft': '加入草稿',
-  'Staged. Review and commit it in Draft Edit Plans.': '已加入草稿。請在「編輯草稿」中檢查並提交。',
+  'Staged. Review and commit it under Cutting, Drafts.': '已加入草稿。請到「剪輯」的「草稿」檢查並提交。',
   'Preview {before} → {after}': '預覽長度 {before} → {after}',
   'Affected Cues: {count}': '受影響字幕：{count} 則',
   'Hidden Cues: {count}': '隱藏字幕：{count} 則',
@@ -474,6 +494,16 @@ const base = {
   'English characters per second': '每秒英文字元數',
   'Preview again': '重新預覽',
   'Loading…': '載入中…',
+  'Settings': '設定',
+  'Theme': '外觀',
+  'Match system': '跟隨系統',
+  'Light': '淺色',
+  'Dark': '深色',
+  'No Cues match "{query}".': '沒有符合「{query}」的字幕。',
+  'How it works': '使用流程',
+  'Import a video': '匯入影片',
+  'Edit and translate': '編輯與翻譯',
+  'Style and export': '套用樣式並匯出',
   'No boundary changes are needed.': '不需要調整斷點。',
   '{count} Cues stay outside the limits.': '{count} 段字幕仍超出限制。',
   Split: '分割',
@@ -597,8 +627,6 @@ const base = {
   'Draft: {name}': '草稿：{name}',
   'Committed Project only': '僅已提交的專案',
 } as const
-
-const taiwanese = { ...base, ...shell, ...toolbar, ...panels, ...assistant } as const
 
 export type Message = keyof typeof taiwanese
 

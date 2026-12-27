@@ -1,15 +1,10 @@
+import { Plus, Timer, Trash2 } from 'lucide-react'
 import { type Message, useI18n } from '@/lib/i18n'
-import { CheckField, TextField } from '@/components/fields'
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Lock, LockOpen, Merge, MoreHorizontal, Plus, Redo2, RefreshCw, Scissors, Search, Timer, Trash2, Undo2 } from 'lucide-react'
-import { byStart, isNewCue, NEW_CUE_PREFIX, type Cue, type TargetLanguage } from '@/api'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { Textarea } from '@/components/ui/textarea'
 import { formatTime } from '@/lib/format'
-import { cn } from '@/lib/utils'
+import { CheckField, TextField } from '@/components/fields'
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { byStart, isNewCue, NEW_CUE_PREFIX, type Cue, type TargetLanguage } from '@/api'
+import { AppButton, IconButton } from '@/components/AppButton'
 import { player, usePlayheadValue } from '@/lib/player'
 import { useStore } from '@/store'
 
@@ -64,19 +59,18 @@ type ListProps = {
     selectText: (range: { cueId: string; start: number; end: number; text: string }) => void
   }
   cues: Cue[]
+  /** Shown when there are no Cues, e.g. the button that generates them. */
+  empty?: ReactNode
   locked: boolean
   sourceLang: string | null
   /** Set once the Project has been translated. */
   targetLang: TargetLanguage | null
 }
 
-export function CueList({ cues, locked, sourceLang, targetLang, assistantSelection }: ListProps) {
+/** Every Cue as readable text; the chosen one opens into an editor, so a long list holds one set of controls. */
+export function CueList({ cues, locked, sourceLang, targetLang, assistantSelection, empty }: ListProps) {
   const { t } = useI18n()
   const edit = useStore((s) => s.edit)
-  const undo = useStore((s) => s.undo)
-  const redo = useStore((s) => s.redo)
-  const canUndo = useStore((s) => !!s.current?.canUndo || s.saveState === 'saving')
-  const canRedo = useStore((s) => !!s.current?.canRedo && s.saveState === 'saved')
   const translate = useStore((s) => s.translate)
   const protectText = useStore((s) => s.protectText)
   const unlockText = useStore((s) => s.unlockText)
@@ -90,6 +84,10 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
   const overlaps = useMemo(() => overlapping(cues), [cues])
   const assistantIds = useMemo(() => new Set(assistantSelection?.ids), [assistantSelection?.ids])
   const activeRow = useRef<HTMLLIElement>(null)
+  const [chosen, setChosen] = useState<Pick<Cue, 'id' | 'start' | 'end'> | null>(null)
+  // The server replaces the temporary ID of a new Cue; its times still identify it.
+  const editing = chosen && (cues.find((cue) => cue.id === chosen.id)
+    ?? (chosen.id.startsWith(NEW_CUE_PREFIX) ? cues.find((cue) => cue.start === chosen.start && cue.end === chosen.end) : undefined))?.id
 
   useEffect(() => {
     if (active && player.video && !player.video.paused) activeRow.current?.scrollIntoView({ block: 'nearest' })
@@ -110,6 +108,9 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
     const start = round(player.video?.currentTime ?? 0)
     const cue: Cue = { id: newCueId(), start, end: round(start + DEFAULT_LENGTH), text: '', translation: null }
     edit({ cues: sorted([...cues, cue]) }, true)
+    setChosen(cue)
+    // An empty Cue matches no search.
+    setQuery('')
   }
 
   const split = (cue: Cue, cursor?: number) => {
@@ -128,6 +129,7 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
       translationEdited: !!translations[index] && !!cue.translationEdited,
     }))
     edit({ cues: sorted(cues.flatMap((other) => other.id === cue.id ? [left, right] : [other])) })
+    setChosen(left)
   }
 
   const merge = (cue: Cue, next: Cue) => {
@@ -145,6 +147,11 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
 
   // Rows are memoized, so they get one stable set of actions that always act on the latest Cues.
   const handlers = {
+    choose: (id: string | null) => {
+      const cue = id === null ? undefined : byId(id)
+      setChosen(cue ?? null)
+      if (cue && player.video) player.video.currentTime = cue.start
+    },
     change: (id: string, fields: Partial<Cue>) => { const cue = byId(id); if (cue) change(cue, fields) },
     split: (id: string, cursor?: number) => { const cue = byId(id); if (cue) split(cue, cursor) },
     merge: (id: string) => {
@@ -164,6 +171,7 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
     latest.current = handlers
   })
   const actions = useMemo<RowActions>(() => ({
+    choose: (id) => latest.current.choose(id),
     change: (id, fields) => latest.current.change(id, fields),
     split: (id, cursor) => latest.current.split(id, cursor),
     merge: (id) => latest.current.merge(id),
@@ -177,67 +185,53 @@ export function CueList({ cues, locked, sourceLang, targetLang, assistantSelecti
 
   const [query, setQuery] = useState('')
   const search = useDeferredValue(query.trim().toLocaleLowerCase())
+  // The Cue being edited stays, so typing cannot make its editor vanish.
   const shown = useMemo(() => search
-    ? cues.filter((cue) => cue.text.toLocaleLowerCase().includes(search) || !!cue.translation?.toLocaleLowerCase().includes(search))
-    : cues, [cues, search])
-  const indexOf = useMemo(() => new Map(cues.map((cue, index) => [cue.id, index])), [cues])
+    ? cues.filter((cue) => cue.id === editing || cue.text.toLocaleLowerCase().includes(search)
+      || cue.translation?.toLocaleLowerCase().includes(search))
+    : cues, [cues, search, editing])
+  const lastId = cues.at(-1)?.id
 
   return (
-    <aside className="bg-card flex min-h-0 flex-col border-r text-sm max-lg:max-h-[70dvh]">
-      <div className="flex items-center gap-1 border-b px-3 py-2">
-        <h2 className="font-semibold">{t('Subtitles')}</h2>
-        <Badge variant="secondary" className="tabular-nums">{cues.length}</Badge>
-        <span className="sr-only">{t(cues.length === 1 ? '{count} Cue' : '{count} Cues', { count: cues.length })}</span>
-        <div className="ml-auto flex items-center gap-0.5">
-          <Button variant="ghost" size="icon-sm" aria-label={t('Undo')} title={t('Undo')} disabled={locked || !canUndo} onClick={undo}><Undo2 /></Button>
-          <Button variant="ghost" size="icon-sm" aria-label={t('Redo')} title={t('Redo')} disabled={locked || !canRedo} onClick={redo}><Redo2 /></Button>
-          <Button size="sm" disabled={locked} onClick={add}>
-            <Plus data-icon="inline-start" />
-            {t('Add at playhead')}
-          </Button>
-        </div>
-      </div>
+    <>
+      <header className="flex items-center gap-2">
+        <h1 className="ap-large-title flex-1">{t('Cues')}</h1>
+        <span className="text-muted-foreground text-sm">{t(cues.length === 1 ? '{count} Cue' : '{count} Cues', { count: cues.length })}</span>
+        <IconButton label={t('Add at playhead')} disabled={locked} onClick={add}><Plus className="ap-icon" /></IconButton>
+      </header>
       {cues.length > 0 && (
-        <div className="relative border-b px-3 py-2">
-          <Search aria-hidden className="text-muted-foreground pointer-events-none absolute top-1/2 left-5 size-3.5 -translate-y-1/2" />
-          <TextField type="search" aria-label={t('Search Cues')} placeholder={t('Search Cues')} value={query}
-            onValueChange={setQuery} className="h-8 pl-7" />
-        </div>
+        <TextField type="search" aria-label={t('Search Cues')} placeholder={t('Search Cues')} value={query}
+          onValueChange={setQuery} className="ap-search" />
       )}
-      {locked && <p className="bg-muted text-muted-foreground border-b px-3 py-2 text-xs">{t('Locked while a Job is running.')}</p>}
+      {locked && <p role="status" className="ap-footnote">{t('Locked while a Job is running.')}</p>}
       {cues.length === 0 ? (
-        <Empty className="flex-none">
-          <EmptyHeader>
-            <EmptyTitle>{t('No Cues yet.')}</EmptyTitle>
-            <EmptyDescription>{t('Generate Cues')}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <div className="ap-group ap-form text-center">
+          <p className="text-muted-foreground text-sm">{t('No Cues yet.')}</p>
+          {empty}
+        </div>
       ) : shown.length === 0 ? (
-        <p className="text-muted-foreground p-4 text-center">{t('No Cues match "{query}".', { query: query.trim() })}</p>
+        <p role="status" className="text-muted-foreground p-4 text-center text-sm">{t('No Cues match "{query}".', { query: query.trim() })}</p>
       ) : (
-        <ol inert={locked} className={cn('min-h-0 flex-1 overflow-y-auto', locked && 'opacity-50')}>
-          {shown.map((cue) => {
-            const index = indexOf.get(cue.id) ?? 0
-            return (
-              <CueRow
-                key={cue.id}
-                ref={cue.id === active ? activeRow : undefined}
-                cue={cue}
-                index={index}
-                assistant={!!assistantSelection}
-                assistantSelected={assistantIds.has(cue.id)}
-                active={cue.id === active}
-                overlaps={overlaps.has(cue.id)}
-                targetLang={targetLang}
-                canSplit={splittableIds.has(cue.id)}
-                canMerge={index + 1 < cues.length}
-                actions={actions}
-              />
-            )
-          })}
+        <ol inert={locked} className={`ap-group ${locked ? 'opacity-50' : ''}`}>
+          {shown.map((cue) => (
+            <CueRow
+              key={cue.id}
+              ref={cue.id === active ? activeRow : undefined}
+              cue={cue}
+              editing={cue.id === editing}
+              assistant={!!assistantSelection}
+              assistantSelected={assistantIds.has(cue.id)}
+              active={cue.id === active}
+              overlaps={overlaps.has(cue.id)}
+              targetLang={targetLang}
+              canSplit={splittableIds.has(cue.id)}
+              canMerge={cue.id !== lastId}
+              actions={actions}
+            />
+          ))}
         </ol>
       )}
-    </aside>
+    </>
   )
 }
 
@@ -245,6 +239,8 @@ type TextRange = { start: number; end: number; text: string }
 
 /** What a row can do to its Cue, by ID. Stable for the list's lifetime so rows can skip re-rendering. */
 type RowActions = {
+  /** Open a Cue for editing and seek to it; null closes the editor. */
+  choose: (id: string | null) => void
   change: (id: string, fields: Partial<Cue>) => void
   split: (id: string, cursor?: number) => void
   merge: (id: string) => void
@@ -257,14 +253,13 @@ type RowActions = {
 }
 
 type RowProps = {
-  /** Set while the Assistant panel is open. */
+  /** Set while the Assistant is open. */
   assistant: boolean
   assistantSelected: boolean
   ref?: React.Ref<HTMLLIElement>
   cue: Cue
-  /** Position in the whole list, shown as the Cue number. */
-  index: number
   active: boolean
+  editing: boolean
   overlaps: boolean
   /** Absent until the Project has a target language; then the Cue can be re-translated. */
   targetLang: TargetLanguage | null
@@ -273,7 +268,38 @@ type RowProps = {
   actions: RowActions
 }
 
-const CueRow = memo(function CueRow({ ref, cue, index, active, overlaps, targetLang, canSplit, canMerge, actions, assistant, assistantSelected }: RowProps) {
+const CueRow = memo(function CueRow(props: RowProps) {
+  const { t } = useI18n()
+  const { ref, cue, active, editing, overlaps, assistant, assistantSelected, actions } = props
+  const opener = useRef<HTMLButtonElement>(null)
+  const wasEditing = useRef(editing)
+  useEffect(() => {
+    // Return focus to the row when its editor closes with the keyboard.
+    if (wasEditing.current && !editing && document.activeElement === document.body) opener.current?.focus({ preventScroll: true })
+    wasEditing.current = editing
+  }, [editing])
+  return (
+    <li ref={ref} data-active={active || undefined} className="ap-cue flex items-start">
+      {assistant && (
+        <span className="py-1 pl-4">
+          <CheckField hideLabel checked={assistantSelected} onChange={() => actions.assistantToggle(cue.id)} label={t('Select Cue for Assistant')} />
+        </span>
+      )}
+      {editing ? <CueEditor {...props} /> : (
+        <button ref={opener} type="button" className="ap-cue-main" aria-expanded={false} onClick={() => actions.choose(cue.id)}>
+          <span className="text-muted-foreground text-xs tabular-nums">{formatTime(cue.start)} – {formatTime(cue.end)}</span>
+          <span className="text-sm whitespace-pre-line">{cue.text || <span className="text-muted-foreground">{t('Empty Cue')}</span>}</span>
+          {cue.translation && <span className="text-muted-foreground text-sm whitespace-pre-line">{cue.translation}</span>}
+          {cue.translationStale && <span className="text-warning text-xs">{t('Stale Translation: the original changed')}</span>}
+          {overlaps && <span className="text-warning text-xs">{t('Overlaps a neighbouring Cue')}</span>}
+        </button>
+      )}
+    </li>
+  )
+})
+
+/** Everything that can be done to one Cue. */
+function CueEditor({ cue, overlaps, targetLang, canSplit, canMerge, actions, assistant }: RowProps) {
   const { t } = useI18n()
   const id = cue.id
   const onChange = (fields: Partial<Cue>) => actions.change(id, fields)
@@ -283,7 +309,6 @@ const CueRow = memo(function CueRow({ ref, cue, index, active, overlaps, targetL
   const onProtect = (selection: TextRange) => actions.protect(id, selection)
   const onUnlock = (protectionId: string) => actions.unlock(id, protectionId)
   const onRetranslate = targetLang ? () => actions.retranslate(id) : undefined
-  const onAssistantToggle = assistant ? () => actions.assistantToggle(id) : undefined
   const onAssistantText = assistant ? (range: TextRange) => actions.assistantText(id, range) : undefined
   const translation = cue.translation ?? ''
   const selection = useRef<{ text: string; cursor: number } | null>(null)
@@ -299,57 +324,24 @@ const CueRow = memo(function CueRow({ ref, cue, index, active, overlaps, targetL
     onChange({ [field]: round(value) })
   }
 
-  const seek = () => {
-    if (player.video) player.video.currentTime = cue.start
-  }
-
-  const stop = (event: React.SyntheticEvent) => event.stopPropagation()
-  const canProtect = !!range && !isNewCue(cue)
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { textarea.current?.focus({ preventScroll: true }) }, [])
 
   return (
-    <li
-      ref={ref}
-      onClick={seek}
-      aria-current={active || undefined}
-      className={cn('defer-row group/cue relative flex flex-col gap-1.5 border-b px-3 py-2.5 motion-safe:transition-colors',
-        active ? 'bg-accent/70 before:bg-primary before:absolute before:inset-y-0 before:left-0 before:w-0.5' : 'hover:bg-muted/50')}
-    >
-      <div className="flex items-center gap-1 text-xs tabular-nums" onClick={stop}>
-        {onAssistantToggle && (
-          <CheckField hideLabel checked={!!assistantSelected} onChange={() => onAssistantToggle()} label={t('Select Cue for Assistant')} />
-        )}
-        <span className="text-muted-foreground w-7 shrink-0 font-medium">#{index + 1}</span>
+    <div className="grid min-w-0 flex-1 gap-2 p-4 text-sm"
+      onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) actions.choose(null) }}>
+      <div className="flex flex-wrap gap-2">
         <TimeInput key={`s${cue.start}`} field="start" value={cue.start} onCommit={(v) => setTime('start', v)} />
-        <span aria-hidden className="text-muted-foreground">–</span>
         <TimeInput key={`e${cue.end}`} field="end" value={cue.end} onCommit={(v) => setTime('end', v)} />
-        <div className="ml-auto flex items-center">
-          <Button variant="ghost" size="icon-xs" aria-label={t('Split at playhead')} title={t('Split at playhead')} disabled={!onSplit}
-            onClick={() => onSplit?.(selection.current?.text === cue.text ? selection.current?.cursor : undefined)}>
-            <Scissors />
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-xs" aria-label={t('More Cue actions')} title={t('More Cue actions')}><MoreHorizontal /></Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" onClick={stop}>
-              <DropdownMenuItem disabled={!onMerge} onSelect={() => onMerge?.()}><Merge />{t('Merge with next')}</DropdownMenuItem>
-              <DropdownMenuItem disabled={!canProtect} onSelect={() => range && onProtect({ ...range, text: cue.text })}><Lock />{t('Protect selection')}</DropdownMenuItem>
-              {onRetranslate && (
-                // A Cue the server has not given an ID yet cannot be asked for.
-                <DropdownMenuItem disabled={isNewCue(cue)} onSelect={onRetranslate}><RefreshCw />{t('Re-translate')}</DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={onDelete}><Trash2 />{t('Delete Cue')}</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
       </div>
-      <Textarea
+      {timeError && <p role="alert" className="text-destructive text-xs">{t(timeError)}</p>}
+      {overlaps && !timeError && <p className="text-warning text-xs">{t('Overlaps a neighbouring Cue')}</p>}
+      <textarea
+        ref={textarea}
         aria-label={t('Cue text')}
         value={cue.text}
-        rows={Math.max(1, cue.text.split('\n').length)}
+        rows={Math.max(2, cue.text.split('\n').length)}
         onChange={(event) => onChange({ text: event.target.value })}
-        onFocus={seek}
         onSelect={(event) => {
           const { selectionStart, selectionEnd, value } = event.currentTarget
           setRange(selectionEnd > selectionStart ? { start: selectionStart, end: selectionEnd } : null)
@@ -357,64 +349,59 @@ const CueRow = memo(function CueRow({ ref, cue, index, active, overlaps, targetL
             ? { text: value, cursor: selectionStart }
             : null
         }}
-        className="bg-background min-h-0 resize-none px-2 py-1.5"
+        className="ap-input"
       />
       {range && onAssistantText && (
-        <Button variant="outline" size="xs" className="self-start" onClick={(event) => {
-          event.stopPropagation()
-          onAssistantText({
-            start: Array.from(cue.text.slice(0, range.start)).length,
-            end: Array.from(cue.text.slice(0, range.end)).length,
-            text: cue.text.slice(range.start, range.end),
-          })
-        }}>{t('Use selected text as scope')}</Button>
+        <AppButton className="justify-self-start" onClick={() => onAssistantText({
+          start: Array.from(cue.text.slice(0, range.start)).length,
+          end: Array.from(cue.text.slice(0, range.end)).length,
+          text: cue.text.slice(range.start, range.end),
+        })}>{t('Use selected text as scope')}</AppButton>
       )}
       {(targetLang || cue.translation !== null) && (
-        <Textarea
+        <textarea
           aria-label={t('Translation')}
           placeholder={targetLang ? t('Translation ({language})', { language: targetLang }) : t('Translation')}
           value={translation}
-          rows={Math.max(1, translation.split('\n').length)}
+          rows={Math.max(2, translation.split('\n').length)}
           // Marked as edited by hand on save; an emptied box removes the Translation.
           onChange={(event) => onChange({ translation: event.target.value || null })}
-          onFocus={seek}
-          className="bg-background text-info min-h-0 resize-none px-2 py-1.5"
+          className="ap-input"
         />
       )}
-      {(cue.translationStale || (onRetranslate && cue.translation === null && cue.text.trim())) && (
-        <div className="flex items-center gap-2 text-xs" onClick={stop}>
-          {cue.translationStale && (
-            <Badge role="status" variant="outline" className="border-warning/40 text-warning">
-              {t('Stale Translation: the original changed')}
-            </Badge>
-          )}
-          {onRetranslate && (
-            <Button variant="ghost" size="xs" className="ml-auto" disabled={isNewCue(cue)} onClick={onRetranslate}>
-              <RefreshCw data-icon="inline-start" />
-              {t('Re-translate')}
-            </Button>
-          )}
-        </div>
-      )}
+      {cue.translationStale && <p role="status" className="text-warning text-xs">{t('Stale Translation: the original changed')}</p>}
       {cue.protectedRanges?.map((item) => (
-        <div key={item.id} className="flex items-center gap-2 text-xs" onClick={stop}>
-          <Badge variant="outline" className={cn(item.flagged && 'border-warning/40 text-warning')}
-            title={item.flagged ? t('Changed ambiguously: not protected') : t('Protected text')}>
-            <Lock />
-            {item.text}
-          </Badge>
-          {item.flagged && <span role="status" className="text-warning">{t('Changed ambiguously: not protected')}</span>}
-          <Button variant="ghost" size="xs" className="ml-auto" disabled={isNewCue(cue)} onClick={() => onUnlock(item.id)}>
-            <LockOpen data-icon="inline-start" />
-            {t('Unlock')}
-          </Button>
+        <div key={item.id} className="flex items-center gap-2 text-xs">
+          <span className="min-w-0 flex-1 break-words">
+            {t('Protected text')}: {item.text}
+            {item.flagged && <span role="status" className="text-warning block">{t('Changed ambiguously: not protected')}</span>}
+          </span>
+          <AppButton disabled={isNewCue(cue)} onClick={() => onUnlock(item.id)}>{t('Unlock')}</AppButton>
         </div>
       ))}
-      {timeError && <p className="text-destructive text-xs">{t(timeError)}</p>}
-      {overlaps && !timeError && <p className="text-warning text-xs">{t('Overlaps a neighbouring Cue')}</p>}
-    </li>
+      <div className="flex flex-wrap gap-2">
+        <AppButton
+          disabled={!onSplit}
+          onClick={() => onSplit?.(selection.current?.text === cue.text ? selection.current?.cursor : undefined)}
+        >
+          {t('Split at playhead')}
+        </AppButton>
+        <AppButton disabled={!onMerge} onClick={onMerge}>{t('Merge with next')}</AppButton>
+        <AppButton disabled={!range || isNewCue(cue)} onClick={() => range && onProtect({ ...range, text: cue.text })}>
+          {t('Protect selection')}
+        </AppButton>
+        {onRetranslate && (cue.translationStale || (cue.translation === null && cue.text.trim())) && (
+          // A Cue the server has not given an ID yet cannot be asked for.
+          <AppButton disabled={isNewCue(cue)} onClick={onRetranslate}>{t('Re-translate')}</AppButton>
+        )}
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <IconButton label={t('Delete Cue')} variant="destructive" onClick={onDelete}><Trash2 className="ap-icon" /></IconButton>
+        <AppButton onClick={() => actions.choose(null)}>{t('Finish editing')}</AppButton>
+      </div>
+    </div>
   )
-})
+}
 
 function TimeInput({ field, value, onCommit }: { field: 'start' | 'end'; value: number; onCommit: (seconds: number) => void }) {
   const { t } = useI18n()
@@ -426,10 +413,9 @@ function TimeInput({ field, value, onCommit }: { field: 'start' | 'end'; value: 
     setDraft(String(value))
   }
   return (
-    <span className="flex items-center">
+    <span className="flex min-w-32 flex-1 items-center gap-1">
       <TextField
         aria-label={t(field === 'start' ? 'Start time (seconds)' : 'End time (seconds)')}
-        title={formatTime(value)}
         type="number"
         step="0.1"
         min="0"
@@ -437,12 +423,9 @@ function TimeInput({ field, value, onCommit }: { field: 'start' | 'end'; value: 
         onValueChange={(value) => setDraft(value)}
         onBlur={commit}
         onKeyDown={(event) => event.key === 'Enter' && commit()}
-        className="h-7 w-[4.75rem] px-1.5 text-xs md:text-xs"
+        className="min-w-0 tabular-nums"
       />
-      <Button variant="ghost" size="icon-xs" title={setToPlayhead} aria-label={setToPlayhead}
-        onClick={() => onCommit(player.video?.currentTime ?? 0)}>
-        <Timer />
-      </Button>
+      <IconButton label={setToPlayhead} onClick={() => onCommit(player.video?.currentTime ?? 0)}><Timer className="ap-icon" /></IconButton>
     </span>
   )
 }
